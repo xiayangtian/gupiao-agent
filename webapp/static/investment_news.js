@@ -18,6 +18,7 @@
     rangeDays: 1,
     offset: 0,
     total: 0,
+    newsRequestId: 0,
     watchlist: [],
     status: null,
     autocompleteTimer: null,
@@ -439,7 +440,7 @@
     var list = byId('news-list');
     if (!list) return;
     list.replaceChildren();
-    state.total = Number(data.total || 0);
+    state.total = Math.max(0, Number(data.total || 0));
     var items = Array.isArray(data.items) ? data.items : [];
     if (!items.length) {
       list.appendChild(node('li', 'news-empty', '该日期范围暂无已采集资讯。可单独点击“采集资讯”获取更新。'));
@@ -470,13 +471,28 @@
       list.appendChild(card);
     });
 
-    var page = Math.floor(state.offset / PAGE_SIZE) + 1;
+    var pageCount = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
+    var page = state.total ? Math.min(pageCount, Math.floor(state.offset / PAGE_SIZE) + 1) : 1;
     var label = byId('news-page-label');
+    var first = byId('news-page-first');
     var previous = byId('news-page-prev');
     var next = byId('news-page-next');
-    if (label) label.textContent = '第 ' + page + ' 页 · 共 ' + state.total + ' 条';
-    if (previous) previous.disabled = state.offset <= 0;
-    if (next) next.disabled = state.offset + PAGE_SIZE >= state.total;
+    var last = byId('news-page-last');
+    var pageNumber = byId('news-page-number');
+    var pageJump = byId('news-page-jump');
+    if (label) label.textContent = '第 ' + page + ' / ' + pageCount + ' 页 · 共 ' + state.total + ' 条';
+    if (pageNumber) {
+      pageNumber.min = '1';
+      pageNumber.max = String(pageCount);
+      pageNumber.value = String(page);
+      pageNumber.disabled = state.total === 0;
+      pageNumber.removeAttribute('aria-invalid');
+    }
+    if (first) first.disabled = state.total === 0 || page <= 1;
+    if (previous) previous.disabled = state.total === 0 || page <= 1;
+    if (next) next.disabled = state.total === 0 || page >= pageCount;
+    if (last) last.disabled = state.total === 0 || page >= pageCount;
+    if (pageJump) pageJump.disabled = state.total === 0;
     var meta = byId('news-list-meta');
     if (meta) {
       var rangeLabel = data.start_day && data.end_day ? ' · 日期：' + data.start_day + ' 至 ' + data.end_day : '';
@@ -502,12 +518,45 @@
     });
   }
 
-  async function loadNews() {
+  function scrollToFirstNewsItem() {
+    var firstItem = byId('news-list') && byId('news-list').querySelector('.news-item');
+    if (!firstItem) return;
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    firstItem.setAttribute('tabindex', '-1');
+    firstItem.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    firstItem.focus({ preventScroll: true });
+  }
+
+  function navigateToPage(page) {
+    var pageCount = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
+    if (!Number.isInteger(page) || page < 1 || page > pageCount) return;
+    state.offset = (page - 1) * PAGE_SIZE;
+    loadNews({ scrollToFirst: true });
+  }
+
+  function submitPageJump() {
+    var pageNumber = byId('news-page-number');
+    if (!pageNumber || pageNumber.disabled) return;
+    var page = Number(pageNumber.value);
+    var pageCount = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
+    if (!Number.isInteger(page) || page < 1 || page > pageCount) {
+      pageNumber.setAttribute('aria-invalid', 'true');
+      setStatus('news-list-status', '请输入 1 到 ' + pageCount + ' 之间的页码。', 'error');
+      return;
+    }
+    pageNumber.removeAttribute('aria-invalid');
+    navigateToPage(page);
+  }
+
+  async function loadNews(options) {
+    options = options || {};
+    var requestId = ++state.newsRequestId;
+    var requestedOffset = state.offset;
     var query = new URLSearchParams({
       kind: state.kind,
       sort: state.sort,
       limit: String(PAGE_SIZE),
-      offset: String(state.offset),
+      offset: String(requestedOffset),
     });
     var today = shanghaiToday();
     if (state.kind === 'watchlist' && state.rangeDays > 1) {
@@ -520,9 +569,18 @@
     setStatus('news-list-status', '正在读取资讯…');
     try {
       var data = await requestJson('/api/investment-news?' + query.toString());
+      if (requestId !== state.newsRequestId) return;
+      var total = Math.max(0, Number(data.total || 0));
+      var lastOffset = (Math.max(1, Math.ceil(total / PAGE_SIZE)) - 1) * PAGE_SIZE;
+      if (requestedOffset > lastOffset) {
+        state.offset = lastOffset;
+        return loadNews(options);
+      }
       renderNews(data);
       setStatus('news-list-status', '');
+      if (options.scrollToFirst) scrollToFirstNewsItem();
     } catch (error) {
+      if (requestId !== state.newsRequestId) return;
       setStatus('news-list-status', '读取资讯失败：' + error.message + '；已有数据不会因来源故障而被清除。', 'error');
     }
   }
@@ -670,10 +728,32 @@
         loadNews();
       });
     });
+    var first = byId('news-page-first');
+    if (first) first.addEventListener('click', function () { navigateToPage(1); });
     var previous = byId('news-page-prev');
-    if (previous) previous.addEventListener('click', function () { state.offset = Math.max(0, state.offset - PAGE_SIZE); loadNews(); });
+    if (previous) previous.addEventListener('click', function () {
+      navigateToPage(Math.max(1, Math.floor(state.offset / PAGE_SIZE)));
+    });
     var next = byId('news-page-next');
-    if (next) next.addEventListener('click', function () { if (state.offset + PAGE_SIZE < state.total) { state.offset += PAGE_SIZE; loadNews(); } });
+    if (next) next.addEventListener('click', function () {
+      navigateToPage(Math.floor(state.offset / PAGE_SIZE) + 2);
+    });
+    var last = byId('news-page-last');
+    if (last) last.addEventListener('click', function () {
+      navigateToPage(Math.max(1, Math.ceil(state.total / PAGE_SIZE)));
+    });
+    var pageJump = byId('news-page-jump');
+    if (pageJump) pageJump.addEventListener('click', submitPageJump);
+    var pageNumber = byId('news-page-number');
+    if (pageNumber) {
+      pageNumber.addEventListener('input', function () { pageNumber.removeAttribute('aria-invalid'); });
+      pageNumber.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          submitPageJump();
+        }
+      });
+    }
     var input = byId('news-stock-input');
     if (input) input.addEventListener('input', function () {
       window.clearTimeout(state.autocompleteTimer);

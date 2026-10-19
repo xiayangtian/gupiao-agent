@@ -300,6 +300,115 @@ def test_watchlist_filter_and_sort_controls_have_deliberate_rows(app_url):
         _browser(session, "close", allow_failure=True)
 
 
+def test_news_pagination_supports_first_last_jump_and_scrolls_to_new_page(app_url):
+    session = "news-pagination-navigation-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url + "/#/investment-news")
+
+    def wait_for_first_item_at_top():
+        result = _browser(session, "eval", "new Promise(resolve=>{const started=Date.now();const check=()=>{"
+                        "const item=document.querySelector('#news-list > .news-item');const top=item?.getBoundingClientRect().top;"
+                        "if(item&&document.activeElement===item&&top>=0&&top<60)resolve(true);else if(Date.now()-started>2500)resolve(false);"
+                        "else setTimeout(check,40);};check();})")
+        assert result["data"]["result"] is True
+
+    try:
+        _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 250))")
+        initial = _browser(session, "eval", "JSON.stringify({page:document.querySelector('#news-page-number')?.value||null,"
+                  "label:document.querySelector('#news-page-label')?.textContent,"
+                  "firstDisabled:document.querySelector('#news-page-first')?.disabled,"
+                  "lastDisabled:document.querySelector('#news-page-last')?.disabled,"
+                  "max:document.querySelector('#news-page-number')?.max,total:document.querySelector('#news-page-number')?.getAttribute('aria-label')})")
+        initial_state = json.loads(initial["data"]["result"])
+        assert initial_state["page"] == "1"
+        assert initial_state["label"].startswith("第 1 / 4 页 · 共 ")
+        assert initial_state["label"].endswith(" 条")
+        assert initial_state["firstDisabled"] is True
+        assert initial_state["lastDisabled"] is False
+        assert initial_state["max"] == "4"
+        assert initial_state["total"] == "跳转到第几页"
+
+        _browser(session, "eval", "(()=>{const realFetch=window.fetch.bind(window);window.__newsPageRequests=[];window.fetch=(url,options)=>{"
+                  "if(String(url).includes('/api/investment-news?'))window.__newsPageRequests.push(String(url));"
+                  "return realFetch(url,options);};})()")
+
+        _browser(session, "click", "#news-page-next")
+        wait_for_first_item_at_top()
+        second_page = _browser(session, "eval", "(()=>{const first=document.querySelector('#news-list > .news-item');"
+                  "const request=new URL(window.__newsPageRequests.at(-1),location.origin);return JSON.stringify({"
+                  "page:document.querySelector('#news-page-number').value,offset:request.searchParams.get('offset'),"
+                  "top:first?.getBoundingClientRect().top,firstDisabled:document.querySelector('#news-page-first').disabled})})()")
+        second_state = json.loads(second_page["data"]["result"])
+        assert second_state["page"] == "2"
+        assert second_state["offset"] == "20"
+        assert second_state["top"] is not None and 0 <= second_state["top"] < 60
+        assert second_state["firstDisabled"] is False
+
+        _browser(session, "fill", "#news-page-number", "3")
+        _browser(session, "click", "#news-page-jump")
+        wait_for_first_item_at_top()
+        third_page = _browser(session, "eval", "(()=>{const first=document.querySelector('#news-list > .news-item');"
+                  "const request=new URL(window.__newsPageRequests.at(-1),location.origin);return JSON.stringify({"
+                  "page:document.querySelector('#news-page-number').value,offset:request.searchParams.get('offset'),"
+                  "top:first?.getBoundingClientRect().top})})()")
+        third_state = json.loads(third_page["data"]["result"])
+        assert third_state["page"] == "3"
+        assert third_state["offset"] == "40"
+        assert third_state["top"] is not None and 0 <= third_state["top"] < 60
+
+        _browser(session, "fill", "#news-page-number", "2")
+        _browser(session, "press", "Enter")
+        wait_for_first_item_at_top()
+        enter_page = _browser(session, "eval", "(()=>{const first=document.querySelector('#news-list > .news-item');"
+                  "const request=new URL(window.__newsPageRequests.at(-1),location.origin);return JSON.stringify({"
+                  "page:document.querySelector('#news-page-number').value,offset:request.searchParams.get('offset'),"
+                  "top:first?.getBoundingClientRect().top})})()")
+        enter_state = json.loads(enter_page["data"]["result"])
+        assert enter_state["page"] == "2"
+        assert enter_state["offset"] == "20"
+        assert enter_state["top"] is not None and 0 <= enter_state["top"] < 60
+
+        _browser(session, "click", "#news-page-last")
+        wait_for_first_item_at_top()
+        last_page = _browser(session, "eval", "(()=>{const first=document.querySelector('#news-list > .news-item');"
+                  "const request=new URL(window.__newsPageRequests.at(-1),location.origin);return JSON.stringify({"
+                  "page:document.querySelector('#news-page-number').value,offset:request.searchParams.get('offset'),"
+                  "top:first?.getBoundingClientRect().top,nextDisabled:document.querySelector('#news-page-next').disabled,"
+                  "lastDisabled:document.querySelector('#news-page-last').disabled})})()")
+        last_state = json.loads(last_page["data"]["result"])
+        assert last_state["page"] == "4"
+        assert last_state["offset"] == "60"
+        assert last_state["top"] is not None and 0 <= last_state["top"] < 60
+        assert last_state["nextDisabled"] is True
+        assert last_state["lastDisabled"] is True
+
+        _browser(session, "click", "#news-page-first")
+        wait_for_first_item_at_top()
+        first_page = _browser(session, "eval", "(()=>{const first=document.querySelector('#news-list > .news-item');"
+                  "const request=new URL(window.__newsPageRequests.at(-1),location.origin);return JSON.stringify({"
+                  "page:document.querySelector('#news-page-number').value,offset:request.searchParams.get('offset'),"
+                  "top:first?.getBoundingClientRect().top,firstDisabled:document.querySelector('#news-page-first').disabled})})()")
+        first_state = json.loads(first_page["data"]["result"])
+        assert first_state["page"] == "1"
+        assert first_state["offset"] == "0"
+        assert first_state["top"] is not None and 0 <= first_state["top"] < 60
+        assert first_state["firstDisabled"] is True
+
+        _browser(session, "fill", "#news-page-number", "5")
+        _browser(session, "click", "#news-page-jump")
+        invalid_page = _browser(session, "eval", "JSON.stringify({page:document.querySelector('#news-page-number').value,"
+                      "invalid:document.querySelector('#news-page-number').getAttribute('aria-invalid'),"
+                      "status:document.querySelector('#news-list-status').textContent,"
+                      "requests:window.__newsPageRequests.length})")
+        invalid_state = json.loads(invalid_page["data"]["result"])
+        assert invalid_state["page"] == "5"
+        assert invalid_state["invalid"] == "true"
+        assert "1 到 4" in invalid_state["status"]
+        assert invalid_state["requests"] == 5
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
 def test_success_times_stay_visible_while_operation_notices_auto_hide(app_url):
     session = "investment-news-status-" + uuid.uuid4().hex
     _browser(session, "open", app_url + "/#/investment-news")

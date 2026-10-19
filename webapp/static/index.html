@@ -365,11 +365,18 @@
           </div>
           <div id="news-list-status" class="news-list-status" role="status" aria-live="polite"></div>
           <ul id="news-list" class="news-list" aria-label="资讯列表"></ul>
-          <div class="news-pagination">
+          <nav class="news-pagination" aria-label="资讯分页">
+            <span id="news-page-label" aria-live="polite">第 1 / 1 页 · 共 0 条</span>
+            <button id="news-page-first" class="btn" type="button" disabled>首页</button>
             <button id="news-page-prev" class="btn" type="button" disabled>上一页</button>
-            <span id="news-page-label" aria-live="polite">第 1 页</span>
+            <div class="news-page-jump">
+              <label for="news-page-number">跳转到第几页</label>
+              <input id="news-page-number" type="number" min="1" max="1" step="1" value="1" aria-label="跳转到第几页" aria-describedby="news-page-label" disabled>
+              <button id="news-page-jump" class="btn" type="button" disabled>跳转</button>
+            </div>
             <button id="news-page-next" class="btn" type="button" disabled>下一页</button>
-          </div>
+            <button id="news-page-last" class="btn" type="button" disabled>尾页</button>
+          </nav>
         </section>
       </div>
 

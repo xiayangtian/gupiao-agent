@@ -103,7 +103,7 @@ def _service_factory():
         stock_name_lookup=lambda code: "测试股票" + code,
     )
     today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
-    for index in range(25):
+    for index in range(65):
         timestamp = datetime.now(timezone.utc).isoformat()
         snippet = "<img src=x onerror=alert(1)>" if index == 0 else "市场资讯 fixture 片段 " + str(index)
         store.upsert_items([NewsItem(
