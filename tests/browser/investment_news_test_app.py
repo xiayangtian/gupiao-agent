@@ -217,9 +217,7 @@ def _run_scheduled_digest_fixture():
     return completed or {"run_id": queued["run_id"], "status": "running"}
 
 
-@server.app.post("/__test__/failed-digest")
-def _create_failed_digest_fixture():
-    service = server._investment_news_or_503()
+def _seed_failed_digest(service):
     run_id = service.store.create_run("digest", "scheduled")
     day = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
     finished_at = datetime.now(timezone.utc).isoformat()
@@ -227,14 +225,77 @@ def _create_failed_digest_fixture():
         run_id, status="failed", result={"run_id": run_id, "kind": "digest", "status": "failed", "day": day},
         error="fixture DeepSeek Read timed out", finished_at=finished_at,
     )
+    return {"run_id": run_id, "day": day, "finished_at": finished_at}
+
+
+@server.app.post("/__test__/make-digest-unavailable")
+def _make_digest_unavailable_fixture():
+    service = server._investment_news_or_503()
+    day = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    yesterday = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+    if not service.store.get_digest(yesterday):
+        timestamp = datetime.now(timezone.utc).isoformat()
+        payload = {
+            "market_themes": [{"text": "历史日期综述 fixture", "item_ids": [], "citation_count": 0, "citations": []}],
+            "policy_regulatory": [], "watchlist": [], "risks": [],
+        }
+        service.store.save_digest(yesterday, payload, service.store.daily_input_hash(yesterday), "browser-fixture",
+                                  input_count=0, source_count=0, data_through=timestamp)
+    with service.store._write_lock, service.store._connect() as db:
+        db.execute("DELETE FROM daily_digests WHERE day = ?", (day,))
+    return {"day": day, "previous_day": yesterday}
+
+
+@server.app.post("/__test__/failed-digest")
+def _create_failed_digest_fixture():
+    service = server._investment_news_or_503()
+    return _seed_failed_digest(service)
+
+
+@server.app.post("/__test__/failed-digest-with-later-success")
+def _create_failed_then_successful_digest_fixture():
+    service = server._investment_news_or_503()
+    failed = _seed_failed_digest(service)
+    _seed_available_digest(service)
     later_run_id = service.store.create_run("digest", "manual")
     later_finished_at = datetime.now(timezone.utc).isoformat()
     service.store.update_run(
         later_run_id, status="succeeded",
-        result={"run_id": later_run_id, "kind": "digest", "status": "succeeded", "day": day},
+        result={"run_id": later_run_id, "kind": "digest", "status": "succeeded", "day": failed["day"]},
         finished_at=later_finished_at,
     )
-    return {"run_id": run_id, "later_run_id": later_run_id}
+    return {"run_id": failed["run_id"], "later_run_id": later_run_id}
+
+
+def _seed_available_digest(service):
+    day = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    data_through = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "market_themes": [{
+            "text": "可用的今日综述 fixture", "item_ids": ["fixture-market-0"], "citation_count": 1,
+            "citations": [{"item_id": "fixture-market-0", "title": "测试市场资讯 0",
+                           "source_name": "测试市场来源", "url": "https://example.test/market/0"}],
+        }],
+        "policy_regulatory": [], "watchlist": [], "risks": [],
+    }
+    service.store.save_digest(
+        day, payload, service.store.daily_input_hash(day), "browser-fixture",
+        input_count=1, source_count=1, data_through=data_through,
+    )
+    return day
+
+
+@server.app.post("/__test__/failed-digest-after-available-summary")
+def _create_failed_digest_after_summary_fixture():
+    service = server._investment_news_or_503()
+    _seed_available_digest(service)
+    return _seed_failed_digest(service)
+
+
+@server.app.post("/__test__/available-digest-only")
+def _create_available_digest_fixture():
+    service = server._investment_news_or_503()
+    return {"day": _seed_available_digest(service)}
 
 
 @server.app.post("/__test__/fail-next-digest")
