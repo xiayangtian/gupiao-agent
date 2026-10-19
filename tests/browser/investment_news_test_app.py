@@ -29,6 +29,7 @@ from webapp.investment_news_store import InvestmentNewsStore, NewsItem  # noqa: 
 
 _CALLS: list[str] = []
 _COLLECTION_COUNTER = 0
+_FAIL_NEXT_DIGEST = False
 
 
 def _write_calls() -> None:
@@ -84,8 +85,12 @@ class FakeNewsSource:
 
 class FakeAIClient:
     def chat(self, messages, **kwargs):
+        global _FAIL_NEXT_DIGEST
         _CALLS.append("digest")
         _write_calls()
+        if _FAIL_NEXT_DIGEST:
+            _FAIL_NEXT_DIGEST = False
+            raise TimeoutError("fixture DeepSeek Read timed out")
         content = json.loads(messages[-1]["content"])
         ids = content.get("allowed_item_ids") or [item["id"] for item in content.get("items", [])]
         response = {
@@ -210,6 +215,33 @@ def _run_scheduled_digest_fixture():
     queued = service.submit_digest("scheduled", force=True)
     completed = service.wait_for_run(queued["run_id"], timeout=30)
     return completed or {"run_id": queued["run_id"], "status": "running"}
+
+
+@server.app.post("/__test__/failed-digest")
+def _create_failed_digest_fixture():
+    service = server._investment_news_or_503()
+    run_id = service.store.create_run("digest", "scheduled")
+    day = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    finished_at = datetime.now(timezone.utc).isoformat()
+    service.store.update_run(
+        run_id, status="failed", result={"run_id": run_id, "kind": "digest", "status": "failed", "day": day},
+        error="fixture DeepSeek Read timed out", finished_at=finished_at,
+    )
+    later_run_id = service.store.create_run("digest", "manual")
+    later_finished_at = datetime.now(timezone.utc).isoformat()
+    service.store.update_run(
+        later_run_id, status="succeeded",
+        result={"run_id": later_run_id, "kind": "digest", "status": "succeeded", "day": day},
+        finished_at=later_finished_at,
+    )
+    return {"run_id": run_id, "later_run_id": later_run_id}
+
+
+@server.app.post("/__test__/fail-next-digest")
+def _fail_next_digest_fixture():
+    global _FAIL_NEXT_DIGEST
+    _FAIL_NEXT_DIGEST = True
+    return {"will_fail": True}
 
 
 if __name__ == "__main__":

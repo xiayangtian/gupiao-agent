@@ -70,6 +70,7 @@ def test_digest_selector_lists_dates_and_hides_legacy_multiday_summary(app_url):
                   "title:document.querySelector('#news-digest-title')?.textContent,"
                   "badge:document.querySelector('#news-digest-badge')?.textContent,"
                   "options:[...document.querySelector('#news-digest-day')?.options||[]].map(option=>option.value),"
+                  "meta:document.querySelector('#news-digest-meta')?.textContent,"
                   "summary:document.querySelector('#news-digest')?.textContent})")
         state = json.loads(result["data"]["result"])
         available = _browser(session, "eval", "fetch('/api/investment-news/digest/days').then(r=>r.json())")
@@ -77,7 +78,13 @@ def test_digest_selector_lists_dates_and_hides_legacy_multiday_summary(app_url):
         assert state["options"] == available["data"]["result"]["days"]
         assert state["title"] == "今日 AI 综述"
         assert state["badge"] == "输入已变化"
-        assert "旧版跨日综述已停用" in state["summary"]
+        assert "该综述覆盖多日资讯" in state["summary"]
+        assert "记录仍保留" in state["summary"]
+        assert "旧版跨日输入范围" not in state["meta"]
+        coverage = _browser(session, "eval", "fetch('/api/investment-news/digest').then(r=>r.json()).then(d=>"
+                         "JSON.stringify({start:d.digest.payload.coverage_start_day,end:d.digest.payload.coverage_end_day}))")
+        coverage_state = json.loads(coverage["data"]["result"])
+        assert coverage_state["start"] + " 至 " + coverage_state["end"] in state["summary"]
         assert "不应展示的旧版跨日摘要" not in state["summary"]
         assert "周末重点回顾" not in state["summary"]
         assert _browser(session, "errors")["data"].get("errors", []) == []
@@ -404,6 +411,46 @@ def test_news_pagination_supports_first_last_jump_and_scrolls_to_new_page(app_ur
         assert invalid_state["invalid"] == "true"
         assert "1 到 4" in invalid_state["status"]
         assert invalid_state["requests"] == 5
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
+def test_persisted_digest_failure_is_visible_after_page_reopen(app_url):
+    session = "news-persisted-digest-failure-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url)
+    try:
+        seeded = _browser(session, "eval", "fetch('/__test__/failed-digest',{method:'POST'}).then(r=>r.json())")
+        assert seeded["data"]["result"]["run_id"]
+        _browser(session, "open", app_url + "/#/investment-news")
+        _browser(session, "eval", "new Promise(resolve=>setTimeout(resolve,350))")
+        status = _browser(session, "eval", "JSON.stringify({text:document.querySelector('#news-digest-run-status')?.textContent,"
+                        "className:document.querySelector('#news-digest-run-status')?.className})")
+        visible = json.loads(status["data"]["result"])
+        assert "最近一次定时综述失败" in visible["text"]
+        assert "fixture DeepSeek Read timed out" in visible["text"]
+        assert "之后的手动综述已成功" in visible["text"]
+        assert "error" in visible["className"]
+        _browser(session, "eval", "new Promise(resolve=>setTimeout(resolve,5200))")
+        persistent = _browser(session, "eval", "document.querySelector('#news-digest-run-status')?.textContent")
+        assert "fixture DeepSeek Read timed out" in persistent["data"]["result"]
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
+def test_manual_digest_failure_notice_does_not_auto_hide(app_url):
+    session = "news-manual-digest-failure-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url + "/#/investment-news")
+    try:
+        _browser(session, "eval", "fetch('/__test__/fail-next-digest',{method:'POST'}).then(r=>r.json())")
+        _browser(session, "click", "#news-generate-digest")
+        _browser(session, "wait", "#news-digest-run-status.error")
+        initial = _browser(session, "eval", "document.querySelector('#news-digest-run-status')?.textContent")
+        assert "fixture DeepSeek Read timed out" in initial["data"]["result"]
+        _browser(session, "eval", "new Promise(resolve=>setTimeout(resolve,5200))")
+        persistent = _browser(session, "eval", "document.querySelector('#news-digest-run-status')?.textContent")
+        assert "fixture DeepSeek Read timed out" in persistent["data"]["result"]
         assert _browser(session, "errors")["data"].get("errors", []) == []
     finally:
         _browser(session, "close", allow_failure=True)

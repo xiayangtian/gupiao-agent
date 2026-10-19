@@ -133,10 +133,71 @@
     }
   }
 
+  function shanghaiDay(value) {
+    if (!value) return '';
+    var date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(date);
+  }
+
+  function restoreDigestRunStatus() {
+    if (!state.status || state.busy.digest) return;
+    var statusId = 'news-digest-run-status';
+    var active = state.status.active_digest;
+    if (active) {
+      var activeTrigger = active.trigger === 'scheduled' ? '定时' : '手动';
+      setStatus(statusId, activeTrigger + '综述生成中…');
+      return;
+    }
+    var today = shanghaiToday();
+    var recentRuns = (state.status.recent_runs || []).filter(function (run) {
+      return run && run.kind === 'digest' && ['succeeded', 'partial', 'failed', 'skipped'].indexOf(run.status) !== -1 &&
+        shanghaiDay(run.finished_at || run.started_at) === today;
+    });
+    recentRuns.sort(function (a, b) {
+      return Date.parse(b.finished_at || b.started_at || '') - Date.parse(a.finished_at || a.started_at || '');
+    });
+    if (!recentRuns.length) return;
+    var scheduledFailure = recentRuns.find(function (run) { return run.trigger === 'scheduled' && run.status === 'failed'; });
+    var latestScheduledSuccess = recentRuns.find(function (run) { return run.trigger === 'scheduled' && run.status === 'succeeded'; });
+    var scheduledFailureTime = scheduledFailure && Date.parse(scheduledFailure.finished_at || scheduledFailure.started_at || '');
+    var scheduledSuccessTime = latestScheduledSuccess && Date.parse(latestScheduledSuccess.finished_at || latestScheduledSuccess.started_at || '');
+    if (scheduledFailure && (!latestScheduledSuccess || scheduledFailureTime > scheduledSuccessTime)) {
+      var failureTime = formatTime(scheduledFailure.finished_at || scheduledFailure.started_at);
+      var message = '最近一次定时综述失败（' + failureTime + '）：' + (scheduledFailure.error || '请查看运行记录。');
+      var laterManualRun = recentRuns.find(function (run) {
+        return run.trigger === 'manual' && Date.parse(run.finished_at || run.started_at || '') > scheduledFailureTime;
+      });
+      if (laterManualRun) {
+        var laterTime = formatTime(laterManualRun.finished_at || laterManualRun.started_at);
+        if (laterManualRun.status === 'succeeded') message += '；之后的手动综述已成功（' + laterTime + '）。';
+        else if (laterManualRun.status === 'failed') message += '；之后的手动综述也失败（' + laterTime + '）：' + (laterManualRun.error || '请查看运行记录。');
+      }
+      setStatus(statusId, message, 'error');
+      return;
+    }
+    var latest = recentRuns[0];
+    var trigger = latest.trigger === 'scheduled' ? '定时' : '手动';
+    var finished = formatTime(latest.finished_at || latest.started_at);
+    if (latest.status === 'failed') {
+      setStatus(statusId, '最近一次' + trigger + '综述失败（' + finished + '）：' + (latest.error || '请稍后重试。'), 'error');
+    } else if (latest.status === 'succeeded') {
+      setStatus(statusId, '最近一次' + trigger + '综述生成成功（' + finished + '）。', 'success');
+    } else if (latest.status === 'partial') {
+      setStatus(statusId, '最近一次' + trigger + '综述部分完成（' + finished + '）。');
+    } else {
+      var reason = latest.result && latest.result.reason === 'no_stored_items' ? '当日没有已入库资讯' : '本次任务未生成新综述';
+      setStatus(statusId, '最近一次' + trigger + '综述未生成（' + finished + '）：' + reason, 'error');
+    }
+  }
+
   async function loadStatus() {
     try {
       state.status = await requestJson('/api/investment-news/status');
       if (state.observedRunStatuses === null) state.observedRunStatuses = runStatusSnapshot(state.status.recent_runs);
+      restoreDigestRunStatus();
       var messages = ['定时采集：每日 09:00–16:00 整点（Asia/Shanghai）；自动综述：09:00、16:00。'];
       if (!state.status.ai_configured) messages.push('AI 未配置，综述生成可能失败。');
       setStatus('news-status', messages.join(' '));
@@ -199,7 +260,7 @@
       await loadDigestDays(latestDigestDay);
       if (!digestRefreshed || dayChanged) await loadDigest();
       digestRefreshed = true;
-      setStatus('news-digest-run-status', '定时综述已更新并切换至 ' + latestDigestDay + '。', 'success', true);
+      setStatus('news-digest-run-status', '定时综述已更新并切换至 ' + latestDigestDay + '。', 'success');
     }
     var failedDigestRuns = digestRuns.filter(function (run) { return run.status === 'failed'; });
     failedDigestRuns.sort(function (a, b) {
@@ -207,7 +268,7 @@
     });
     if (failedDigestRuns.length) {
       var failedDigestRun = failedDigestRuns[failedDigestRuns.length - 1];
-      setStatus('news-digest-run-status', '定时综述失败：' + (failedDigestRun.error || '请查看运行记录。'), 'error', true);
+      setStatus('news-digest-run-status', '定时综述失败：' + (failedDigestRun.error || '请查看运行记录。'), 'error');
     }
   }
 
@@ -345,8 +406,8 @@
       var hasLegacyMultidayWindow = payload.coverage_start_day && payload.coverage_end_day &&
         payload.coverage_start_day < payload.coverage_end_day;
       if (hasLegacyMultidayWindow) {
-        if (meta) meta.textContent = '该摘要使用旧版跨日输入范围。';
-        content.appendChild(node('p', 'news-empty', '旧版跨日综述已停用，请重新生成以查看当日摘要。'));
+        if (meta) meta.textContent = '该记录覆盖 ' + payload.coverage_start_day + ' 至 ' + payload.coverage_end_day + '，属于多日摘要。';
+        content.appendChild(node('p', 'news-empty', '该综述覆盖多日资讯（' + payload.coverage_start_day + ' 至 ' + payload.coverage_end_day + '），生成于 ' + formatTime(digest.generated_at) + '。记录仍保留；当前仅展示单日综述。请确保服务已重启至最新版本后重新生成。'));
         return;
       }
       if (meta) {
@@ -619,7 +680,7 @@
         state.digestDay = run.result.day;
       }
       setStatus(statusId, stateText, run.status === 'failed' ? 'error' : (run.status === 'succeeded' ? 'success' : ''),
-        ['succeeded', 'partial', 'failed', 'skipped'].indexOf(run.status) !== -1);
+        isCollection && ['succeeded', 'partial', 'failed', 'skipped'].indexOf(run.status) !== -1);
       await loadStatus();
       if (isCollection && ['succeeded', 'partial'].indexOf(run.status) !== -1 && state.status && state.status.latest_news_day) {
         applyLatestCollectionDay();
@@ -631,7 +692,7 @@
         await loadDigest();
       }
     } catch (error) {
-      setStatus(statusId, '任务失败：' + error.message, 'error', true);
+      setStatus(statusId, '任务失败：' + error.message, 'error', isCollection);
     } finally {
       state.busy[kind] = false;
       updateActionButtons();
