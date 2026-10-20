@@ -251,6 +251,7 @@
     if (collectionRuns.some(function (run) { return ['succeeded', 'partial'].indexOf(run.status) !== -1; })) {
       applyLatestCollectionDay();
       digestRefreshed = state.digestDay === shanghaiToday();
+      await loadWatchlist();
       await Promise.all([loadNews(), digestRefreshed ? loadDigest() : Promise.resolve()]);
       setStatus('news-collection-status', '定时采集完成，资讯已更新。', 'success', true);
     } else if (collectionRuns.some(function (run) { return run.status === 'failed'; })) {
@@ -518,6 +519,10 @@
     if (!items.length) {
       list.appendChild(node('li', 'news-empty', '该日期范围暂无已采集资讯。可单独点击“采集资讯”获取更新。'));
     }
+    var stockNamesByCode = {};
+    state.watchlist.forEach(function (stock) {
+      stockNamesByCode[stock.code] = stock.name;
+    });
     items.forEach(function (item) {
       var card = node('li', 'news-item');
       var title = externalLink(item.url, safeText(item.title, '（无标题）'), 'news-item-title');
@@ -529,7 +534,8 @@
       metadata.appendChild(node('span', '', '发布时间：' + formatTime(item.published_at)));
       metadata.appendChild(node('span', '', '采集时间：' + formatTime(item.last_seen_at || item.collected_at)));
       if (Array.isArray(item.symbols) && item.symbols.length) {
-        metadata.appendChild(node('span', '', '关联股票：' + item.symbols.join('、')));
+        var relatedStockNames = item.symbols.map(function (code) { return stockNamesByCode[code] || code; });
+        metadata.appendChild(node('span', '', '关联股票：' + relatedStockNames.join('、')));
       }
       card.appendChild(metadata);
 
@@ -659,7 +665,8 @@
   }
 
   async function loadAll() {
-    await Promise.all([loadStatus(), loadWatchlist(), loadNews()]);
+    await Promise.all([loadStatus(), loadWatchlist()]);
+    await loadNews();
     await loadDigestDays();
     await loadDigest();
   }
@@ -699,8 +706,10 @@
         applyLatestCollectionDay();
         state.offset = 0;
       }
-      if (isCollection) await Promise.all([loadNews(), loadDigest(), loadWatchlist()]);
-      else {
+      if (isCollection) {
+        await loadWatchlist();
+        await Promise.all([loadNews(), loadDigest()]);
+      } else {
         await loadDigestDays(run.result && run.result.day);
         await loadDigest();
       }
@@ -740,7 +749,8 @@
       if (input) input.value = '';
       state.symbol = '';
       setStatus('news-list-status', '已添加 ' + item.name + '（' + item.code + '）', 'success');
-      await Promise.all([loadWatchlist(), loadNews()]);
+      await loadWatchlist();
+      await loadNews();
     } catch (error) {
       setStatus('news-list-status', '添加失败：' + error.message, 'error');
     }
@@ -751,7 +761,8 @@
       await requestJson('/api/investment-news/watchlist/' + encodeURIComponent(code), { method: 'DELETE' });
       if (state.symbol === code) state.symbol = '';
       setStatus('news-list-status', '已从共享自选股移除。', 'success');
-      await Promise.all([loadWatchlist(), loadNews()]);
+      await loadWatchlist();
+      await loadNews();
     } catch (error) {
       setStatus('news-list-status', '移除失败：' + error.message, 'error');
     }

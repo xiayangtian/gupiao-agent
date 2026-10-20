@@ -286,6 +286,54 @@ def test_symbol_filter_availability_is_explained_for_each_news_kind(app_url):
         _browser(session, "close", allow_failure=True)
 
 
+def test_watchlist_news_cards_show_names_but_filter_by_codes(app_url):
+    session = "news-stock-name-labels-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url + "/#/investment-news")
+    try:
+        _browser(session, "click", '[data-news-kind="watchlist"]')
+        _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 350))")
+        card = _browser(session, "eval", "(()=>{const item=[...document.querySelectorAll('#news-list .news-item')].find(node=>node.textContent.includes('长江电力测试资讯'));"
+                            "const select=document.querySelector('#news-symbol-filter');"
+                            "return JSON.stringify({metadata:item?.querySelector('.news-item-meta')?.textContent,"
+                            "optionValue:[...select.options].find(option=>option.textContent.includes('长江电力'))?.value});})()")
+        current = json.loads(card["data"]["result"])
+        assert "关联股票：长江电力" in current["metadata"]
+        assert "关联股票：600900" not in current["metadata"]
+        assert current["optionValue"] == "600900"
+
+        _browser(session, "eval", "(()=>{const select=document.querySelector('#news-symbol-filter');window.__newsRequest='';"
+                  "const realFetch=window.fetch.bind(window);window.fetch=(url,options)=>{"
+                  "if(String(url).includes('/api/investment-news?'))window.__newsRequest=String(url);return realFetch(url,options);};"
+                  "select.value='600900';select.dispatchEvent(new Event('change',{bubbles:true}));})()")
+        _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 350))")
+        filtered = _browser(session, "eval", "(()=>{const item=[...document.querySelectorAll('#news-list .news-item')].find(node=>node.textContent.includes('长江电力测试资讯'));"
+                        "const url=new URL(window.__newsRequest,location.origin);return JSON.stringify({value:document.querySelector('#news-symbol-filter').value,"
+                        "querySymbol:url.searchParams.get('symbol'),metadata:item?.querySelector('.news-item-meta')?.textContent});})()")
+        result = json.loads(filtered["data"]["result"])
+        assert result["value"] == "600900"
+        assert result["querySymbol"] == "600900"
+        assert "关联股票：长江电力" in result["metadata"]
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
+def test_watchlist_news_cards_fall_back_to_code_without_current_name(app_url):
+    session = "news-stock-name-fallback-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url + "/#/investment-news")
+    try:
+        _browser(session, "eval", "fetch('/__test__/add-unlisted-stock-news',{method:'POST'}).then(r=>r.json())")
+        _browser(session, "click", '[data-news-kind="watchlist"]')
+        _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 350))")
+        card = _browser(session, "eval", "(()=>{const item=[...document.querySelectorAll('#news-list .news-item')].find(node=>node.textContent.includes('未在自选列表中的关联股票资讯'));"
+                            "return item?.querySelector('.news-item-meta')?.textContent || '';})()")
+        assert "关联股票：000001" in card["data"]["result"]
+        assert "关联股票：测试股票000001" not in card["data"]["result"]
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
 def test_watchlist_filter_and_sort_controls_have_deliberate_rows(app_url):
     session = "news-sort-layout-" + uuid.uuid4().hex[:12]
     _browser(session, "open", app_url + "/#/investment-news")

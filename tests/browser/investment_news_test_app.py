@@ -246,6 +246,20 @@ def _make_digest_unavailable_fixture():
     return {"day": day, "previous_day": yesterday}
 
 
+@server.app.post("/__test__/add-unlisted-stock-news")
+def _add_unlisted_stock_news_fixture():
+    service = server._investment_news_or_503()
+    timestamp = datetime.now(timezone.utc).isoformat()
+    item = NewsItem(
+        id="fixture-unlisted-stock-news", title="未在自选列表中的关联股票资讯",
+        url="https://example.test/stock/unlisted", snippet="历史股票资讯 fixture",
+        source_id="eastmoney_stock", source_name="测试个股来源",
+        published_at=timestamp, collected_at=timestamp, kind="watchlist", symbols=("000001",),
+    )
+    service.store.upsert_items([item])
+    return {"item_id": item.id}
+
+
 @server.app.post("/__test__/failed-digest")
 def _create_failed_digest_fixture():
     service = server._investment_news_or_503()
