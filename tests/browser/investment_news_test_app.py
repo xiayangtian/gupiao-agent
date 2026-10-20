@@ -29,6 +29,7 @@ from webapp.investment_news_store import InvestmentNewsStore, NewsItem  # noqa: 
 
 _CALLS: list[str] = []
 _COLLECTION_COUNTER = 0
+_FAIL_NEXT_DIGEST = False
 
 
 def _write_calls() -> None:
@@ -84,8 +85,12 @@ class FakeNewsSource:
 
 class FakeAIClient:
     def chat(self, messages, **kwargs):
+        global _FAIL_NEXT_DIGEST
         _CALLS.append("digest")
         _write_calls()
+        if _FAIL_NEXT_DIGEST:
+            _FAIL_NEXT_DIGEST = False
+            raise TimeoutError("fixture DeepSeek Read timed out")
         content = json.loads(messages[-1]["content"])
         ids = content.get("allowed_item_ids") or [item["id"] for item in content.get("items", [])]
         response = {
@@ -103,7 +108,7 @@ def _service_factory():
         stock_name_lookup=lambda code: "测试股票" + code,
     )
     today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
-    for index in range(25):
+    for index in range(65):
         timestamp = datetime.now(timezone.utc).isoformat()
         snippet = "<img src=x onerror=alert(1)>" if index == 0 else "市场资讯 fixture 片段 " + str(index)
         store.upsert_items([NewsItem(
@@ -210,6 +215,108 @@ def _run_scheduled_digest_fixture():
     queued = service.submit_digest("scheduled", force=True)
     completed = service.wait_for_run(queued["run_id"], timeout=30)
     return completed or {"run_id": queued["run_id"], "status": "running"}
+
+
+def _seed_failed_digest(service):
+    run_id = service.store.create_run("digest", "scheduled")
+    day = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    finished_at = datetime.now(timezone.utc).isoformat()
+    service.store.update_run(
+        run_id, status="failed", result={"run_id": run_id, "kind": "digest", "status": "failed", "day": day},
+        error="fixture DeepSeek Read timed out", finished_at=finished_at,
+    )
+    return {"run_id": run_id, "day": day, "finished_at": finished_at}
+
+
+@server.app.post("/__test__/make-digest-unavailable")
+def _make_digest_unavailable_fixture():
+    service = server._investment_news_or_503()
+    day = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    yesterday = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+    if not service.store.get_digest(yesterday):
+        timestamp = datetime.now(timezone.utc).isoformat()
+        payload = {
+            "market_themes": [{"text": "历史日期综述 fixture", "item_ids": [], "citation_count": 0, "citations": []}],
+            "policy_regulatory": [], "watchlist": [], "risks": [],
+        }
+        service.store.save_digest(yesterday, payload, service.store.daily_input_hash(yesterday), "browser-fixture",
+                                  input_count=0, source_count=0, data_through=timestamp)
+    with service.store._write_lock, service.store._connect() as db:
+        db.execute("DELETE FROM daily_digests WHERE day = ?", (day,))
+    return {"day": day, "previous_day": yesterday}
+
+
+@server.app.post("/__test__/add-unlisted-stock-news")
+def _add_unlisted_stock_news_fixture():
+    service = server._investment_news_or_503()
+    timestamp = datetime.now(timezone.utc).isoformat()
+    item = NewsItem(
+        id="fixture-unlisted-stock-news", title="未在自选列表中的关联股票资讯",
+        url="https://example.test/stock/unlisted", snippet="历史股票资讯 fixture",
+        source_id="eastmoney_stock", source_name="测试个股来源",
+        published_at=timestamp, collected_at=timestamp, kind="watchlist", symbols=("000001",),
+    )
+    service.store.upsert_items([item])
+    return {"item_id": item.id}
+
+
+@server.app.post("/__test__/failed-digest")
+def _create_failed_digest_fixture():
+    service = server._investment_news_or_503()
+    return _seed_failed_digest(service)
+
+
+@server.app.post("/__test__/failed-digest-with-later-success")
+def _create_failed_then_successful_digest_fixture():
+    service = server._investment_news_or_503()
+    failed = _seed_failed_digest(service)
+    _seed_available_digest(service)
+    later_run_id = service.store.create_run("digest", "manual")
+    later_finished_at = datetime.now(timezone.utc).isoformat()
+    service.store.update_run(
+        later_run_id, status="succeeded",
+        result={"run_id": later_run_id, "kind": "digest", "status": "succeeded", "day": failed["day"]},
+        finished_at=later_finished_at,
+    )
+    return {"run_id": failed["run_id"], "later_run_id": later_run_id}
+
+
+def _seed_available_digest(service):
+    day = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    data_through = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "market_themes": [{
+            "text": "可用的今日综述 fixture", "item_ids": ["fixture-market-0"], "citation_count": 1,
+            "citations": [{"item_id": "fixture-market-0", "title": "测试市场资讯 0",
+                           "source_name": "测试市场来源", "url": "https://example.test/market/0"}],
+        }],
+        "policy_regulatory": [], "watchlist": [], "risks": [],
+    }
+    service.store.save_digest(
+        day, payload, service.store.daily_input_hash(day), "browser-fixture",
+        input_count=1, source_count=1, data_through=data_through,
+    )
+    return day
+
+
+@server.app.post("/__test__/failed-digest-after-available-summary")
+def _create_failed_digest_after_summary_fixture():
+    service = server._investment_news_or_503()
+    _seed_available_digest(service)
+    return _seed_failed_digest(service)
+
+
+@server.app.post("/__test__/available-digest-only")
+def _create_available_digest_fixture():
+    service = server._investment_news_or_503()
+    return {"day": _seed_available_digest(service)}
+
+
+@server.app.post("/__test__/fail-next-digest")
+def _fail_next_digest_fixture():
+    global _FAIL_NEXT_DIGEST
+    _FAIL_NEXT_DIGEST = True
+    return {"will_fail": True}
 
 
 if __name__ == "__main__":

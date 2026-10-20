@@ -61,7 +61,12 @@ class QuestionRouter:
             re.fullmatch(r"\s*(?:(?:分析|看看|查看|复盘)\s*)?(?:(?:今日|今天|近期|最近|近五交易日|近5日)\s*)?(?:股票|股市)?行情\s*[？?。]?", text)
         )
         if is_orphan_market_horizon(text):
-            return QuestionRoute("clarification", False, False)
+            return QuestionRoute("market_recap", False, True)
+        if re.fullmatch(
+            r"\s*(?:(?:帮我|请)?\s*)?(?:(?:分析|看看|查看|了解)(?:一下)?\s*)?(?:(?:A股|股市|股票)\s*)?(?:行情|走势|表现|涨跌)(?:怎么样|如何)?\s*[？?。]?",
+            text,
+        ):
+            return QuestionRoute("market_recap", False, True)
         if broad_market and any(word in text for word in ("A股", "大盘", "市场", "行情", "指数", "两市")):
             return QuestionRoute("market_recap", False, True)
         if any(word in text for word in self._RECAP) and any(word in text for word in ("A股", "大盘", "市场", "行情", "指数", "复盘")):

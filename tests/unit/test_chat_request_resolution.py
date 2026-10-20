@@ -38,10 +38,11 @@ def test_generic_market_request_defaults_to_a_share_and_today():
     assert result.route.intent == "market_recap"
     assert result.market_window.label == "今日"
     assert result.window_origin == "default"
-    assert "A股" in result.effective_question
+    assert "默认范围：A股大盘" in result.effective_question
+    assert "默认时间：今日" in result.effective_question
 
 
-def test_market_intent_without_subject_defaults_to_broad_a_share_unless_single_stock_requested():
+def test_market_intent_without_subject_defaults_to_broad_a_share():
     result = resolve_chat_request(
         "今天表现如何", ScopeRequest.auto(), None, NOW,
         analysis=_analysis("market_analysis", "none", "", "trend", "今日"),
@@ -50,15 +51,70 @@ def test_market_intent_without_subject_defaults_to_broad_a_share_unless_single_s
     assert isinstance(result, ResolvedRequest)
     assert result.route.intent == "market_recap"
     assert result.market_window.label == "今日"
-    assert "A股" in result.effective_question
+    assert "默认范围：A股大盘" in result.effective_question
 
     single_stock = resolve_chat_request(
         "个股今日走势", ScopeRequest.auto(), None, NOW,
         analysis=_analysis("market_analysis", "none", "", "trend", "今日"),
     )
     assert isinstance(single_stock, ResolvedRequest)
-    assert single_stock.route.intent == "market_trend"
-    assert single_stock.route.requires_company is True
+    assert single_stock.route.intent == "market_recap"
+    assert single_stock.route.requires_company is False
+    assert "默认范围：A股大盘" in single_stock.effective_question
+
+
+def test_explicit_market_subject_and_time_are_preserved_while_missing_time_defaults():
+    equity = resolve_chat_request(
+        "分析福耀玻璃股价表现", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "福耀玻璃", "trend"),
+    )
+    broad_explicit_window = resolve_chat_request(
+        "分析大盘近五交易日走势", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "broad_market", "A股", "recap", "近五交易日"),
+    )
+
+    assert isinstance(equity, ResolvedRequest)
+    assert equity.route.intent == "market_trend"
+    assert equity.market_window.label == "今日"
+    assert "默认时间：今日" in equity.effective_question
+    assert isinstance(broad_explicit_window, ResolvedRequest)
+    assert broad_explicit_window.market_window.trading_days == 5
+    assert broad_explicit_window.window_origin == "explicit"
+    assert "默认时间：今日" not in broad_explicit_window.effective_question
+
+
+def test_unparseable_market_time_still_requires_clarification():
+    result = resolve_chat_request(
+        "分析长江电力未来行情", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "长江电力", "trend", "未来"),
+    )
+
+    assert isinstance(result, Clarification)
+    assert result.missing_field == "window"
+
+
+def test_market_request_with_model_assigned_broad_scope_defaults_explicitly():
+    result = resolve_chat_request(
+        "分析行情", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "broad_market", "A股", "recap", "",
+                           needs_clarification=True, clarification_question="请补充时间范围。"),
+    )
+
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_recap"
+    assert result.market_window.label == "今日"
+    assert "默认范围：A股大盘" in result.effective_question
+
+
+def test_financial_trend_is_not_given_market_defaults():
+    result = resolve_chat_request(
+        "农业银行营收趋势", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("financial_report", "equity", "农业银行", "report_trend"),
+    )
+
+    assert isinstance(result, Clarification)
+    assert result.intent == "financial_trend"
+    assert result.missing_field == "window"
 
 
 def test_orphan_seven_days_defaults_to_a_share_market_recap():
@@ -74,7 +130,7 @@ def test_orphan_seven_days_defaults_to_a_share_market_recap():
     assert result.market_window.start_date.isoformat() == "2026-10-03"
     assert result.market_window.end_date.isoformat() == "2026-10-09"
     assert result.window_origin == "explicit"
-    assert "A股" in result.effective_question
+    assert "默认范围：A股大盘" in result.effective_question
 
 
 def test_completed_broad_market_context_allows_short_horizon_correction():
@@ -274,7 +330,7 @@ def test_company_market_request_without_period_defaults_to_today():
     assert result.route.intent == "market_trend"
     assert result.market_window.label == "今日"
     assert result.window_origin == "default"
-    assert result.effective_question.endswith("今日")
+    assert result.effective_question.endswith("默认时间：今日）")
 
 
 def test_company_recent_market_request_defaults_to_five_trading_days():

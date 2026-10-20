@@ -139,6 +139,8 @@ def test_analyzer_uses_bounded_context_and_parses_structured_model_json():
     system_prompt, user_prompt = calls[0]
     assert "JSON" in system_prompt
     assert "思维链" in system_prompt
+    assert "默认 A 股大盘" in system_prompt
+    assert "默认今日" in system_prompt
     assert "分析今日a股行情" in user_prompt
     assert "最近一轮: 用户问大盘" in user_prompt
     assert "缺少市场时默认 A 股" in system_prompt

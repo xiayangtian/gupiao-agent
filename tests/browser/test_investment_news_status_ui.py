@@ -70,6 +70,7 @@ def test_digest_selector_lists_dates_and_hides_legacy_multiday_summary(app_url):
                   "title:document.querySelector('#news-digest-title')?.textContent,"
                   "badge:document.querySelector('#news-digest-badge')?.textContent,"
                   "options:[...document.querySelector('#news-digest-day')?.options||[]].map(option=>option.value),"
+                  "meta:document.querySelector('#news-digest-meta')?.textContent,"
                   "summary:document.querySelector('#news-digest')?.textContent})")
         state = json.loads(result["data"]["result"])
         available = _browser(session, "eval", "fetch('/api/investment-news/digest/days').then(r=>r.json())")
@@ -77,7 +78,13 @@ def test_digest_selector_lists_dates_and_hides_legacy_multiday_summary(app_url):
         assert state["options"] == available["data"]["result"]["days"]
         assert state["title"] == "今日 AI 综述"
         assert state["badge"] == "输入已变化"
-        assert "旧版跨日综述已停用" in state["summary"]
+        assert "该综述覆盖多日资讯" in state["summary"]
+        assert "记录仍保留" in state["summary"]
+        assert "旧版跨日输入范围" not in state["meta"]
+        coverage = _browser(session, "eval", "fetch('/api/investment-news/digest').then(r=>r.json()).then(d=>"
+                         "JSON.stringify({start:d.digest.payload.coverage_start_day,end:d.digest.payload.coverage_end_day}))")
+        coverage_state = json.loads(coverage["data"]["result"])
+        assert coverage_state["start"] + " 至 " + coverage_state["end"] in state["summary"]
         assert "不应展示的旧版跨日摘要" not in state["summary"]
         assert "周末重点回顾" not in state["summary"]
         assert _browser(session, "errors")["data"].get("errors", []) == []
@@ -279,6 +286,54 @@ def test_symbol_filter_availability_is_explained_for_each_news_kind(app_url):
         _browser(session, "close", allow_failure=True)
 
 
+def test_watchlist_news_cards_show_names_but_filter_by_codes(app_url):
+    session = "news-stock-name-labels-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url + "/#/investment-news")
+    try:
+        _browser(session, "click", '[data-news-kind="watchlist"]')
+        _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 350))")
+        card = _browser(session, "eval", "(()=>{const item=[...document.querySelectorAll('#news-list .news-item')].find(node=>node.textContent.includes('长江电力测试资讯'));"
+                            "const select=document.querySelector('#news-symbol-filter');"
+                            "return JSON.stringify({metadata:item?.querySelector('.news-item-related-stocks')?.textContent,"
+                            "optionValue:[...select.options].find(option=>option.textContent.includes('长江电力'))?.value});})()")
+        current = json.loads(card["data"]["result"])
+        assert "长江电力" in current["metadata"]
+        assert "600900" not in current["metadata"]
+        assert current["optionValue"] == "600900"
+
+        _browser(session, "eval", "(()=>{const select=document.querySelector('#news-symbol-filter');window.__newsRequest='';"
+                  "const realFetch=window.fetch.bind(window);window.fetch=(url,options)=>{"
+                  "if(String(url).includes('/api/investment-news?'))window.__newsRequest=String(url);return realFetch(url,options);};"
+                  "select.value='600900';select.dispatchEvent(new Event('change',{bubbles:true}));})()")
+        _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 350))")
+        filtered = _browser(session, "eval", "(()=>{const item=[...document.querySelectorAll('#news-list .news-item')].find(node=>node.textContent.includes('长江电力测试资讯'));"
+                        "const url=new URL(window.__newsRequest,location.origin);return JSON.stringify({value:document.querySelector('#news-symbol-filter').value,"
+                        "querySymbol:url.searchParams.get('symbol'),metadata:item?.querySelector('.news-item-related-stocks')?.textContent});})()")
+        result = json.loads(filtered["data"]["result"])
+        assert result["value"] == "600900"
+        assert result["querySymbol"] == "600900"
+        assert "长江电力" in result["metadata"]
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
+def test_watchlist_news_cards_fall_back_to_code_without_current_name(app_url):
+    session = "news-stock-name-fallback-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url + "/#/investment-news")
+    try:
+        _browser(session, "eval", "fetch('/__test__/add-unlisted-stock-news',{method:'POST'}).then(r=>r.json())")
+        _browser(session, "click", '[data-news-kind="watchlist"]')
+        _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 350))")
+        card = _browser(session, "eval", "(()=>{const item=[...document.querySelectorAll('#news-list .news-item')].find(node=>node.textContent.includes('未在自选列表中的关联股票资讯'));"
+                            "return item?.querySelector('.news-item-related-stocks')?.textContent || '';})()")
+        assert "000001" in card["data"]["result"]
+        assert "测试股票000001" not in card["data"]["result"]
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
 def test_watchlist_filter_and_sort_controls_have_deliberate_rows(app_url):
     session = "news-sort-layout-" + uuid.uuid4().hex[:12]
     _browser(session, "open", app_url + "/#/investment-news")
@@ -295,6 +350,213 @@ def test_watchlist_filter_and_sort_controls_have_deliberate_rows(app_url):
         mobile = _browser(session, "eval", "JSON.stringify({viewport:innerWidth,document:document.documentElement.scrollWidth})")
         mobile_width = json.loads(mobile["data"]["result"])
         assert mobile_width["document"] == mobile_width["viewport"]
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
+def test_news_pagination_supports_first_last_jump_and_scrolls_to_new_page(app_url):
+    session = "news-pagination-navigation-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url + "/#/investment-news")
+
+    def wait_for_first_item_at_top():
+        result = _browser(session, "eval", "new Promise(resolve=>{const started=Date.now();const check=()=>{"
+                        "const item=document.querySelector('#news-list > .news-item');const top=item?.getBoundingClientRect().top;"
+                        "if(item&&document.activeElement===item&&top>=0&&top<60)resolve(true);else if(Date.now()-started>2500)resolve(false);"
+                        "else setTimeout(check,40);};check();})")
+        assert result["data"]["result"] is True
+
+    try:
+        _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 250))")
+        initial = _browser(session, "eval", "JSON.stringify({page:document.querySelector('#news-page-number')?.value||null,"
+                  "label:document.querySelector('#news-page-label')?.textContent,"
+                  "firstDisabled:document.querySelector('#news-page-first')?.disabled,"
+                  "lastDisabled:document.querySelector('#news-page-last')?.disabled,"
+                  "max:document.querySelector('#news-page-number')?.max,total:document.querySelector('#news-page-number')?.getAttribute('aria-label')})")
+        initial_state = json.loads(initial["data"]["result"])
+        assert initial_state["page"] == "1"
+        assert initial_state["label"].startswith("第 1 / 4 页 · 共 ")
+        assert initial_state["label"].endswith(" 条")
+        assert initial_state["firstDisabled"] is True
+        assert initial_state["lastDisabled"] is False
+        assert initial_state["max"] == "4"
+        assert initial_state["total"] == "跳转到第几页"
+
+        _browser(session, "eval", "(()=>{const realFetch=window.fetch.bind(window);window.__newsPageRequests=[];window.fetch=(url,options)=>{"
+                  "if(String(url).includes('/api/investment-news?'))window.__newsPageRequests.push(String(url));"
+                  "return realFetch(url,options);};})()")
+
+        _browser(session, "click", "#news-page-next")
+        wait_for_first_item_at_top()
+        second_page = _browser(session, "eval", "(()=>{const first=document.querySelector('#news-list > .news-item');"
+                  "const request=new URL(window.__newsPageRequests.at(-1),location.origin);return JSON.stringify({"
+                  "page:document.querySelector('#news-page-number').value,offset:request.searchParams.get('offset'),"
+                  "top:first?.getBoundingClientRect().top,firstDisabled:document.querySelector('#news-page-first').disabled})})()")
+        second_state = json.loads(second_page["data"]["result"])
+        assert second_state["page"] == "2"
+        assert second_state["offset"] == "20"
+        assert second_state["top"] is not None and 0 <= second_state["top"] < 60
+        assert second_state["firstDisabled"] is False
+
+        _browser(session, "fill", "#news-page-number", "3")
+        _browser(session, "click", "#news-page-jump")
+        wait_for_first_item_at_top()
+        third_page = _browser(session, "eval", "(()=>{const first=document.querySelector('#news-list > .news-item');"
+                  "const request=new URL(window.__newsPageRequests.at(-1),location.origin);return JSON.stringify({"
+                  "page:document.querySelector('#news-page-number').value,offset:request.searchParams.get('offset'),"
+                  "top:first?.getBoundingClientRect().top})})()")
+        third_state = json.loads(third_page["data"]["result"])
+        assert third_state["page"] == "3"
+        assert third_state["offset"] == "40"
+        assert third_state["top"] is not None and 0 <= third_state["top"] < 60
+
+        _browser(session, "fill", "#news-page-number", "2")
+        _browser(session, "press", "Enter")
+        wait_for_first_item_at_top()
+        enter_page = _browser(session, "eval", "(()=>{const first=document.querySelector('#news-list > .news-item');"
+                  "const request=new URL(window.__newsPageRequests.at(-1),location.origin);return JSON.stringify({"
+                  "page:document.querySelector('#news-page-number').value,offset:request.searchParams.get('offset'),"
+                  "top:first?.getBoundingClientRect().top})})()")
+        enter_state = json.loads(enter_page["data"]["result"])
+        assert enter_state["page"] == "2"
+        assert enter_state["offset"] == "20"
+        assert enter_state["top"] is not None and 0 <= enter_state["top"] < 60
+
+        _browser(session, "click", "#news-page-last")
+        wait_for_first_item_at_top()
+        last_page = _browser(session, "eval", "(()=>{const first=document.querySelector('#news-list > .news-item');"
+                  "const request=new URL(window.__newsPageRequests.at(-1),location.origin);return JSON.stringify({"
+                  "page:document.querySelector('#news-page-number').value,offset:request.searchParams.get('offset'),"
+                  "top:first?.getBoundingClientRect().top,nextDisabled:document.querySelector('#news-page-next').disabled,"
+                  "lastDisabled:document.querySelector('#news-page-last').disabled})})()")
+        last_state = json.loads(last_page["data"]["result"])
+        assert last_state["page"] == "4"
+        assert last_state["offset"] == "60"
+        assert last_state["top"] is not None and 0 <= last_state["top"] < 60
+        assert last_state["nextDisabled"] is True
+        assert last_state["lastDisabled"] is True
+
+        _browser(session, "click", "#news-page-first")
+        wait_for_first_item_at_top()
+        first_page = _browser(session, "eval", "(()=>{const first=document.querySelector('#news-list > .news-item');"
+                  "const request=new URL(window.__newsPageRequests.at(-1),location.origin);return JSON.stringify({"
+                  "page:document.querySelector('#news-page-number').value,offset:request.searchParams.get('offset'),"
+                  "top:first?.getBoundingClientRect().top,firstDisabled:document.querySelector('#news-page-first').disabled})})()")
+        first_state = json.loads(first_page["data"]["result"])
+        assert first_state["page"] == "1"
+        assert first_state["offset"] == "0"
+        assert first_state["top"] is not None and 0 <= first_state["top"] < 60
+        assert first_state["firstDisabled"] is True
+
+        _browser(session, "fill", "#news-page-number", "5")
+        _browser(session, "click", "#news-page-jump")
+        invalid_page = _browser(session, "eval", "JSON.stringify({page:document.querySelector('#news-page-number').value,"
+                      "invalid:document.querySelector('#news-page-number').getAttribute('aria-invalid'),"
+                      "status:document.querySelector('#news-list-status').textContent,"
+                      "requests:window.__newsPageRequests.length})")
+        invalid_state = json.loads(invalid_page["data"]["result"])
+        assert invalid_state["page"] == "5"
+        assert invalid_state["invalid"] == "true"
+        assert "1 到 4" in invalid_state["status"]
+        assert invalid_state["requests"] == 5
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
+def test_persisted_digest_failure_is_transient_but_missing_summary_keeps_inline_error(app_url):
+    session = "news-persisted-digest-failure-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url)
+    try:
+        _browser(session, "eval", "fetch('/__test__/make-digest-unavailable',{method:'POST'}).then(r=>r.json())")
+        seeded = _browser(session, "eval", "fetch('/__test__/failed-digest',{method:'POST'}).then(r=>r.json())")
+        assert seeded["data"]["result"]["run_id"]
+        _browser(session, "open", app_url + "/#/investment-news")
+        _browser(session, "eval", "new Promise(resolve=>setTimeout(resolve,350))")
+        status = _browser(session, "eval", "JSON.stringify({text:document.querySelector('#news-digest-run-status')?.textContent,"
+                        "className:document.querySelector('#news-digest-run-status')?.className,"
+                        "digest:document.querySelector('#news-digest')?.textContent})")
+        visible = json.loads(status["data"]["result"])
+        assert "最近一次定时综述失败" in visible["text"]
+        assert "fixture DeepSeek Read timed out" in visible["text"]
+        assert "error" in visible["className"]
+        assert "当天综述生成失败" in visible["digest"]
+        _browser(session, "eval", "new Promise(resolve=>setTimeout(resolve,5200))")
+        cleared = _browser(session, "eval", "JSON.stringify({status:document.querySelector('#news-digest-run-status')?.textContent,"
+                        "digest:document.querySelector('#news-digest')?.textContent})")
+        after_timeout = json.loads(cleared["data"]["result"])
+        assert after_timeout["status"] == ""
+        assert "当天综述生成失败" in after_timeout["digest"]
+        assert "fixture DeepSeek Read timed out" in after_timeout["digest"]
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
+def test_newer_successful_digest_suppresses_historical_failure_on_page_reopen(app_url):
+    session = "news-success-suppresses-digest-failure-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url)
+    try:
+        seeded = _browser(session, "eval", "fetch('/__test__/failed-digest-with-later-success',{method:'POST'}).then(r=>r.json())")
+        assert seeded["data"]["result"]["run_id"]
+        _browser(session, "open", app_url + "/#/investment-news")
+        _browser(session, "eval", "new Promise(resolve=>setTimeout(resolve,350))")
+        status = _browser(session, "eval", "JSON.stringify({text:document.querySelector('#news-digest-run-status')?.textContent,"
+                        "className:document.querySelector('#news-digest-run-status')?.className,"
+                        "digest:document.querySelector('#news-digest')?.textContent})")
+        visible = json.loads(status["data"]["result"])
+        assert "综述失败" not in visible["text"]
+        assert "error" not in visible["className"]
+        assert "可用的今日综述 fixture" in visible["digest"]
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
+def test_failure_newer_than_available_digest_only_shows_transient_banner(app_url):
+    session = "news-failure-after-available-digest-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url)
+    try:
+        seeded = _browser(session, "eval", "fetch('/__test__/failed-digest-after-available-summary',{method:'POST'}).then(r=>r.json())")
+        assert seeded["data"]["result"]["run_id"]
+        _browser(session, "open", app_url + "/#/investment-news")
+        _browser(session, "eval", "new Promise(resolve=>setTimeout(resolve,350))")
+        state = _browser(session, "eval", "JSON.stringify({status:document.querySelector('#news-digest-run-status')?.textContent,"
+                      "digest:document.querySelector('#news-digest')?.textContent})")
+        visible = json.loads(state["data"]["result"])
+        assert "最近一次定时综述失败" in visible["status"]
+        assert "fixture DeepSeek Read timed out" in visible["status"]
+        assert "可用的今日综述 fixture" in visible["digest"]
+        assert "当天综述生成失败" not in visible["digest"]
+        _browser(session, "eval", "new Promise(resolve=>setTimeout(resolve,5200))")
+        after_timeout = _browser(session, "eval", "JSON.stringify({status:document.querySelector('#news-digest-run-status')?.textContent,"
+                              "digest:document.querySelector('#news-digest')?.textContent})")
+        cleared = json.loads(after_timeout["data"]["result"])
+        assert cleared["status"] == ""
+        assert "可用的今日综述 fixture" in cleared["digest"]
+        assert "当天综述生成失败" not in cleared["digest"]
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
+def test_manual_digest_failure_banner_expires_but_inline_error_persists(app_url):
+    session = "news-manual-digest-failure-" + uuid.uuid4().hex[:12]
+    _browser(session, "open", app_url + "/#/investment-news")
+    try:
+        _browser(session, "eval", "fetch('/__test__/available-digest-only',{method:'POST'}).then(r=>r.json())")
+        _browser(session, "eval", "fetch('/__test__/fail-next-digest',{method:'POST'}).then(r=>r.json())")
+        _browser(session, "click", "#news-generate-digest")
+        _browser(session, "wait", "#news-digest-run-status.error")
+        initial = _browser(session, "eval", "document.querySelector('#news-digest-run-status')?.textContent")
+        assert "fixture DeepSeek Read timed out" in initial["data"]["result"]
+        _browser(session, "eval", "new Promise(resolve=>setTimeout(resolve,5200))")
+        after_timeout = _browser(session, "eval", "JSON.stringify({status:document.querySelector('#news-digest-run-status')?.textContent,"
+                              "digest:document.querySelector('#news-digest')?.textContent})")
+        cleared = json.loads(after_timeout["data"]["result"])
+        assert cleared["status"] == ""
+        assert "可用的今日综述 fixture" in cleared["digest"]
+        assert "当天综述生成失败" not in cleared["digest"]
         assert _browser(session, "errors")["data"].get("errors", []) == []
     finally:
         _browser(session, "close", allow_failure=True)

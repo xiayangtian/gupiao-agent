@@ -83,4 +83,4 @@ def test_orphan_medium_or_long_horizon_defaults_to_a_share_recap():
         assert isinstance(result, ResolvedRequest), query
         assert result.route.intent == "market_recap"
         assert result.market_window.label == expected_label
-        assert "A股" in result.effective_question
+        assert "默认范围：A股大盘" in result.effective_question

@@ -1,6 +1,7 @@
 """Isolated P2 acceptance app: local deterministic planner/model/market, no external calls."""
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -39,8 +40,8 @@ class _FixedPlanner:
     def __init__(self, _json_planner):
         pass
 
-    def plan(self, question, *_args, **_kwargs):
-        if "复盘" in question:
+    def plan(self, question, *_args, authoritative_intent=None, **_kwargs):
+        if authoritative_intent == "market_recap" or "复盘" in question:
             kinds = [("indices", "market_indices"), ("overview", "market_overview")]
             mode = "market_recap"
         else:
@@ -80,6 +81,20 @@ def build_app():
     app = visual_test_app.build_app()
     server.stock_index = _FixtureIndex()
     server.ExecutionPlanner = _FixedPlanner
+    from webapp.chat_intent import ChatIntentAnalysis
+
+    def analyze_intent(question, _context=""):
+        code = re.search(r"(?<!\d)\d{6}(?!\d)", question)
+        if "市盈率" in question:
+            return ChatIntentAnalysis("financial_knowledge", "none", "", "", "explain", "", False, "")
+        if any(term in question for term in ("A股", "大盘", "复盘")):
+            return ChatIntentAnalysis("market_analysis", "broad_market", "A股", "", "recap", question, False, "")
+        if code:
+            name = "贵州茅台" if code.group(0) == "600519" else ""
+            return ChatIntentAnalysis("market_analysis", "equity", name, code.group(0), "trend", question, False, "")
+        return ChatIntentAnalysis("market_analysis", "none", "", "", "trend", question, False, "")
+
+    server._analyze_chat_intent = analyze_intent
     server.rag_qa = RagQA(_NoStore(), _AnswerAI())
     server.TavilyWebSearch = _OfflineWeb
     cfg = server.RagConfig.load()

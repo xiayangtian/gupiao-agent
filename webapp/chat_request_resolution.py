@@ -57,6 +57,25 @@ _NON_A_SHARE_SUBJECTS = (
     "半导体", "债券", "基金", "外汇", "期货", "加密货币", "比特币",
 )
 _SINGLE_STOCK_TERMS = ("个股", "股价", "某只", "这只", "单只")
+_EXPLICIT_MARKET_SUBJECT_TERMS = (
+    "A股", "大盘", "指数", "上证", "深证", "沪深", "两市", "全市场", "市场整体",
+    "行业", "黄金", "白银", "金价", "银价", "原油", "油价", "商品", "期货",
+    "美股", "港股", "境外", "海外市场", "纳指", "标普", "道指", "恒生", "日经",
+)
+
+
+def _has_explicit_market_subject(question: str, analysis: ChatIntentAnalysis) -> bool:
+    if any(term in question for term in _EXPLICIT_MARKET_SUBJECT_TERMS):
+        return True
+    if (
+        analysis.subject_name
+        and analysis.subject_name not in {"股票", "个股", "股价", "股市", "证券"}
+        and analysis.subject_name in question
+    ):
+        return True
+    return bool(re.search(r"(?<!\d)\d{6}(?!\d)", question))
+
+
 def _restore_window(value: Any) -> MarketWindow | None:
     if not isinstance(value, Mapping):
         return None
@@ -241,6 +260,11 @@ def resolve_chat_request(
     previous_market_route = None if pending_fresh else _previous_market_route(previous_context)
     orphan_horizon = is_orphan_market_horizon(text)
     generic_market = _generic_market_question(text)
+    default_market_subject = (
+        analysis.category == "market_analysis"
+        and not _has_explicit_market_subject(text, analysis)
+        and not pending_fresh and previous_market_route is None
+    )
     default_a_share = (
         not pending_fresh and previous_market_route is None
         and (
@@ -255,7 +279,7 @@ def resolve_chat_request(
                     and analysis.task_kind in {"quote", "trend", "recap"})
             ))
         )
-    )
+    ) or default_market_subject
     explicit_overseas = any(term in text for term in ("港股", "香港股", "美股", "境外市场", "海外市场"))
     contextual_window_update = bool(previous_market_route and (
         orphan_horizon or (generic_market and not explicit_overseas)
@@ -283,6 +307,7 @@ def resolve_chat_request(
     window = resolve_market_window(time_text, now) if market_request else None
     financial_period = resolve_financial_period(time_text) if analysis.category == "financial_report" else None
     effective_question = text
+    default_market_window = False
     window_origin: Literal["explicit", "fuzzy_default", "default", "clarification", "none"] = (
         "fuzzy_default" if window and is_fuzzy_market_horizon(text)
         else "explicit" if window else "none"
@@ -290,8 +315,13 @@ def resolve_chat_request(
     consumed_version = None
 
     if default_a_share:
-        if window is None and not analysis.time_expression:
+        if (
+            window is None
+            and (not analysis.time_expression.strip() or analysis.time_expression.strip() == text)
+            and not has_market_period_expression(time_text)
+        ):
             window = resolve_market_window("今日", now)
+            default_market_window = window is not None
             window_origin = "default"
         if orphan_horizon:
             effective_question = f"A股大盘行情 {text}"
@@ -322,13 +352,20 @@ def resolve_chat_request(
             window_origin = "default" if inherited_window is None else "explicit"
         effective_question = f"分析{text}市场行情 {window.label if window else '今日'}"
     elif default_overseas:
-        window = window or resolve_market_window("今日", now)
+        if window is None:
+            window = resolve_market_window("今日", now)
+            default_market_window = window is not None
         if window is not None and window_origin == "none":
             window_origin = "default"
         effective_question = f"分析{text}市场行情 {window.label if window else '今日'}"
-    elif market_request and window is None and not analysis.time_expression:
+    elif (
+        market_request and not pending_fresh and window is None
+        and (not analysis.time_expression.strip() or analysis.time_expression.strip() == text)
+        and not has_market_period_expression(time_text)
+    ):
         window = resolve_market_window("今日", now)
         if window is not None:
+            default_market_window = True
             window_origin = "default"
             effective_question = f"{text} 今日"
 
@@ -359,6 +396,7 @@ def resolve_chat_request(
                              options=("财报经营指标", "证券价格走势"))
     if analysis.needs_clarification and consumed_version is None and not (
         default_a_share or default_overseas or contextual_window_update or contextual_market_update
+        or default_market_window
     ):
         if analysis.subject_kind == "none" or (route.requires_company and not analysis.subject_name and not analysis.stock_code):
             missing_field: Literal["subject", "window", "kind"] = "subject"
@@ -397,6 +435,13 @@ def resolve_chat_request(
         window_origin = "fuzzy_default"
     if consumed_version is not None and window_origin == "explicit":
         window_origin = "clarification"
+    defaults = []
+    if default_a_share and not _has_explicit_market_subject(text, analysis):
+        defaults.append("默认范围：A股大盘")
+    if default_market_window:
+        defaults.append("默认时间：今日")
+    if defaults:
+        effective_question = f"{text}（{ '；'.join(defaults) }）"
     return ResolvedRequest(
         route=route, effective_question=effective_question, market_window=window,
         financial_period=financial_period, window_origin=window_origin,

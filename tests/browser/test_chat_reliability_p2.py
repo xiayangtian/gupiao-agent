@@ -64,15 +64,24 @@ def _calls(url):
         return json.load(response)
 
 
-def test_clarification_avoids_planner_and_sources(app_url):
-    session = "p2-clarify-" + uuid.uuid4().hex
+def test_unscoped_market_request_defaults_to_a_share_today(app_url):
+    session = "p2-market-default-" + uuid.uuid4().hex
     _browser(session, "open", app_url + "/#/chat")
     try:
         before = _calls(app_url)
-        view = _send(session, "股价走势")
-        assert "请明确公司" in view["text"]
-        assert _calls(app_url) == before
+        view = _send(session, "行情")
+        assert "无法安全识别" not in view["text"]
+        assert _calls(app_url) != before
         assert not view["overflow"]
+        session_id = json.loads(_browser(session, "eval", "JSON.stringify(chatSessionId)")["data"]["result"])
+        with urllib.request.urlopen(app_url + "/api/chat/sessions/" + session_id, timeout=5) as response:
+            detail = json.load(response)
+        run = next(message["run"] for message in reversed(detail["messages"])
+                   if message.get("role") == "assistant" and message.get("run"))
+        assert run["execution_plan"]["source_mode"] == "market_recap"
+        assert run["execution_plan"]["window_origin"] == "default"
+        assert run["execution_plan"]["market_window"]["label"] == "今日"
+        assert run["retrieval_report_ids"] == []
         assert _browser(session, "errors")["data"].get("errors", []) == []
     finally:
         _browser(session, "close", allow_failure=True)
@@ -90,6 +99,43 @@ def test_company_without_report_market_and_recap_show_actual_coverage(app_url):
         assert "总量未知" in recap["text"]
         assert "行业资金流" in recap["text"]
         assert not recap["overflow"]
+        assert _browser(session, "errors")["data"].get("errors", []) == []
+    finally:
+        _browser(session, "close", allow_failure=True)
+
+
+def test_session_id_stays_stable_and_is_shown_with_session(app_url):
+    session = "p2-session-id-" + uuid.uuid4().hex
+    _browser(session, "open", app_url + "/#/chat")
+    try:
+        _browser(session, "click", "#chat-new-btn")
+        _browser(session, "wait", "#chat-session-identity code")
+        first_id = json.loads(_browser(session, "eval", "JSON.stringify(document.querySelector('#chat-session-identity code')?.textContent || '')")["data"]["result"])
+        assert first_id
+
+        _browser(session, "fill", "#chat-input", "600519 2026-09-24 股价走势")
+        _browser(session, "click", "#chat-send-btn")
+        _browser(session, "wait", "#chat-history .chat-run")
+        same_id = json.loads(_browser(session, "eval", "JSON.stringify(document.querySelector('#chat-session-identity code')?.textContent || '')")["data"]["result"])
+        list_id = json.loads(_browser(session, "eval", "JSON.stringify(document.querySelector('.chat-session-item.active .chat-session-id code')?.textContent || '')")["data"]["result"])
+        assert same_id == first_id
+        assert list_id == first_id
+
+        _browser(session, "fill", "#chat-input", "600519 今日行情")
+        _browser(session, "click", "#chat-send-btn")
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            count = json.loads(_browser(session, "eval", "JSON.stringify(document.querySelectorAll('#chat-history .chat-run').length)")["data"]["result"])
+            if count >= 2:
+                break
+            time.sleep(.2)
+        assert count >= 2
+        assert json.loads(_browser(session, "eval", "JSON.stringify(document.querySelector('#chat-session-identity code')?.textContent || '')")["data"]["result"]) == first_id
+
+        second_id = json.loads(_browser(session, "eval", "(async()=>{const r=await fetch('/api/chat/sessions',{method:'POST'});const d=await r.json();await openChatSession(d.session_id);return JSON.stringify(d.session_id)})()")["data"]["result"])
+        assert second_id and second_id != first_id
+        restored_id = json.loads(_browser(session, "eval", "(async()=>{await openChatSession(" + json.dumps(first_id) + ");return JSON.stringify(document.querySelector('#chat-session-identity code')?.textContent || '')})()")["data"]["result"])
+        assert restored_id == first_id
         assert _browser(session, "errors")["data"].get("errors", []) == []
     finally:
         _browser(session, "close", allow_failure=True)

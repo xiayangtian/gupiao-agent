@@ -18,6 +18,7 @@
     rangeDays: 1,
     offset: 0,
     total: 0,
+    newsRequestId: 0,
     watchlist: [],
     status: null,
     autocompleteTimer: null,
@@ -132,10 +133,81 @@
     }
   }
 
+  function shanghaiDay(value) {
+    if (!value) return '';
+    var date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(date);
+  }
+
+  function latestUnrecoveredDigestFailure(day, newerDigestAt) {
+    if (!state.status) return null;
+    var failures = (state.status.recent_runs || []).filter(function (run) {
+      var runDay = run && run.result && run.result.day || shanghaiDay(run && (run.finished_at || run.started_at));
+      return run && run.kind === 'digest' && run.status === 'failed' && runDay === day;
+    });
+    failures.sort(function (a, b) {
+      return Date.parse(b.finished_at || b.started_at || '') - Date.parse(a.finished_at || a.started_at || '');
+    });
+    var failure = failures[0];
+    if (!failure) return null;
+    var failureTime = Date.parse(failure.finished_at || failure.started_at || '');
+    var outputTime = Date.parse(newerDigestAt || '');
+    var latestSuccess = state.status.latest_successful_runs && state.status.latest_successful_runs.digest;
+    var successTime = Date.parse(latestSuccess && (latestSuccess.finished_at || latestSuccess.started_at) || '');
+    if ((Number.isFinite(outputTime) && outputTime >= failureTime) ||
+        (Number.isFinite(successTime) && successTime >= failureTime)) return null;
+    return failure;
+  }
+
+  function digestFailureMessage(run) {
+    var trigger = run.trigger === 'scheduled' ? '定时' : '手动';
+    var finished = formatTime(run.finished_at || run.started_at);
+    return '最近一次' + trigger + '综述失败（' + finished + '）：' + (run.error || '请查看运行记录。');
+  }
+
+  function appendDigestFailureNotice(container, day, newerDigestAt) {
+    var failure = latestUnrecoveredDigestFailure(day, newerDigestAt);
+    if (!failure) return false;
+    var finished = formatTime(failure.finished_at || failure.started_at);
+    var dateLabel = day === shanghaiToday() ? '当天' : day;
+    var message = dateLabel + '综述生成失败（' + finished + '）：' + (failure.error || '请查看运行记录。') + '。生成成功前，此说明会保留。';
+    container.appendChild(node('p', 'news-empty', message));
+    return true;
+  }
+
+  function clearRecoveredDigestFailureStatus(generatedAt) {
+    var status = byId('news-digest-run-status');
+    if (state.busy.digest || !status || !status.classList.contains('error') ||
+        status.textContent.indexOf('最近一次') !== 0 || latestUnrecoveredDigestFailure(shanghaiToday(), generatedAt)) return;
+    setStatus('news-digest-run-status', '');
+  }
+
+  function restoreDigestRunStatus() {
+    if (!state.status || state.busy.digest) return;
+    var statusId = 'news-digest-run-status';
+    var active = state.status.active_digest;
+    if (active) {
+      var activeTrigger = active.trigger === 'scheduled' ? '定时' : '手动';
+      setStatus(statusId, activeTrigger + '综述生成中…');
+      return;
+    }
+    var failure = latestUnrecoveredDigestFailure(shanghaiToday());
+    if (!failure) {
+      setStatus(statusId, '');
+      return;
+    }
+    setStatus(statusId, digestFailureMessage(failure), 'error', true);
+  }
+
   async function loadStatus() {
     try {
       state.status = await requestJson('/api/investment-news/status');
-      if (state.observedRunStatuses === null) state.observedRunStatuses = runStatusSnapshot(state.status.recent_runs);
+      var pageEntry = state.observedRunStatuses === null;
+      if (pageEntry) state.observedRunStatuses = runStatusSnapshot(state.status.recent_runs);
+      if (pageEntry) restoreDigestRunStatus();
       var messages = ['定时采集：每日 09:00–16:00 整点（Asia/Shanghai）；自动综述：09:00、16:00。'];
       if (!state.status.ai_configured) messages.push('AI 未配置，综述生成可能失败。');
       setStatus('news-status', messages.join(' '));
@@ -179,6 +251,7 @@
     if (collectionRuns.some(function (run) { return ['succeeded', 'partial'].indexOf(run.status) !== -1; })) {
       applyLatestCollectionDay();
       digestRefreshed = state.digestDay === shanghaiToday();
+      await loadWatchlist();
       await Promise.all([loadNews(), digestRefreshed ? loadDigest() : Promise.resolve()]);
       setStatus('news-collection-status', '定时采集完成，资讯已更新。', 'success', true);
     } else if (collectionRuns.some(function (run) { return run.status === 'failed'; })) {
@@ -198,15 +271,11 @@
       await loadDigestDays(latestDigestDay);
       if (!digestRefreshed || dayChanged) await loadDigest();
       digestRefreshed = true;
-      setStatus('news-digest-run-status', '定时综述已更新并切换至 ' + latestDigestDay + '。', 'success', true);
+      setStatus('news-digest-run-status', '定时综述已更新并切换至 ' + latestDigestDay + '。', 'success');
     }
-    var failedDigestRuns = digestRuns.filter(function (run) { return run.status === 'failed'; });
-    failedDigestRuns.sort(function (a, b) {
-      return Date.parse(a.finished_at || '') - Date.parse(b.finished_at || '');
-    });
-    if (failedDigestRuns.length) {
-      var failedDigestRun = failedDigestRuns[failedDigestRuns.length - 1];
-      setStatus('news-digest-run-status', '定时综述失败：' + (failedDigestRun.error || '请查看运行记录。'), 'error', true);
+    var failedDigestRun = latestUnrecoveredDigestFailure(shanghaiToday());
+    if (failedDigestRun && digestRuns.some(function (run) { return run.run_id === failedDigestRun.run_id; })) {
+      setStatus('news-digest-run-status', digestFailureMessage(failedDigestRun), 'error', true);
     }
   }
 
@@ -322,6 +391,7 @@
       if (digestTitle) digestTitle.textContent = 'AI 综述';
       if (badge) { badge.textContent = '暂无可用日期'; badge.className = 'badge badge-info'; }
       if (meta) meta.textContent = '日期筛选仅显示已生成综述的日期。';
+      if (appendDigestFailureNotice(content, shanghaiToday(), null)) return;
       content.appendChild(node('p', 'news-empty', '尚无已生成的综述。生成后可在日期列表中查看。'));
       return;
     }
@@ -331,9 +401,13 @@
       if (!digest) {
         if (digestTitle) digestTitle.textContent = state.digestDay === shanghaiToday() ? '今日 AI 综述' : state.digestDay + ' AI 综述';
         if (badge) { badge.textContent = '尚未生成'; badge.className = 'badge badge-info'; }
+        if (state.digestDay !== shanghaiToday()) appendDigestFailureNotice(content, shanghaiToday(), null);
+        if (appendDigestFailureNotice(content, state.digestDay, null)) return;
         content.appendChild(node('p', 'news-empty', state.digestDay + ' 的综述尚未生成。手动生成只读取已入库资讯，不会触发采集。'));
         return;
       }
+      if (state.digestDay !== shanghaiToday()) appendDigestFailureNotice(content, shanghaiToday(), digest.generated_at);
+      clearRecoveredDigestFailureStatus(digest.generated_at);
       if (badge) {
         badge.textContent = response.stale ? '输入已变化' : '已生成';
         badge.className = 'badge ' + (response.stale ? 'badge-warn' : 'badge-ok');
@@ -344,8 +418,9 @@
       var hasLegacyMultidayWindow = payload.coverage_start_day && payload.coverage_end_day &&
         payload.coverage_start_day < payload.coverage_end_day;
       if (hasLegacyMultidayWindow) {
-        if (meta) meta.textContent = '该摘要使用旧版跨日输入范围。';
-        content.appendChild(node('p', 'news-empty', '旧版跨日综述已停用，请重新生成以查看当日摘要。'));
+        if (meta) meta.textContent = '该记录覆盖 ' + payload.coverage_start_day + ' 至 ' + payload.coverage_end_day + '，属于多日摘要。';
+        content.appendChild(node('p', 'news-empty', '该综述覆盖多日资讯（' + payload.coverage_start_day + ' 至 ' + payload.coverage_end_day + '），生成于 ' + formatTime(digest.generated_at) + '。记录仍保留；当前仅展示单日综述。请确保服务已重启至最新版本后重新生成。'));
+        appendDigestFailureNotice(content, state.digestDay, digest.generated_at);
         return;
       }
       if (meta) {
@@ -439,7 +514,7 @@
     var list = byId('news-list');
     if (!list) return;
     list.replaceChildren();
-    state.total = Number(data.total || 0);
+    state.total = Math.max(0, Number(data.total || 0));
     var items = Array.isArray(data.items) ? data.items : [];
     if (!items.length) {
       list.appendChild(node('li', 'news-empty', '该日期范围暂无已采集资讯。可单独点击“采集资讯”获取更新。'));
@@ -483,13 +558,28 @@
       list.appendChild(card);
     });
 
-    var page = Math.floor(state.offset / PAGE_SIZE) + 1;
+    var pageCount = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
+    var page = state.total ? Math.min(pageCount, Math.floor(state.offset / PAGE_SIZE) + 1) : 1;
     var label = byId('news-page-label');
+    var first = byId('news-page-first');
     var previous = byId('news-page-prev');
     var next = byId('news-page-next');
-    if (label) label.textContent = '第 ' + page + ' 页 · 共 ' + state.total + ' 条';
-    if (previous) previous.disabled = state.offset <= 0;
-    if (next) next.disabled = state.offset + PAGE_SIZE >= state.total;
+    var last = byId('news-page-last');
+    var pageNumber = byId('news-page-number');
+    var pageJump = byId('news-page-jump');
+    if (label) label.textContent = '第 ' + page + ' / ' + pageCount + ' 页 · 共 ' + state.total + ' 条';
+    if (pageNumber) {
+      pageNumber.min = '1';
+      pageNumber.max = String(pageCount);
+      pageNumber.value = String(page);
+      pageNumber.disabled = state.total === 0;
+      pageNumber.removeAttribute('aria-invalid');
+    }
+    if (first) first.disabled = state.total === 0 || page <= 1;
+    if (previous) previous.disabled = state.total === 0 || page <= 1;
+    if (next) next.disabled = state.total === 0 || page >= pageCount;
+    if (last) last.disabled = state.total === 0 || page >= pageCount;
+    if (pageJump) pageJump.disabled = state.total === 0;
     var meta = byId('news-list-meta');
     if (meta) {
       var rangeLabel = data.start_day && data.end_day ? ' · 日期：' + data.start_day + ' 至 ' + data.end_day : '';
@@ -515,12 +605,45 @@
     });
   }
 
-  async function loadNews() {
+  function scrollToFirstNewsItem() {
+    var firstItem = byId('news-list') && byId('news-list').querySelector('.news-item');
+    if (!firstItem) return;
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    firstItem.setAttribute('tabindex', '-1');
+    firstItem.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    firstItem.focus({ preventScroll: true });
+  }
+
+  function navigateToPage(page) {
+    var pageCount = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
+    if (!Number.isInteger(page) || page < 1 || page > pageCount) return;
+    state.offset = (page - 1) * PAGE_SIZE;
+    loadNews({ scrollToFirst: true });
+  }
+
+  function submitPageJump() {
+    var pageNumber = byId('news-page-number');
+    if (!pageNumber || pageNumber.disabled) return;
+    var page = Number(pageNumber.value);
+    var pageCount = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
+    if (!Number.isInteger(page) || page < 1 || page > pageCount) {
+      pageNumber.setAttribute('aria-invalid', 'true');
+      setStatus('news-list-status', '请输入 1 到 ' + pageCount + ' 之间的页码。', 'error');
+      return;
+    }
+    pageNumber.removeAttribute('aria-invalid');
+    navigateToPage(page);
+  }
+
+  async function loadNews(options) {
+    options = options || {};
+    var requestId = ++state.newsRequestId;
+    var requestedOffset = state.offset;
     var query = new URLSearchParams({
       kind: state.kind,
       sort: state.sort,
       limit: String(PAGE_SIZE),
-      offset: String(state.offset),
+      offset: String(requestedOffset),
     });
     var today = shanghaiToday();
     if (state.kind === 'watchlist' && state.rangeDays > 1) {
@@ -533,15 +656,25 @@
     setStatus('news-list-status', '正在读取资讯…');
     try {
       var data = await requestJson('/api/investment-news?' + query.toString());
+      if (requestId !== state.newsRequestId) return;
+      var total = Math.max(0, Number(data.total || 0));
+      var lastOffset = (Math.max(1, Math.ceil(total / PAGE_SIZE)) - 1) * PAGE_SIZE;
+      if (requestedOffset > lastOffset) {
+        state.offset = lastOffset;
+        return loadNews(options);
+      }
       renderNews(data);
       setStatus('news-list-status', '');
+      if (options.scrollToFirst) scrollToFirstNewsItem();
     } catch (error) {
+      if (requestId !== state.newsRequestId) return;
       setStatus('news-list-status', '读取资讯失败：' + error.message + '；已有数据不会因来源故障而被清除。', 'error');
     }
   }
 
   async function loadAll() {
-    await Promise.all([loadStatus(), loadWatchlist(), loadNews()]);
+    await Promise.all([loadStatus(), loadWatchlist()]);
+    await loadNews();
     await loadDigestDays();
     await loadDigest();
   }
@@ -573,20 +706,23 @@
       if (!isCollection && run.result && run.result.day) {
         state.digestDay = run.result.day;
       }
-      setStatus(statusId, stateText, run.status === 'failed' ? 'error' : (run.status === 'succeeded' ? 'success' : ''),
-        ['succeeded', 'partial', 'failed', 'skipped'].indexOf(run.status) !== -1);
+      var terminal = ['succeeded', 'partial', 'failed', 'skipped'].indexOf(run.status) !== -1;
+      var autoHide = terminal && (isCollection || run.status === 'failed');
+      setStatus(statusId, stateText, run.status === 'failed' ? 'error' : (run.status === 'succeeded' ? 'success' : ''), autoHide);
       await loadStatus();
       if (isCollection && ['succeeded', 'partial'].indexOf(run.status) !== -1 && state.status && state.status.latest_news_day) {
         applyLatestCollectionDay();
         state.offset = 0;
       }
-      if (isCollection) await Promise.all([loadNews(), loadDigest(), loadWatchlist()]);
-      else {
+      if (isCollection) {
+        await loadWatchlist();
+        await Promise.all([loadNews(), loadDigest()]);
+      } else {
         await loadDigestDays(run.result && run.result.day);
         await loadDigest();
       }
     } catch (error) {
-      setStatus(statusId, '任务失败：' + error.message, 'error', true);
+      setStatus(statusId, '任务失败：' + error.message, 'error', isCollection || kind === 'digest');
     } finally {
       state.busy[kind] = false;
       updateActionButtons();
@@ -621,7 +757,8 @@
       if (input) input.value = '';
       state.symbol = '';
       setStatus('news-list-status', '已添加 ' + item.name + '（' + item.code + '）', 'success');
-      await Promise.all([loadWatchlist(), loadNews()]);
+      await loadWatchlist();
+      await loadNews();
     } catch (error) {
       setStatus('news-list-status', '添加失败：' + error.message, 'error');
     }
@@ -632,7 +769,8 @@
       await requestJson('/api/investment-news/watchlist/' + encodeURIComponent(code), { method: 'DELETE' });
       if (state.symbol === code) state.symbol = '';
       setStatus('news-list-status', '已从共享自选股移除。', 'success');
-      await Promise.all([loadWatchlist(), loadNews()]);
+      await loadWatchlist();
+      await loadNews();
     } catch (error) {
       setStatus('news-list-status', '移除失败：' + error.message, 'error');
     }
@@ -683,10 +821,32 @@
         loadNews();
       });
     });
+    var first = byId('news-page-first');
+    if (first) first.addEventListener('click', function () { navigateToPage(1); });
     var previous = byId('news-page-prev');
-    if (previous) previous.addEventListener('click', function () { state.offset = Math.max(0, state.offset - PAGE_SIZE); loadNews(); });
+    if (previous) previous.addEventListener('click', function () {
+      navigateToPage(Math.max(1, Math.floor(state.offset / PAGE_SIZE)));
+    });
     var next = byId('news-page-next');
-    if (next) next.addEventListener('click', function () { if (state.offset + PAGE_SIZE < state.total) { state.offset += PAGE_SIZE; loadNews(); } });
+    if (next) next.addEventListener('click', function () {
+      navigateToPage(Math.floor(state.offset / PAGE_SIZE) + 2);
+    });
+    var last = byId('news-page-last');
+    if (last) last.addEventListener('click', function () {
+      navigateToPage(Math.max(1, Math.ceil(state.total / PAGE_SIZE)));
+    });
+    var pageJump = byId('news-page-jump');
+    if (pageJump) pageJump.addEventListener('click', submitPageJump);
+    var pageNumber = byId('news-page-number');
+    if (pageNumber) {
+      pageNumber.addEventListener('input', function () { pageNumber.removeAttribute('aria-invalid'); });
+      pageNumber.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          submitPageJump();
+        }
+      });
+    }
     var input = byId('news-stock-input');
     if (input) input.addEventListener('input', function () {
       window.clearTimeout(state.autocompleteTimer);
@@ -711,6 +871,7 @@
   window.initInvestmentNewsPage = function () {
     var page = byId('page-investment-news');
     if (!page || !window.location.hash.startsWith(PAGE)) return;
+    state.observedRunStatuses = null;
     state.digestDay = '';
     state.availableDigestDays = [];
     bindEvents();

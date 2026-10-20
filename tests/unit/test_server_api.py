@@ -734,7 +734,13 @@ def test_chat_stream_merges_company_reply_with_pending_today_market_quote(client
     assert quote_calls == [["600690"], ["600690"]]
 
 
-def test_chat_stream_rejects_overlong_explicit_market_window_before_planning_or_sources(client, env, monkeypatch):
+@pytest.mark.parametrize("question", [
+    "600900近801个交易日股价走势",
+    "长江电力近999年股价走势",
+])
+def test_chat_stream_rejects_overlong_explicit_market_window_before_planning_or_sources(
+    client, env, monkeypatch, question,
+):
     planner_calls = []
     source_calls = []
 
@@ -753,7 +759,7 @@ def test_chat_stream_rejects_overlong_explicit_market_window_before_planning_or_
         server.ScopeResolution(server.Scope.company_only("600900", "长江电力")))
 
     response = client.post("/api/chat/stream", json={
-        "question": "600900近801个交易日股价走势", "use_mcp": True,
+        "question": question, "use_mcp": True,
     })
     events = _read_sse(response)
 
@@ -1021,7 +1027,21 @@ def test_market_repair_replays_live_sse_routes_and_one_shot_clarification_offlin
     assert default_run["execution_plan"]["source_mode"] == "external_market"
     assert default_run["execution_plan"]["market_window"]["label"] == "今日"
     assert default_run["scope"]["companies"][0]["code"] == "600660"
-    assert len(market_calls) == 8
+
+    monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_args, **_kwargs: ChatIntentAnalysis(
+        "market_analysis", "broad_market", "A股", "", "recap", "", True, "请补充时间范围。",
+    ))
+    defaulted = _read_sse(client.post("/api/chat/stream", json={
+        "question": "分析行情", "use_mcp": False,
+    }))
+    default_scope_run = _event(defaulted, "done")["run"]
+    assert "clarification" not in [name for name, _ in defaulted]
+    assert default_scope_run["execution_plan"]["source_mode"] == "market_recap"
+    assert default_scope_run["execution_plan"]["window_origin"] == "default"
+    assert default_scope_run["execution_plan"]["market_window"]["label"] == "今日"
+    assert default_scope_run["retrieval_report_ids"] == []
+
+    assert len(market_calls) == 12
     assert pdf_calls == [] and mcp_calls == []
     assert caplog.text.count("verification=passed") >= 3
     assert all(run["execution_plan"]["source_mode"] in {"market_recap", "external_market"}
