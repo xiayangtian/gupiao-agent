@@ -67,6 +67,14 @@ def test_question_router_routes_broad_market_without_requesting_a_company():
         assert route.requires_company is False, question
 
 
+def test_question_router_defaults_unscoped_market_questions_to_a_share_recap():
+    from webapp.chat_policy import QuestionRouter
+
+    route = QuestionRouter().classify("帮我看看行情")
+
+    assert (route.intent, route.requires_company, route.requires_time_window) == ("market_recap", False, True)
+
+
 def test_question_router_defaults_recent_company_market_to_bounded_trend():
     from webapp.chat_policy import QuestionRouter
 
@@ -75,12 +83,12 @@ def test_question_router_defaults_recent_company_market_to_bounded_trend():
     assert (route.intent, route.requires_company, route.requires_time_window) == ("market_trend", True, True)
 
 
-def test_orphan_market_window_needs_subject_clarification():
+def test_orphan_market_window_defaults_to_broad_a_share_market():
     from webapp.chat_policy import QuestionRouter
 
     route = QuestionRouter().classify("近五交易日")
 
-    assert route.intent == "clarification"
+    assert (route.intent, route.requires_company, route.requires_time_window) == ("market_recap", False, True)
 
 
 def test_question_router_separates_stable_knowledge_from_current_web_questions():

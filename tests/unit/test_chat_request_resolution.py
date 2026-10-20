@@ -80,16 +80,84 @@ def test_company_recent_market_request_defaults_to_five_trading_days():
     assert "retrieve" not in result.allowed_source_kinds
 
 
-def test_orphan_window_clarifies_subject_without_creating_report_intent():
+def test_unspecified_market_subject_and_time_default_to_today_a_share():
+    result = resolve_chat_request(
+        "帮我看看行情",
+        ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "none", "", "trend", "",
+                          needs_clarification=True, clarification_question="请补充标的和时间。"),
+    )
+
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_recap"
+    assert result.route.requires_company is False
+    assert result.market_window.label == "今日"
+    assert result.window_origin == "default"
+    assert "默认范围：A股大盘" in result.effective_question
+    assert "默认时间：今日" in result.effective_question
+
+    model_assigned_scope = resolve_chat_request(
+        "分析行情", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "broad_market", "A股", "recap", "",
+                          needs_clarification=True, clarification_question="请补充时间范围。"),
+    )
+    assert isinstance(model_assigned_scope, ResolvedRequest)
+    assert model_assigned_scope.route.intent == "market_recap"
+    assert model_assigned_scope.market_window.label == "今日"
+    assert "默认范围：A股大盘" in model_assigned_scope.effective_question
+
+
+def test_market_default_window_preserves_explicit_subject_and_explicit_time():
+    equity = resolve_chat_request(
+        "分析福耀玻璃股价表现", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "福耀玻璃", "trend"),
+    )
+    broad_explicit_window = resolve_chat_request(
+        "分析大盘近五交易日走势", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "broad_market", "A股", "recap", "近五交易日"),
+    )
+
+    assert isinstance(equity, ResolvedRequest)
+    assert equity.route.intent == "market_trend"
+    assert equity.market_window.label == "今日"
+    assert "默认时间：今日" in equity.effective_question
+    assert isinstance(broad_explicit_window, ResolvedRequest)
+    assert broad_explicit_window.market_window.trading_days == 5
+    assert broad_explicit_window.window_origin == "explicit"
+    assert "默认时间：今日" not in broad_explicit_window.effective_question
+
+
+def test_unparseable_explicit_market_time_is_not_silently_replaced_by_today():
+    result = resolve_chat_request(
+        "分析长江电力未来行情", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "长江电力", "trend", "未来"),
+    )
+
+    assert isinstance(result, Clarification)
+    assert result.missing_field == "window"
+
+
+def test_financial_request_does_not_receive_market_defaults():
+    result = resolve_chat_request(
+        "农业银行营收趋势", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("financial_report", "equity", "农业银行", "report_trend"),
+    )
+
+    assert isinstance(result, Clarification)
+    assert result.intent == "financial_trend"
+    assert result.missing_field == "window"
+
+
+def test_orphan_window_defaults_subject_to_a_share_market():
     result = resolve_chat_request("近五交易日", ScopeRequest.auto(), None, NOW,
                                   analysis=_analysis("market_analysis", "none", "", "trend", "近五交易日",
                                                      needs_clarification=True,
                                                      clarification_question="请说明分析对象。"))
 
-    assert isinstance(result, Clarification)
-    assert result.missing_field == "subject"
-    assert result.intent == "market_trend"
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_recap"
     assert result.market_window.trading_days == 5
+    assert "默认范围：A股大盘" in result.effective_question
 
 
 def test_window_reply_consumes_only_a_matching_pending_market_slot():

@@ -500,40 +500,7 @@ def test_chat_stream_rejects_non_financial_before_answer_or_tools(client, env, m
     env["fake_ai"].chat.assert_not_called()
 
 
-def test_chat_stream_persists_and_consumes_orphan_window_clarification(client, env, monkeypatch, tmp_path):
-    from webapp.chat_store import ChatStore
-
-    store = ChatStore(str(tmp_path / "pending-market.json"))
-    monkeypatch.setattr(server, "chat_store", store)
-    captured = []
-
-    def require_scope(body, run_id="", *, requires_company=False, question=None):
-        captured.append((question or body.question, requires_company))
-        return server.ScopeResolution(None, "请提供公司名称或股票代码。")
-
-    monkeypatch.setattr(server, "_resolve_scope", require_scope)
-    first = _read_sse(client.post("/api/chat/stream", json={
-        "question": "近五交易日", "use_mcp": False,
-    }))
-    sid = _event(first, "session")["session_id"]
-    session = store.get_session(sid)
-    assert "pending_clarification" in session
-    assert session["pending_clarification"]["missing_field"] == "subject"
-    assert _event(first, "done")["run"] is None
-
-    second = _read_sse(client.post("/api/chat/stream", json={
-        "question": "600660", "session_id": sid, "use_mcp": False,
-    }))
-
-    assert captured == [("近五交易日 600660", True)]
-    next_pending = store.get_session(sid)["pending_clarification"]
-    assert next_pending["version"] != session["pending_clarification"]["version"]
-    assert next_pending["missing_field"] == "subject"
-    assert next_pending["market_window"]["trading_days"] == 5
-    assert "clarification" in [name for name, _ in second]
-
-
-def test_chat_stream_clarifies_missing_window_before_planning_or_sources(client, env, monkeypatch):
+def test_chat_stream_clarifies_unusable_window_before_planning_or_sources(client, env, monkeypatch):
     planner_calls = []
     source_calls = []
 
@@ -550,7 +517,7 @@ def test_chat_stream_clarifies_missing_window_before_planning_or_sources(client,
     monkeypatch.setattr(server, "_chat_qa_or_degraded", lambda: source_calls.append("qa") or object())
 
     response = client.post("/api/chat/stream", json={
-        "question": "长江电力股价走势", "use_mcp": True,
+        "question": "长江电力近999年股价走势", "use_mcp": True,
     })
     events = _read_sse(response)
 
@@ -800,12 +767,21 @@ def test_market_repair_replays_live_sse_routes_and_one_shot_clarification_offlin
     orphan = _read_sse(client.post("/api/chat/stream", json={
         "question": "近五交易日", "session_id": session_id, "use_mcp": False,
     }))
-    assert "clarification" in [name for name, _ in orphan]
-    assert _event(orphan, "done")["run"] is None
-    assert "execution_plan" not in [name for name, _ in orphan]
+    assert "clarification" not in [name for name, _ in orphan]
+    assert _event(orphan, "done")["run"]["execution_plan"]["window_origin"] == "explicit"
+    assert _event(orphan, "execution_plan")["source_mode"] == "market_recap"
+
+    defaulted = _read_sse(client.post("/api/chat/stream", json={
+        "question": "分析行情", "session_id": session_id, "use_mcp": False,
+    }))
+    default_run = _event(defaulted, "done")["run"]
+    assert "clarification" not in [name for name, _ in defaulted]
+    assert default_run["execution_plan"]["source_mode"] == "market_recap"
+    assert default_run["execution_plan"]["window_origin"] == "default"
+    assert default_run["execution_plan"]["market_window"]["label"] == "今日"
 
     first_half = _read_sse(client.post("/api/chat/stream", json={
-        "question": "福耀玻璃股价走势", "use_mcp": False,
+        "question": "福耀玻璃近999年股价走势", "use_mcp": False,
     }))
     clarification_sid = _event(first_half, "session")["session_id"]
     assert _event(first_half, "done")["run"] is None
@@ -819,7 +795,7 @@ def test_market_repair_replays_live_sse_routes_and_one_shot_clarification_offlin
     assert completed_run["scope"]["companies"][0]["code"] == "600660"
     assert completed_run["execution_plan"]["source_mode"] == "external_market"
     assert completed_run["retrieval_report_ids"] == []
-    assert len(market_calls) == 7
+    assert len(market_calls) == 15
     assert pdf_calls == [] and mcp_calls == []
     assert caplog.text.count("verification=passed") >= 3
     assert all(run["execution_plan"]["source_mode"] in {"market_recap", "external_market"}

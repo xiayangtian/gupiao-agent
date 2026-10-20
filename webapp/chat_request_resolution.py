@@ -1,6 +1,7 @@
 """Pure deterministic request resolution for bounded chat scopes and time windows."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Mapping
@@ -32,7 +33,7 @@ class ResolvedRequest:
     effective_question: str
     market_window: MarketWindow | None
     financial_period: str | None
-    window_origin: Literal["explicit", "fuzzy_default", "clarification", "none"]
+    window_origin: Literal["explicit", "fuzzy_default", "default", "clarification", "none"]
     allowed_source_kinds: frozenset[str]
     consumed_pending_version: str | None = None
     context_only_followup: bool = False
@@ -49,6 +50,21 @@ _SOURCE_KINDS = {
     "research_task": frozenset(),
 }
 _FINANCIAL_TERMS = ("营收", "营业收入", "净利润", "净利", "财报", "年报", "半年报", "季报", "ROE", "毛利率", "现金流")
+_EXPLICIT_MARKET_SUBJECT_TERMS = (
+    "A股", "大盘", "指数", "上证", "深证", "沪深", "两市", "全市场", "市场整体",
+    "行业", "黄金", "白银", "金价", "银价", "原油", "油价", "商品", "期货",
+    "美股", "港股", "境外", "海外市场", "纳指", "标普", "道指", "恒生", "日经",
+)
+
+
+def _has_explicit_market_subject(question: str, analysis: ChatIntentAnalysis) -> bool:
+    if any(term in question for term in _EXPLICIT_MARKET_SUBJECT_TERMS):
+        return True
+    if analysis.subject_name and analysis.subject_name in question:
+        return True
+    return bool(re.search(r"(?<!\d)\d{6}(?!\d)", question))
+
+
 def _restore_window(value: Any) -> MarketWindow | None:
     if not isinstance(value, Mapping):
         return None
@@ -195,6 +211,14 @@ def resolve_chat_request(
         raise ValueError("analysis must be a validated ChatIntentAnalysis")
     text = question.strip()
     route = _route_from_analysis(analysis)
+    fresh_pending = isinstance(pending, Mapping) and _pending_is_fresh(pending, now)
+    default_market_subject = (
+        analysis.category == "market_analysis"
+        and not _has_explicit_market_subject(text, analysis)
+        and not fresh_pending
+    )
+    if default_market_subject and analysis.task_kind in {"trend", "quote", "recap"}:
+        route = QuestionRoute("market_recap", False, True)
     context_only_followup = (
         not (isinstance(pending, Mapping) and _pending_is_fresh(pending, now))
         and is_context_only_followup(text, previous_context)
@@ -205,13 +229,14 @@ def resolve_chat_request(
     window = resolve_market_window(time_text, now) if analysis.category == "market_analysis" else None
     financial_period = resolve_financial_period(time_text) if analysis.category == "financial_report" else None
     effective_question = text
-    window_origin: Literal["explicit", "fuzzy_default", "clarification", "none"] = (
+    default_market_window = False
+    window_origin: Literal["explicit", "fuzzy_default", "default", "clarification", "none"] = (
         "fuzzy_default" if window and is_fuzzy_market_horizon(text)
         else "explicit" if window else "none"
     )
     consumed_version = None
 
-    if isinstance(pending, Mapping) and _pending_is_fresh(pending, now):
+    if fresh_pending:
         pending_route = _route_for_pending(str(pending.get("intent") or ""))
         if pending_route and _pending_reply_matches(text, route, pending, now):
             route = pending_route
@@ -229,11 +254,26 @@ def resolve_chat_request(
             if isinstance(frozen_period, str) and frozen_period:
                 financial_period = frozen_period
 
+    if (
+        analysis.category == "market_analysis"
+        and route.intent in {"market_trend", "market_recap", "general_web"}
+        and window is None
+        and (
+            not analysis.time_expression.strip()
+            or analysis.time_expression.strip() == text
+        )
+        and not has_market_period_expression(time_text)
+    ):
+        window = resolve_market_window("今日", now)
+        default_market_window = window is not None
+        if default_market_window:
+            window_origin = "default"
+
     if analysis.category == "non_financial":
         return Clarification("当前仅支持金融类问题。", "kind", "non_financial", text)
     if analysis.category == "unclear":
         return Clarification(analysis.clarification_question, "kind", "clarification", text)
-    if analysis.needs_clarification and consumed_version is None:
+    if analysis.needs_clarification and consumed_version is None and not (default_market_subject or default_market_window):
         if analysis.subject_kind == "none" or (route.requires_company and not analysis.subject_name and not analysis.stock_code):
             missing_field: Literal["subject", "window", "kind"] = "subject"
         elif route.requires_time_window and window is None:
@@ -268,6 +308,14 @@ def resolve_chat_request(
         window_origin = "fuzzy_default"
     if consumed_version is not None and window_origin == "explicit":
         window_origin = "clarification"
+    defaults = []
+    if default_market_subject:
+        defaults.append("默认范围：A股大盘")
+    if default_market_window:
+        defaults.append("默认时间：今日")
+    if defaults:
+        effective_question = f"{text}（{ '；'.join(defaults) }）"
+
     return ResolvedRequest(
         route=route, effective_question=effective_question, market_window=window,
         financial_period=financial_period, window_origin=window_origin,

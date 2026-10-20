@@ -2422,7 +2422,16 @@ async function loadChatSessions() {
   }
 }
 
+function updateChatSessionIdentity() {
+  var identity = $('#chat-session-identity');
+  if (!identity) return;
+  identity.innerHTML = window.ChatRendering && chatSessionId
+    ? window.ChatRendering.renderSessionId(chatSessionId)
+    : '';
+}
+
 function renderChatSessionList() {
+  updateChatSessionIdentity();
   var listBox = $('#chat-session-list');
   if (!listBox) return;
   if (!chatSessions.length) {
@@ -2439,6 +2448,7 @@ function renderChatSessionList() {
       + '<div class="chat-session-main">'
       + '<div class="chat-session-title">' + title + '</div>'
       + '<div class="chat-session-meta">' + s.message_count + ' 条消息</div>'
+      + (window.ChatRendering ? window.ChatRendering.renderSessionId(s.id, true) : '')
       + '</div>'
       + '<div class="chat-session-actions">'
       + '<button class="chat-session-btn chat-rename-btn" data-sid="' + escapeHtml(s.id) + '" title="重命名会话">✎</button>'
@@ -3073,6 +3083,8 @@ async function submitQuestion(q, key) {
           key = newSid;
           chatStreams[key] = st;
           chatSessionId = newSid;
+          updateChatSessionIdentity();
+          renderChatSessionList();
         }
       } else if (parsed.event === 'scope_resolved') {
         // 范围合同到达：先在回答首部展示不可变范围摘要；最终回答由持久化 run.scope 重渲染。

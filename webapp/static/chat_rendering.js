@@ -39,6 +39,13 @@
       .replace(/'/g, '&#39;');
   }
 
+  function renderSessionId(sessionId, compact) {
+    if (typeof sessionId !== 'string' || !sessionId) return '';
+    return '<span class="chat-session-id' + (compact ? ' chat-session-id-compact' : '')
+      + '" aria-label="会话 ID"><span>会话 ID</span> <code>'
+      + escapeHtml(sessionId) + '</code></span>';
+  }
+
   function isHttpUrl(value) {
     return typeof value === 'string' && /^https?:\/\//i.test(value);
   }
@@ -1101,6 +1108,7 @@
 
   return {
     normalizeAssistantMarkdown: normalizeAssistantMarkdown,
+    renderSessionId: renderSessionId,
     webSourceReferences: webSourceReferences,
     renderScope: renderScope,
     renderExecutionSummary: renderExecutionSummary,

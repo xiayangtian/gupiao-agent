@@ -73,12 +73,16 @@ def test_explicit_one_year_financial_trend_does_not_become_market_trend():
     assert result.market_window is None
 
 
-def test_orphan_medium_or_long_horizon_clarifies_subject():
-    for query in ("中期行情", "长期走势"):
+def test_orphan_medium_or_long_horizon_defaults_to_a_share_market():
+    for query, expected_days in (("中期行情", None), ("长期走势", None)):
         result = resolve_chat_request(
             query, ScopeRequest.auto(), None, _NOW,
             analysis=ChatIntentAnalysis("market_analysis", "none", "", "", "trend", query,
                                         True, "请说明分析对象。"),
         )
-        assert isinstance(result, Clarification), query
-        assert result.missing_field == "subject", query
+        assert isinstance(result, ResolvedRequest), query
+        assert result.route.intent == "market_recap", query
+        assert result.market_window is not None, query
+        assert result.market_window.label != "今日", query
+        assert result.market_window.trading_days == expected_days, query
+        assert "默认范围：A股大盘" in result.effective_question, query

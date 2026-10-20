@@ -51,6 +51,18 @@ def test_knowledge_basis_shows_unretrieved_notice_only_for_explicit_flag():
     assert "未检索外部来源" not in result["legacy"]
 
 
+def test_chat_session_id_renderer_is_session_scoped_and_escapes_markup():
+    result = _run_node(
+        f"""const r=require({json.dumps(str(CHAT_RENDERING_JS))});
+        console.log(JSON.stringify({{html:r.renderSessionId('abc123'), unsafe:r.renderSessionId('<img>')}}));"""
+    )
+
+    assert '会话 ID' in result["html"]
+    assert '<code>abc123</code>' in result["html"]
+    assert '&lt;img&gt;' in result["unsafe"]
+    assert '<img>' not in result["unsafe"]
+
+
 def test_chat_renderer_normalizes_html_sup_citations_to_markdown_labels():
     """模型返回 HTML/转义 HTML 上标时，聊天内容应显示为可读的 [n]。"""
     result = _run_node(
