@@ -17,6 +17,8 @@
 
 方案 | 状态 | 可执行性 | 方案入口
 --- | --- | --- | ---
+| 会话 ID 复制与反馈引用 | 实施中 | — | [主记录](#session-id-feedback) |
+| 个股实时行情事实核验修复 | 实施中 | — | [主记录](#market-quote-facts) |
 | A 股行情多来源降级与核验（阶段 A） | 实施中 | — | [主记录](#market-data-source-fallback) |
 
 ## 全部设计
@@ -25,6 +27,8 @@
 
 方案 | 设计文档 | 实施计划 | 实现状态 | 可执行性 | 实现证据 | 更新日期
 --- | --- | --- | --- | --- | --- | ---
+| <a id="session-id-feedback"></a>会话 ID 复制与反馈引用 | [设计](specs/2026-10-20-session-id-feedback-design.md) | [计划](plans/2026-10-20-session-id-feedback.md) | 实施中 | — | 用户确认；TASK-20261020-007；目标为当前会话一键复制、左侧列表隐藏 ID、回答移除逐轮反馈编号并以 session ID 定位反馈；实施分支待创建 | 2026-10-20 |
+| <a id="market-quote-facts"></a>个股实时行情事实核验修复 | [设计](specs/2026-10-20-market-quote-fact-verification-design.md) | [计划](plans/2026-10-20-market-quote-facts.md) | 实施中 | — | 用户确认；TASK-20261020-007；运行 004bcde5175241988b2311aaf8b53845 显示 Tencent quote 已返回但 Facts 为空、数值核验被阻断；实施分支待创建 | 2026-10-20 |
 | <a id="financial-report-ui"></a>财报分析前端界面 | [设计](specs/2026-08-03-财报分析前端界面-design.md) | [计划](plans/2026-08-03-财报分析前端界面.md) | 已实现 | — | 用户确认 2026-09-14：历史需求已完成；原合并记录缺失；交付物已在 main：webapp/server.py、autocomplete.py、tasks.py 与静态前端；2026-09-14 回归 tests/unit/test_server_api.py、test_autocomplete.py 共 108 通过；未找到合并提交记录 | 2026-09-14 |
 | <a id="analysis-history-charts"></a>分析历史与图表 | [设计](specs/2026-08-03-分析历史与图表-design.md) | [计划](plans/2026-08-03-分析历史与图表.md) | 已实现 | — | 用户确认 2026-09-14：历史需求已完成；原合并记录缺失；交付物已在 main：webapp/history.py、指标抽取与 Chart.js 折线图；2026-09-14 回归 tests/unit/test_history.py、test_insights.py 共 19 通过；未找到合并提交记录 | 2026-09-14 |
 | <a id="financial-agent-architecture"></a>财报分析智能体架构优化 | [设计](specs/2026-08-05-智能体架构优化设计.md) | 未创建 | 已实现 | — | 用户确认 2026-09-14：历史需求已完成；原合并记录缺失；交付物已在 main：evidence/models.py、facts.py、report_identity.py、webapp/task_store.py；2026-09-14 回归 test_evidence_models.py、test_facts.py、test_tasks.py 共 32 通过；无同主题实施计划，未找到合并提交记录 | 2026-09-14 |
