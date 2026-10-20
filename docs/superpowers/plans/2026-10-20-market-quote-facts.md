@@ -51,3 +51,16 @@
 - [x] 用本地 fixture 返回用户记录中的 Tencent quote 字段，固定 session、scope 和日期；模型 fixture 返回无效数值草稿。
 - [x] 断言源 Facts 可见，合法 fallback 通过验证且不调用财报检索；若 quote 无法验证则保持 partial 且不泄漏未支持数字。
 - [x] 运行行情/API 聚焦测试、JavaScript/Python syntax checks、compileall、git diff --check。
+
+### Task 4: Review finding — 跨来源报价快照冲突 fail-closed
+
+**Files:**
+- Modify: `financial_report_fetcher/rag/qa.py`
+- Modify: `tests/unit/test_rag_qa.py`
+- Modify: `tests/unit/test_server_api.py`
+
+- [x] 为三个不同证券添加同日同 as_of 跨来源互相矛盾的价格回归，确认修复前会错误生成 fallback。
+- [x] 对同一证券/日期/as_of 汇总所有合格来源的价格及涨跌幅 Facts；相同指标有不同值时拒绝 fallback。
+- [x] 明确不同 as_of 属于不同 point-in-time 快照，验证 fallback 选择较新的快照，而非错误报冲突。
+- [x] 使用农业银行、海尔智家、贵州茅台、平安银行四组 API/SSE fixture 验证无效草稿安全回退及主体绑定。
+- [ ] 运行完整行情/RAG 与 API 聚焦回归、语法与差异检查，并在集成后做健康检查。

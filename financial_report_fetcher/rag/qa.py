@@ -149,17 +149,30 @@ def market_evidence_fallback(context: AnswerContext, scope: Optional[Scope]) -> 
         if any(fact.metric == "price" for fact in source_facts):
             quote_candidates.append((source, source_facts))
     if quote_candidates:
-        source, quote_facts = max(
-            quote_candidates, key=lambda item: (max(fact.period for fact in item[1]), item[0].as_of),
+        latest_period = max(
+            fact.period for _, facts in quote_candidates for fact in facts if fact.metric == "price"
         )
-        latest_period = max(fact.period for fact in quote_facts)
-        latest = [fact for fact in quote_facts if fact.period == latest_period]
+        latest_as_of = max(
+            source.as_of for source, facts in quote_candidates
+            if any(fact.metric == "price" and fact.period == latest_period for fact in facts)
+        )
+        snapshot_candidates = [
+            (source, [fact for fact in facts if fact.period == latest_period])
+            for source, facts in quote_candidates
+            if source.as_of == latest_as_of
+            and any(fact.metric == "price" and fact.period == latest_period for fact in facts)
+        ]
+        source = snapshot_candidates[0][0]
+        latest = [fact for _, facts in snapshot_candidates for fact in facts]
         by_metric: dict[str, list[Any]] = {}
         for fact in latest:
             by_metric.setdefault(fact.metric, []).append(fact)
         if any(len({fact.value for fact in values}) > 1 for values in by_metric.values()):
             return None
-        price = by_metric["price"][0]
+        price_facts = by_metric.get("price", [])
+        if not price_facts:
+            return None
+        price = price_facts[0]
         company = next((item.name for item in scope.companies if item.code == price.company_code), price.company_code)
         if company == price.company_code:
             rows = source.payload if isinstance(source.payload, tuple) else ()

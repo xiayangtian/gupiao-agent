@@ -4401,9 +4401,12 @@ def test_financial_definition_uses_model_knowledge_without_report_or_market_tool
     assert tool_builds == []
 
 
-def _install_market_quote_draft(monkeypatch, market_date, *, answer=None, claim_transform=None):
+def _install_market_quote_draft(
+    monkeypatch, market_date, *, answer=None, claim_transform=None,
+    name="农业银行", symbol="sh601398", price=3.81,
+):
     calls = []
-    quote = {"symbol": "sh601398", "name": "农业银行", "price": 3.81,
+    quote = {"symbol": symbol, "name": name, "price": price,
              "time": f"{market_date} 14:55:00"}
     monkeypatch.setattr(server.tencent_quote, "realtime", lambda _symbols: [quote])
 
@@ -4412,7 +4415,7 @@ def _install_market_quote_draft(monkeypatch, market_date, *, answer=None, claim_
             calls.append(kwargs)
             source = kwargs["context"].sources[0]
             source_fact = next(fact for fact in source.facts if fact.metric == "price")
-            draft_answer = answer or "农业银行股价为 3.81 元/股，外部参考。"
+            draft_answer = answer or f"{name}股价为 {price} 元/股，外部参考。"
             claim = {
                 "metric": source_fact.metric, "value": source_fact.value, "unit": source_fact.unit,
                 "period": source_fact.period, "period_kind": source_fact.period_kind,
@@ -4432,10 +4435,10 @@ def _install_market_quote_draft(monkeypatch, market_date, *, answer=None, claim_
     return calls
 
 
-def _run_market_quote_draft(client, market_date):
+def _run_market_quote_draft(client, market_date, *, code="601398", name="农业银行"):
     return _read_sse(client.post("/api/chat/stream", json={
-        "question": f"农业银行{market_date}行情如何？",
-        "focus_report": {"code": "601398", "name": "农业银行", "period": "2026-06-30"},
+        "question": f"{name}{market_date}行情如何？",
+        "focus_report": {"code": code, "name": name, "period": "2026-06-30"},
         "use_mcp": False,
     }))
 
@@ -4479,6 +4482,40 @@ def test_unverified_market_draft_numbers_never_reach_sse_or_storage(
     assert "3.81元/股" in done["answer"]
     assert done["run"]["status"] == "completed"
     assert done["run"]["verification_report"]["status"] == "passed"
+
+
+@pytest.mark.parametrize(
+    ("code", "name", "symbol", "price"),
+    [
+        ("601398", "农业银行", "sh601398", 3.81),
+        ("600690", "海尔智家", "sh600690", 20.11),
+        ("600519", "贵州茅台", "sh600519", 1450.0),
+        ("000001", "平安银行", "sz000001", 12.31),
+    ],
+)
+def test_market_quote_invalid_draft_falls_back_for_multiple_securities(
+    client, env, monkeypatch, code, name, symbol, price,
+):
+    market_date = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    expected_price = format(price, ".15g")
+    _install_market_quote_draft(
+        monkeypatch, market_date, name=name, symbol=symbol, price=price,
+        answer=f"{name}股价为 99.99 元/股，外部参考。",
+        claim_transform=lambda _claim: None,
+    )
+
+    events = _run_market_quote_draft(client, market_date, code=code, name=name)
+    event_text = json.dumps(events, ensure_ascii=False)
+    done = _event(events, "done")
+    run = done["run"]
+
+    assert "99.99" not in event_text
+    assert f"{expected_price}元/股" in done["answer"]
+    assert name in done["answer"]
+    assert run["status"] == "completed"
+    assert run["verification_report"]["status"] == "passed"
+    assert any(fact["company_code"] == code and fact["metric"] == "price"
+               and fact["value"] == price for fact in run["facts"])
 
 
 def test_market_quote_invalid_draft_falls_back_to_verified_current_price(client, env, monkeypatch):

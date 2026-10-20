@@ -166,6 +166,78 @@ def test_market_quote_fallback_rejects_missing_or_conflicting_point_in_time_fact
     assert market_evidence_fallback(AnswerContext(sources=(stale_source,)), scope) is None
 
 
+@pytest.mark.parametrize(
+    ("code", "name", "price_a", "price_b"),
+    [
+        ("600690", "海尔智家", 20.11, 20.12),
+        ("600519", "贵州茅台", 1450.0, 1451.0),
+        ("000001", "平安银行", 12.31, 12.32),
+    ],
+)
+def test_market_quote_fallback_checks_conflicts_across_sources_for_several_securities(
+    code, name, price_a, price_b,
+):
+    from financial_report_fetcher.rag.qa import market_evidence_fallback
+    from webapp.chat_models import Fact
+    from webapp.source_runtime import AnswerContext, SourceResult
+
+    as_of = "2026-10-20 16:14:52"
+
+    def source(call_id, price):
+        fact = Fact("price", price, "元/股", "2026-10-20", "point_in_time", "security", code,
+                    "tool", (f"{call_id}:price",), "reference", as_of, source_category="market")
+        return SourceResult(call_id, "tencent", "quote", "market", "success", as_of=as_of, facts=(fact,))
+
+    scope = Scope.company_only(code, name)
+    contradictory = AnswerContext(sources=(source("quote-a", price_a), source("quote-b", price_b)))
+    assert market_evidence_fallback(contradictory, scope) is None
+
+    consistent = AnswerContext(sources=(source("quote-a", price_a), source("quote-b", price_a)))
+    answer = market_evidence_fallback(consistent, scope)
+    assert answer is not None and f"{format(price_a, '.15g')}元/股" in answer
+
+
+def test_market_quote_fallback_rejects_cross_source_change_pct_conflicts():
+    from financial_report_fetcher.rag.qa import market_evidence_fallback
+    from webapp.chat_models import Fact
+    from webapp.source_runtime import AnswerContext, SourceResult
+
+    as_of = "2026-10-20 16:14:52"
+
+    def source(call_id, change_pct):
+        facts = (
+            Fact("price", 20.11, "元/股", "2026-10-20", "point_in_time", "security", "600690",
+                 "tool", (f"{call_id}:price",), "reference", as_of, source_category="market"),
+            Fact("price_change_pct", change_pct, "百分比", "2026-10-20", "point_in_time", "security", "600690",
+                 "tool", (f"{call_id}:change",), "reference", as_of, source_category="market"),
+        )
+        return SourceResult(call_id, "tencent", "quote", "market", "success", as_of=as_of, facts=facts)
+
+    context = AnswerContext(sources=(source("quote-a", 1.2), source("quote-b", 1.3)))
+
+    assert market_evidence_fallback(context, Scope.company_only("600690", "海尔智家")) is None
+
+
+def test_market_quote_fallback_prefers_newer_snapshot_without_cross_time_conflict():
+    from financial_report_fetcher.rag.qa import market_evidence_fallback
+    from webapp.chat_models import Fact
+    from webapp.source_runtime import AnswerContext, SourceResult
+
+    def source(call_id, price, as_of):
+        fact = Fact("price", price, "元/股", "2026-10-20", "point_in_time", "security", "600690",
+                    "tool", (f"{call_id}:price",), "reference", as_of, source_category="market")
+        return SourceResult(call_id, "tencent", "quote", "market", "success", as_of=as_of, facts=(fact,))
+
+    context = AnswerContext(sources=(
+        source("quote-old", 20.11, "2026-10-20 16:14:52"),
+        source("quote-new", 20.12, "2026-10-20 16:15:00"),
+    ))
+
+    answer = market_evidence_fallback(context, Scope.company_only("600690", "海尔智家"))
+
+    assert answer is not None and "20.12元/股" in answer
+
+
 def test_market_recap_fallback_uses_only_index_facts_and_passes_horizon_verification():
     from datetime import date
     from financial_report_fetcher.rag.qa import market_evidence_fallback
