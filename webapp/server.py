@@ -2850,7 +2850,7 @@ async def chat_stream(body: StreamChatRequest, request: Request) -> StreamingRes
             asyncio.run(forward_inner_response())
         except Exception as exc:
             logger.error("chat_run_worker_failed run_id=%s error_type=%s", run_id, type(exc).__name__)
-            safe = f"回答时遇到问题，请稍后重试。（反馈编号：{run_id}）"
+            safe = "回答时遇到问题，请稍后重试。反馈时请提供本会话 ID。"
             channel.publish(_sse("error", {"error": safe, "run_id": run_id}), run_control)
         finally:
             channel.close()
@@ -4018,7 +4018,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 if state.error_text:
                     run = _persist("failed", "".join(state.answer_parts).strip())
                     yield _sse("error", {
-                        "error": f"回答时遇到问题，请稍后重试。（反馈编号：{run_id}）",
+                        "error": "回答时遇到问题，请稍后重试。反馈时请提供本会话 ID。",
                         "run": run.to_dict(),
                         "elapsed_seconds": round(time.perf_counter() - started_at, 3),
                     })
@@ -4171,7 +4171,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 if not saved:
                     _persist("failed", "".join(state.answer_parts).strip())
                 yield _sse("error", {
-                "error": f"回答时遇到问题，请稍后重试。（反馈编号：{run_id}）",
+                "error": "回答时遇到问题，请稍后重试。反馈时请提供本会话 ID。",
                 "elapsed_seconds": round(time.perf_counter() - started_at, 3),
             })
         finally:
@@ -4504,7 +4504,7 @@ async def resolve_chat_supplement(
                         supplement_status = "failed"
                     run = _persist("failed", "".join(state.answer_parts).strip())
                     yield _sse("error", {
-                        "error": f"继续回答时遇到问题，请稍后重试。（反馈编号：{run_id}）",
+                        "error": "继续回答时遇到问题，请稍后重试。反馈时请提供本会话 ID。",
                         "run": run.to_dict(),
                         "elapsed_seconds": round(time.perf_counter() - started_at, 3),
                     })
@@ -4527,7 +4527,7 @@ async def resolve_chat_supplement(
             if not saved:
                 _persist("failed", "".join(state.answer_parts).strip())
             yield _sse("error", {
-                "error": f"继续回答时遇到问题，请稍后重试。（反馈编号：{run_id}）",
+                "error": "继续回答时遇到问题，请稍后重试。反馈时请提供本会话 ID。",
                 "elapsed_seconds": round(time.perf_counter() - started_at, 3),
             })
         finally:

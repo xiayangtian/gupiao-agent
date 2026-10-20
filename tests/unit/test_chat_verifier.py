@@ -41,6 +41,25 @@ def test_reference_requires_external_reference_wording():
     assert any(issue.code == "external_reference_ambiguity" for issue in report.issues)
 
 
+def test_tencent_quote_metric_aliases_verify_point_in_time_price_components():
+    quote_facts = [
+        Fact(metric, value, unit, "2026-10-20", "point_in_time", "security", "600690",
+             "tool", (f"quote:{metric}",), "reference", "2026-10-20 16:14:52", source_category="market")
+        for metric, value, unit in (
+            ("price", 20.11, "元/股"), ("previous_close", 20.76, "元/股"),
+            ("price_change", -0.65, "元/股"), ("price_change_pct", -3.13, "百分比"),
+        )
+    ]
+    answer = "外部参考：海尔智家现价20.11元/股；昨收20.76元/股；涨跌额-0.65元/股；涨跌幅-3.13%。"
+
+    report = ClaimVerifier().verify(
+        answer, Scope.company_only("600690", "海尔智家"), quote_facts, (), (), answer_intent="market_quote",
+    )
+
+    assert report.status == "passed"
+    assert set(report.supported_fact_ids) == {fact.evidence_ids[0] for fact in quote_facts}
+
+
 def test_unavailable_pdf_file_cannot_back_a_numeric_fact():
     unavailable = EvidenceArtifact.pdf(
         "601288:2026-06-30:semi_annual", "report.pdf", 40, "营业收入 100 亿元",

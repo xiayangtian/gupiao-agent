@@ -104,7 +104,7 @@ def test_company_without_report_market_and_recap_show_actual_coverage(app_url):
         _browser(session, "close", allow_failure=True)
 
 
-def test_session_id_stays_stable_and_is_shown_with_session(app_url):
+def test_session_id_stays_stable_is_copyable_and_hidden_from_history_list(app_url):
     session = "p2-session-id-" + uuid.uuid4().hex
     _browser(session, "open", app_url + "/#/chat")
     try:
@@ -112,14 +112,22 @@ def test_session_id_stays_stable_and_is_shown_with_session(app_url):
         _browser(session, "wait", "#chat-session-identity code")
         first_id = json.loads(_browser(session, "eval", "JSON.stringify(document.querySelector('#chat-session-identity code')?.textContent || '')")["data"]["result"])
         assert first_id
+        assert json.loads(_browser(session, "eval", "JSON.stringify(!!document.querySelector('#chat-session-identity [data-chat-action=\\\"copy-session-id\\\"]'))")["data"]["result"])
+        _browser(session, "eval", "Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async value => {window.__copiedSessionId=value;}}})")
+        _browser(session, "click", "#chat-session-identity [data-chat-action=\"copy-session-id\"]")
+        copied = json.loads(_browser(session, "eval", "JSON.stringify({id:window.__copiedSessionId,status:document.querySelector('[data-chat-copy-status]')?.textContent||''})")["data"]["result"])
+        assert copied["id"] == first_id
+        assert copied["status"] == "已复制会话 ID"
 
         _browser(session, "fill", "#chat-input", "600519 2026-09-24 股价走势")
         _browser(session, "click", "#chat-send-btn")
         _browser(session, "wait", "#chat-history .chat-run")
         same_id = json.loads(_browser(session, "eval", "JSON.stringify(document.querySelector('#chat-session-identity code')?.textContent || '')")["data"]["result"])
         list_id = json.loads(_browser(session, "eval", "JSON.stringify(document.querySelector('.chat-session-item.active .chat-session-id code')?.textContent || '')")["data"]["result"])
+        status = json.loads(_browser(session, "eval", "JSON.stringify({text:document.querySelector('#chat-history .chat-run-status')?.textContent||'',copy:!!document.querySelector('#chat-history [data-chat-action=\\\"copy-run-id\\\"]')})")["data"]["result"])
         assert same_id == first_id
-        assert list_id == first_id
+        assert list_id == ""
+        assert "反馈编号" not in status["text"] and not status["copy"]
 
         _browser(session, "fill", "#chat-input", "600519 今日行情")
         _browser(session, "click", "#chat-send-btn")

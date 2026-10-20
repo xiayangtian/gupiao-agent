@@ -28,19 +28,19 @@
 - Modify: `webapp/static/app.js`
 - Modify: `webapp/static/style.css`
 
-- [ ] 先写单测，断言当前标题含可命名复制按钮，回答区和历史列表无反馈编号/会话 ID。
-- [ ] 运行 `python3 -m pytest tests/unit/test_chat_rendering_js.py -q`，确认新断言因实现缺失而失败。
-- [ ] 实现标题复制按钮及剪贴板反馈，隐藏侧栏 ID 与每回答反馈编号，保留 run ID 数据契约。
-- [ ] 重跑渲染单测，并增加浏览器回归覆盖复制、多会话切换、反馈编号不显示。
-- [ ] 运行目标浏览器回归与 desktop/tablet/mobile QA。
+- [x] 先写单测，断言当前标题含可命名复制按钮，回答区和历史列表无反馈编号/会话 ID。
+- [x] 运行 `python3 -m pytest tests/unit/test_chat_rendering_js.py -q`，确认新断言因实现缺失而失败。
+- [x] 实现标题复制按钮及剪贴板反馈，隐藏侧栏 ID 与每回答反馈编号，保留 run ID 数据契约。
+- [x] 重跑渲染单测，并增加浏览器回归覆盖复制、多会话切换、反馈编号不显示。
+- [x] 运行目标浏览器回归与 desktop/tablet/mobile QA。
 - [ ] 更新聊天功能目录，记录合并 SHA 和验证证据。
 
 ### Task 2: 会话 ID 反馈引用契约
 
 **Files:**
-- Modify: `docs/README.md`（仅当用户使用方式变化需要同步时）
+- Modify: `README.md`（仅当用户使用方式变化需要同步时）
 - Modify: `docs/FEATURE-CATALOG.md`
 
-- [ ] 确认 UI 只把 session ID 作为用户可提交的反馈定位信息，内部 run ID 仍只用于诊断/日志。
-- [ ] 验证完成、partial、failed 回答均不渲染逐轮反馈编号。
-- [ ] 检查无意改变后端 run ID 与 session ID 格式、生命周期或 API 契约。
+- [x] 确认 UI 只把 session ID 作为用户可提交的反馈定位信息，内部 run ID 仍只用于诊断/日志。
+- [x] 验证完成、partial、failed 回答均不渲染逐轮反馈编号。
+- [x] 检查无意改变后端 run ID 与 session ID 格式、生命周期或 API 契约。

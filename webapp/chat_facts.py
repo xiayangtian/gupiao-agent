@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 from math import isfinite
 import re
 from typing import Any, Sequence
@@ -353,6 +353,62 @@ def facts_from_market_result(result: SourceResult, artifact: ToolArtifact) -> tu
                 metric=metric, value=scaled_value, unit=unit, period=period,
                 period_kind="daily", entity_scope="market", company_code="ALL_A",
                 source_type="tool", evidence_ids=(f"{result.call_id}:a_share_market_snapshot",),
+                verification="reference", as_of=result.as_of, source_category="market",
+            ))
+        return tuple(facts)
+
+    if result.provider == "tencent" and result.operation == "quote":
+        if (result.category != "market" or result.status not in {"success", "partial"}
+                or artifact.status not in {"success", "partial"}
+                or artifact.provider != result.provider or artifact.tool_name != result.operation
+                or not result.as_of or not _is_iso_date(result.as_of[:10])
+                or artifact.as_of != result.as_of or not result.call_id
+                or artifact.source_id != result.call_id):
+            return ()
+        rows = result.payload if isinstance(result.payload, tuple) else ()
+        if len(rows) != 1 or not isinstance(rows[0], dict):
+            return ()
+        row = rows[0]
+
+        def canonical_code(value: Any) -> str:
+            if not isinstance(value, str) or not re.fullmatch(r"(?i)(?:sh|sz)?\d{6}", value):
+                return ""
+            return value[-6:]
+
+        context_identity_values = [result.request_context[key] for key in ("symbol", "code")
+                                   if result.request_context.get(key)]
+        context_codes = {canonical_code(value) for value in context_identity_values}
+        payload_identity_values = [row[key] for key in ("symbol", "code") if row.get(key)]
+        payload_codes = {canonical_code(value) for value in payload_identity_values}
+        if "" in context_codes or "" in payload_codes:
+            return ()
+        requested_code = next(iter(context_codes)) if len(context_codes) == 1 else ""
+        row_time = row.get("time")
+        try:
+            parsed_time = datetime.fromisoformat(row_time) if isinstance(row_time, str) else None
+        except ValueError:
+            parsed_time = None
+        if (not requested_code or payload_codes != {requested_code} or parsed_time is None
+                or parsed_time.date().isoformat() != result.as_of[:10]):
+            return ()
+
+        facts = []
+        for source_key, metric, unit, positive_only in (
+            ("price", "price", "元/股", True),
+            ("prev_close", "previous_close", "元/股", True),
+            ("change", "price_change", "元/股", False),
+            ("change_pct", "price_change_pct", "百分比", False),
+        ):
+            value = row.get(source_key)
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not isfinite(value) or positive_only and value <= 0
+                    or metric == "price_change_pct" and abs(value) > 1000):
+                continue
+            facts.append(Fact(
+                metric=metric, value=float(value), unit=unit, period=result.as_of[:10],
+                period_kind="point_in_time", entity_scope="security", company_code=requested_code,
+                source_type="tool",
+                evidence_ids=(f"{result.call_id}:{requested_code}:{result.as_of[:10]}:{metric}",),
                 verification="reference", as_of=result.as_of, source_category="market",
             ))
         return tuple(facts)

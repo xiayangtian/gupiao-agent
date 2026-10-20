@@ -25,11 +25,11 @@
 - Modify: `tests/unit/test_chat_facts.py`
 - Modify: `webapp/chat_facts.py`
 
-- [ ] 先为现有海尔智家 quote 行增加测试：价格、前收盘、涨跌额、涨跌幅映射到 point-in-time market Facts，验证来源指针与证券身份。
-- [ ] 运行该单测，确认当前代码因 quote operation 未映射而失败。
-- [ ] 仅添加允许字段的严格转换，并拒绝代码、as_of、call/source 身份不匹配与坏单位/数值。
-- [ ] 增加错误身份、错误日期、缺字段、非有限值等拒绝测试。
-- [ ] 运行 `python3 -m pytest tests/unit/test_chat_facts.py tests/unit/test_source_adapters.py -q`。
+- [x] 先为现有海尔智家 quote 行增加测试：价格、前收盘、涨跌额、涨跌幅映射到 point-in-time market Facts，验证来源指针与证券身份。
+- [x] 运行该单测，确认当前代码因 quote operation 未映射而失败。
+- [x] 仅添加允许字段的严格转换，并拒绝代码、as_of、call/source 身份不匹配与坏单位/数值。
+- [x] 增加错误身份、错误日期、缺字段、非有限值等拒绝测试。
+- [x] 运行 `python3 -m pytest tests/unit/test_chat_facts.py tests/unit/test_source_adapters.py -q`。
 
 ### Task 2: 单股 quote 安全兜底
 
@@ -37,10 +37,10 @@
 - Modify: `financial_report_fetcher/rag/qa.py`
 - Modify: `tests/unit/test_market_answer_evidence.py` 或对应 RagQA 单测
 
-- [ ] 先加只有当前 run quote Facts 时可生成简明现价/涨跌答案的失败测试。
-- [ ] 复用既有单位格式化逻辑和 ClaimVerifier；不要构造无来源的 claim。
-- [ ] 加入无 Facts、冲突 Facts、错误公司与单位场景，确认不产生 fallback。
-- [ ] 运行对应 market answer/RAG 单测。
+- [x] 先加只有当前 run quote Facts 时可生成简明现价/涨跌答案的失败测试。
+- [x] 复用既有单位格式化逻辑和 ClaimVerifier；不要构造无来源的 claim。
+- [x] 加入无 Facts、冲突 Facts、错误公司与单位场景，确认不产生 fallback。
+- [x] 运行对应 market answer/RAG 单测。
 
 ### Task 3: API/SSE 复现回归
 
@@ -48,6 +48,6 @@
 - Modify: `tests/unit/test_server_api.py`
 - Modify: `webapp/server.py`（仅当链路测试证明需要调整）
 
-- [ ] 用本地 fixture 返回用户记录中的 Tencent quote 字段，固定 session、scope 和日期；模型 fixture 返回无效数值草稿。
-- [ ] 断言源 Facts 可见，合法 fallback 通过验证且不调用财报检索；若 quote 无法验证则保持 partial 且不泄漏未支持数字。
-- [ ] 运行行情/API 聚焦测试、JavaScript/Python syntax checks、compileall、git diff --check。
+- [x] 用本地 fixture 返回用户记录中的 Tencent quote 字段，固定 session、scope 和日期；模型 fixture 返回无效数值草稿。
+- [x] 断言源 Facts 可见，合法 fallback 通过验证且不调用财报检索；若 quote 无法验证则保持 partial 且不泄漏未支持数字。
+- [x] 运行行情/API 聚焦测试、JavaScript/Python syntax checks、compileall、git diff --check。

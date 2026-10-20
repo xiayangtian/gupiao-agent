@@ -926,13 +926,15 @@ def test_chat_regenerate_action_rewinds_to_the_preceding_user_question():
     assert "previousElementSibling" in source
 
 
-def test_chat_diagnostic_id_copy_action_is_bound_to_the_existing_run_id():
-    """诊断 ID 必须复制既有 run_id，且按钮事件不能只是静态占位。"""
+def test_chat_session_id_copy_action_uses_the_active_session_identity():
+    """反馈定位复制当前 session ID；逐回答 run ID 不再暴露复制入口。"""
     source = APP_JS.read_text(encoding="utf-8")
 
-    assert "function copyChatRunId" in source
-    assert "copy-run-id" in source
-    assert "navigator.clipboard.writeText" in source
+    assert "function copyChatSessionId" in source
+    assert "copy-session-id" in source
+    assert "navigator.clipboard.writeText(sessionId)" in source
+    assert "function copyChatRunId" not in source
+    assert "copy-run-id" not in source
     assert "st.runId" in source
 
 

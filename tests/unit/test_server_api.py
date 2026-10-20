@@ -2622,7 +2622,8 @@ class TestChatSessionsApi:
 
         assert error["run"]["status"] == "failed"
         assert run_id
-        assert error["error"] == f"回答时遇到问题，请稍后重试。（反馈编号：{run_id}）"
+        assert error["error"] == "回答时遇到问题，请稍后重试。反馈时请提供本会话 ID。"
+        assert run_id not in error["error"]
         assert secret_question not in error["error"]
         assert secret_question not in caplog.text
         assert all(record.exc_info is None for record in caplog.records), "诊断日志不得附带 traceback"
@@ -2649,7 +2650,8 @@ class TestChatSessionsApi:
         error = next(data for event, data in events if event == "error")
         run_id = error["run"]["id"]
 
-        assert error["error"] == f"回答时遇到问题，请稍后重试。（反馈编号：{run_id}）"
+        assert error["error"] == "回答时遇到问题，请稍后重试。反馈时请提供本会话 ID。"
+        assert run_id not in error["error"]
         assert private_marker not in response.text
         assert private_marker not in caplog.text
         assert error["run"]["status"] == "failed"
@@ -4034,7 +4036,8 @@ class TestChatSupplementApi:
         assert [name for name, _ in events][-1] == "error"
         error = _event(events, "error")
         run = error["run"]
-        assert error["error"] == f"继续回答时遇到问题，请稍后重试。（反馈编号：{run['id']}）"
+        assert error["error"] == "继续回答时遇到问题，请稍后重试。反馈时请提供本会话 ID。"
+        assert run["id"] not in error["error"]
         assert private_marker not in str(events)
         assert run["status"] == "failed"
         assert run["supplement"]["status"] == "failed"
@@ -4408,13 +4411,13 @@ def _install_market_quote_draft(monkeypatch, market_date, *, answer=None, claim_
         def answer_from_context(self, question, **kwargs):
             calls.append(kwargs)
             source = kwargs["context"].sources[0]
+            source_fact = next(fact for fact in source.facts if fact.metric == "price")
             draft_answer = answer or "农业银行股价为 3.81 元/股，外部参考。"
             claim = {
-                "metric": "price", "value": 3.81, "unit": "元/股",
-                "period": market_date, "period_kind": "point_in_time",
-                "entity_scope": "company", "company_code": "601398",
-                "source_id": source.call_id, "value_pointer": "/0/price",
-                "identity_pointer": "/0/symbol", "time_pointer": "/0/time",
+                "metric": source_fact.metric, "value": source_fact.value, "unit": source_fact.unit,
+                "period": source_fact.period, "period_kind": source_fact.period_kind,
+                "entity_scope": source_fact.entity_scope, "company_code": source_fact.company_code,
+                "fact_id": source_fact.id,
             }
             if claim_transform is not None:
                 claim = claim_transform(claim)
@@ -4455,15 +4458,15 @@ def test_market_answer_delta_waits_until_evidence_verification(client, env, monk
     assert calls[0]["market_window"].start_date.isoformat() == market_date
 
 
-@pytest.mark.parametrize(("mutator", "draft_answer", "expected_issue"), [
-    (lambda claim: {**claim, "value": 99.99}, "农业银行股价为 99.99 元/股，外部参考。", "source_value_mismatch"),
-    (lambda claim: {**claim, "company_code": "600519"}, "农业银行股价为 99.99 元/股，外部参考。", "market_identity_mismatch"),
-    (lambda claim: {**claim, "value_pointer": "/0/not-a-price"}, "农业银行股价为 99.99 元/股，外部参考。", "unresolved_source_reference"),
-    (lambda claim: {**claim, "untrusted": "field"}, "农业银行股价为 99.99 元/股，外部参考。", "invalid_market_draft"),
-    (lambda _claim: None, "农业银行股价为 99.99 元/股，外部参考。", "unsupported_numeric_claim"),
+@pytest.mark.parametrize(("mutator", "draft_answer"), [
+    (lambda claim: {**claim, "value": 99.99}, "农业银行股价为 99.99 元/股，外部参考。"),
+    (lambda claim: {**claim, "company_code": "600519"}, "农业银行股价为 99.99 元/股，外部参考。"),
+    (lambda claim: {**claim, "fact_id": "missing-fact"}, "农业银行股价为 99.99 元/股，外部参考。"),
+    (lambda claim: {**claim, "untrusted": "field"}, "农业银行股价为 99.99 元/股，外部参考。"),
+    (lambda _claim: None, "农业银行股价为 99.99 元/股，外部参考。"),
 ])
 def test_unverified_market_draft_numbers_never_reach_sse_or_storage(
-    client, env, monkeypatch, mutator, draft_answer, expected_issue,
+    client, env, monkeypatch, mutator, draft_answer,
 ):
     market_date = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
     _install_market_quote_draft(monkeypatch, market_date, answer=draft_answer, claim_transform=mutator)
@@ -4473,9 +4476,31 @@ def test_unverified_market_draft_numbers_never_reach_sse_or_storage(
 
     assert "99.99" not in event_text
     assert "99.99" not in done["run"]["content"]
-    assert done["run"]["status"] in {"partial", "failed"}
-    issue_codes = {issue["code"] for issue in done["run"]["verification_report"]["issues"]}
-    assert expected_issue in issue_codes
+    assert "3.81元/股" in done["answer"]
+    assert done["run"]["status"] == "completed"
+    assert done["run"]["verification_report"]["status"] == "passed"
+
+
+def test_market_quote_invalid_draft_falls_back_to_verified_current_price(client, env, monkeypatch):
+    market_date = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    _install_market_quote_draft(
+        monkeypatch, market_date,
+        answer="农业银行股价为99.99元/股。外部参考。",
+        claim_transform=lambda _claim: None,
+    )
+
+    events = _run_market_quote_draft(client, market_date)
+    event_text = json.dumps(events, ensure_ascii=False)
+    done = _event(events, "done")
+    run = done["run"]
+
+    assert "99.99" not in event_text
+    assert "3.81元/股" in done["answer"]
+    assert "农业银行" in done["answer"]
+    assert run["status"] == "completed"
+    assert run["verification_report"]["status"] == "passed"
+    assert any(fact["metric"] == "price" and fact["value"] == 3.81
+               and fact["period_kind"] == "point_in_time" for fact in run["facts"])
 
 
 def test_market_request_uses_server_frozen_source_not_model_raw_tool_payload(client, env, monkeypatch):
@@ -4484,7 +4509,7 @@ def test_market_request_uses_server_frozen_source_not_model_raw_tool_payload(cli
             raise AssertionError("frozen market execution must not accept model-selected tool calls")
 
         def answer_from_context(self, *_args, **_kwargs):
-            yield {"type": "done", "answer": "仅供参考。", "citations": [], "model": "m", "usage": {}, "tools_used": [], "retrieval_report_ids": [], "retrieval_degraded": False}
+            yield {"type": "done", "answer": "当日收盘为 20.11 元/股。", "citations": [], "model": "m", "usage": {}, "tools_used": [], "retrieval_report_ids": [], "retrieval_degraded": False}
 
     monkeypatch.setattr(server, "rag_qa", RawToolRag())
     monkeypatch.setattr(server.tencent_quote, "realtime", lambda _symbols: [])
@@ -4497,6 +4522,9 @@ def test_market_request_uses_server_frozen_source_not_model_raw_tool_payload(cli
     assert any(name == "done" for name, _ in events), _event(events, "error")
     run = _event(events, "done")["run"]
     assert run["facts"] == []
+    assert "20.11" not in run["content"]
+    assert run["status"] == "partial"
+    assert run["verification_report"]["status"] == "blocked"
     assert run["execution_plan"]["source_mode"] == "external_market"
     assert run["execution_steps"][0]["kind"] == "market_quote"
 

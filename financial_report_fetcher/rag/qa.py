@@ -71,6 +71,13 @@ def _format_market_value(value: float) -> str:
     return format(value, ".15g")
 
 
+def _is_iso_market_day(value: str) -> bool:
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
 def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
     index_names = {
         "sh000001": "上证指数", "sz399001": "深证成指",
@@ -114,7 +121,7 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
 
 
 def market_evidence_fallback(context: AnswerContext, scope: Optional[Scope]) -> Optional[str]:
-    """Create a concise market conclusion only from already-normalized K-line facts."""
+    """Create a concise market conclusion only from already-normalized quote/K-line facts."""
     if scope is None:
         return None
     if scope.mode == "whole_corpus":
@@ -122,6 +129,55 @@ def market_evidence_fallback(context: AnswerContext, scope: Optional[Scope]) -> 
     if len(scope.companies) != 1:
         return None
     allowed_codes = {company.code for company in scope.companies}
+    quote_candidates = []
+    for source in context.sources:
+        if source.category != "market" or source.operation != "quote" or source.status not in {"success", "partial"}:
+            continue
+        source_facts = [
+            fact for fact in source.facts
+            if ((fact.metric == "price" and fact.unit == "元/股")
+                or (fact.metric == "price_change_pct" and fact.unit == "百分比"))
+            and fact.period_kind == "point_in_time" and fact.entity_scope == "security"
+            and fact.source_type == "tool" and fact.source_category == "market"
+            and _is_iso_market_day(fact.period)
+            and (fact.metric != "price" or fact.value > 0)
+            and (fact.metric != "price_change_pct" or abs(fact.value) <= 1000)
+            and fact.company_code in allowed_codes
+            and fact.as_of == source.as_of and source.call_id
+            and any(evidence_id.startswith(source.call_id + ":") for evidence_id in fact.evidence_ids)
+        ]
+        if any(fact.metric == "price" for fact in source_facts):
+            quote_candidates.append((source, source_facts))
+    if quote_candidates:
+        source, quote_facts = max(
+            quote_candidates, key=lambda item: (max(fact.period for fact in item[1]), item[0].as_of),
+        )
+        latest_period = max(fact.period for fact in quote_facts)
+        latest = [fact for fact in quote_facts if fact.period == latest_period]
+        by_metric: dict[str, list[Any]] = {}
+        for fact in latest:
+            by_metric.setdefault(fact.metric, []).append(fact)
+        if any(len({fact.value for fact in values}) > 1 for values in by_metric.values()):
+            return None
+        price = by_metric["price"][0]
+        company = next((item.name for item in scope.companies if item.code == price.company_code), price.company_code)
+        if company == price.company_code:
+            rows = source.payload if isinstance(source.payload, tuple) else ()
+            row = rows[0] if len(rows) == 1 and isinstance(rows[0], dict) else {}
+            candidate = row.get("name")
+            row_code = row.get("code") or row.get("symbol")
+            canonical_code = row_code[-6:] if isinstance(row_code, str) and re.fullmatch(r"(?i)(?:sh|sz)?\d{6}", row_code) else ""
+            if (canonical_code == price.company_code and isinstance(candidate, str)
+                    and candidate.strip() and len(candidate) <= 80
+                    and not any(ord(char) < 32 for char in candidate)):
+                company = candidate.strip()
+        answer = (f"外部参考：{company}截至{latest_period}现价"
+                  f"{_format_market_value(price.value)}{price.unit}")
+        change_facts = by_metric.get("price_change_pct", [])
+        if change_facts:
+            answer += f"；当日涨跌幅{_format_market_value(change_facts[0].value)}%"
+        return answer + "。"
+
     facts = [
         fact for source in context.sources if source.category == "market"
         for fact in source.facts

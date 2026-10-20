@@ -2235,6 +2235,7 @@ async function initChatPage() {
     renderChatSessionList();
   });
   bindChatSessionList();
+  bindChatSessionIdentity();
   bindChatRunActions();
   bindResearchWorkspace();
 }
@@ -2428,6 +2429,7 @@ function updateChatSessionIdentity() {
   identity.innerHTML = window.ChatRendering && chatSessionId
     ? window.ChatRendering.renderSessionId(chatSessionId)
     : '';
+  bindChatSessionIdentity();
 }
 
 function renderChatSessionList() {
@@ -2448,7 +2450,6 @@ function renderChatSessionList() {
       + '<div class="chat-session-main">'
       + '<div class="chat-session-title">' + title + '</div>'
       + '<div class="chat-session-meta">' + s.message_count + ' 条消息</div>'
-      + (window.ChatRendering ? window.ChatRendering.renderSessionId(s.id, true) : '')
       + '</div>'
       + '<div class="chat-session-actions">'
       + '<button class="chat-session-btn chat-rename-btn" data-sid="' + escapeHtml(s.id) + '" title="重命名会话">✎</button>'
@@ -3610,37 +3611,50 @@ function appendAnalysisCitations(sel, citations) {
 }
 
 // 「重新生成」从紧邻的用户消息重新提问；研究运行的「继续研究」由 renderResearchRecovery 提供。
-function setChatRunCopyFeedback(button, text) {
-  if (!button) return;
-  var original = button.dataset.originalLabel || button.textContent;
-  button.dataset.originalLabel = original;
-  button.textContent = text;
-  window.setTimeout(function () { button.textContent = original; }, 1600);
+function setChatSessionCopyFeedback(button, text) {
+  var container = button && button.closest ? button.closest('.chat-session-id') : null;
+  var status = container && container.querySelector('[data-chat-copy-status]');
+  if (!status) return;
+  status.textContent = text;
+  window.setTimeout(function () {
+    if (status.textContent === text) status.textContent = '';
+  }, 1800);
 }
 
-function copyChatRunId(button) {
-  var runId = button && button.dataset ? String(button.dataset.chatRunId || '') : '';
-  if (!runId) return;
+function copyChatSessionId(button) {
+  var sessionId = button && button.dataset ? String(button.dataset.chatSessionId || '') : '';
+  if (!sessionId) return;
   function fallbackCopy() {
     var input = document.createElement('textarea');
-    input.value = runId;
+    input.value = sessionId;
     input.setAttribute('readonly', '');
     input.style.position = 'fixed';
     input.style.opacity = '0';
     document.body.appendChild(input);
     input.select();
     var copied = false;
-    try { copied = document.execCommand('copy'); } catch (_) { /* 浏览器不支持时保留原按钮文案 */ }
+    try { copied = document.execCommand('copy'); } catch (_) { /* clipboard fallback is unavailable */ }
     document.body.removeChild(input);
-    setChatRunCopyFeedback(button, copied ? '已复制反馈编号' : '未能复制编号');
+    setChatSessionCopyFeedback(button, copied ? '已复制会话 ID' : '复制失败，请手动选择 ID');
   }
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(runId).then(function () {
-      setChatRunCopyFeedback(button, '已复制反馈编号');
+    navigator.clipboard.writeText(sessionId).then(function () {
+      setChatSessionCopyFeedback(button, '已复制会话 ID');
     }, fallbackCopy);
   } else {
     fallbackCopy();
   }
+}
+
+function bindChatSessionIdentity() {
+  var identity = $('#chat-session-identity');
+  if (!identity || identity.dataset.copyBound) return;
+  identity.dataset.copyBound = '1';
+  identity.addEventListener('click', function (event) {
+    var button = event.target && event.target.closest
+      ? event.target.closest('[data-chat-action="copy-session-id"]') : null;
+    if (button) copyChatSessionId(button);
+  });
 }
 
 function bindChatRunActions() {
@@ -3648,11 +3662,6 @@ function bindChatRunActions() {
   if (!box || box.dataset.runActionsBound) return;
   box.dataset.runActionsBound = '1';
   box.addEventListener('click', function (e) {
-    var copy = e.target && e.target.closest ? e.target.closest('[data-chat-action="copy-run-id"]') : null;
-    if (copy) {
-      copyChatRunId(copy);
-      return;
-    }
     var resume = e.target && e.target.closest ? e.target.closest('[data-chat-action="resume-research"]') : null;
     if (resume) {
       resumeResearch(resume.dataset.researchRunId, resume);

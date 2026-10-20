@@ -91,7 +91,8 @@ def test_chat_progress_and_feedback_messages_use_plain_user_facing_language():
     source = _source()
     assert "正在准备分析步骤…" in server_source
     assert "正在制定受限执行计划" not in server_source
-    assert "已复制反馈编号" in source and "未能复制编号" in source
+    assert "反馈时请提供本会话 ID" in server_source
+    assert "已复制会话 ID" in source and "复制失败，请手动选择 ID" in source
     assert "暂时无法连接问答服务，请稍后重试。" in source
 
 

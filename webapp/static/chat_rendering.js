@@ -40,10 +40,13 @@
   }
 
   function renderSessionId(sessionId, compact) {
-    if (typeof sessionId !== 'string' || !sessionId) return '';
-    return '<span class="chat-session-id' + (compact ? ' chat-session-id-compact' : '')
-      + '" aria-label="会话 ID"><span>会话 ID</span> <code>'
-      + escapeHtml(sessionId) + '</code></span>';
+    if (compact || typeof sessionId !== 'string' || !sessionId) return '';
+    var escapedId = escapeHtml(sessionId);
+    return '<span class="chat-session-id" aria-label="会话 ID"><span>会话 ID</span> <code>'
+      + escapedId + '</code><button type="button" class="chat-session-copy-btn"'
+      + ' data-chat-action="copy-session-id" data-chat-session-id="' + escapedId + '"'
+      + ' aria-label="复制会话 ID" title="复制会话 ID">复制</button>'
+      + '<span class="chat-session-copy-status" role="status" aria-live="polite" data-chat-copy-status></span></span>';
   }
 
   function isHttpUrl(value) {
@@ -1079,13 +1082,6 @@
     if (status === 'stopped' || status === 'partial' || status === 'failed') {
       html += '<button type="button" class="chat-run-action chat-run-regenerate"'
         + ' data-chat-action="regenerate">重试回答</button>';
-    }
-    var runId = String(run.id || '');
-    if (runId) {
-      html += '<span class="chat-run-diagnostic">反馈编号：<code>' + escapeHtml(runId) + '</code></span>'
-        + '<button type="button" class="chat-run-action chat-run-copy-id"'
-        + ' data-chat-action="copy-run-id" data-chat-run-id="' + escapeHtml(runId) + '"'
-        + ' aria-label="复制反馈编号" title="复制反馈编号">复制编号</button>';
     }
     return html + '</div>';
   }

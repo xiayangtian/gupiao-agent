@@ -336,3 +336,123 @@ def test_tencent_weekly_and_monthly_kline_rows_keep_their_sampling_granularity()
         facts = facts_from_market_result(result, artifact)
         assert len(facts) == 1
         assert facts[0].period_kind == expected
+
+
+def test_tencent_quote_rows_become_point_in_time_facts_bound_to_requested_security():
+    from webapp.source_runtime import SourceCoverage, SourceResult
+
+    row = {
+        "symbol": "sh600690", "code": "600690", "name": "海尔智家",
+        "price": 20.11, "prev_close": 20.76, "change": -0.65, "change_pct": -3.13,
+        "time": "2026-10-20 16:14:52",
+    }
+    result = SourceResult(
+        "quote-source", "tencent", "quote", "market", "success",
+        as_of="2026-10-20 16:14:52", payload=(row,),
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-20"),
+        request_context={"symbol": "600690"},
+    )
+    artifact = ToolArtifact(
+        "tencent", "quote", as_of=result.as_of, status="success", source_id=result.call_id,
+    )
+
+    facts = facts_from_market_result(result, artifact)
+
+    assert {fact.metric: (fact.value, fact.unit) for fact in facts} == {
+        "price": (20.11, "元/股"),
+        "previous_close": (20.76, "元/股"),
+        "price_change": (-0.65, "元/股"),
+        "price_change_pct": (-3.13, "百分比"),
+    }
+    assert all(fact.period == "2026-10-20" and fact.period_kind == "point_in_time" for fact in facts)
+    assert all(fact.company_code == "600690" and fact.entity_scope == "security" for fact in facts)
+    assert all(fact.source_category == "market" and fact.as_of == result.as_of for fact in facts)
+    assert all(fact.evidence_ids == (f"quote-source:600690:2026-10-20:{fact.metric}",) for fact in facts)
+
+
+def test_tencent_quote_rejects_foreign_security_and_source_identity_mismatch():
+    from webapp.source_runtime import SourceCoverage, SourceResult
+
+    result = SourceResult(
+        "quote-source", "tencent", "quote", "market", "success",
+        as_of="2026-10-20 16:14:52",
+        payload=({"symbol": "sh600691", "code": "600691", "price": 20.11,
+                  "prev_close": 20.76, "change": -0.65, "change_pct": -3.13,
+                  "time": "2026-10-20 16:14:52"},),
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-20"),
+        request_context={"symbol": "600690"},
+    )
+    artifact = ToolArtifact(
+        "tencent", "quote", as_of=result.as_of, status="success", source_id=result.call_id,
+    )
+
+    assert facts_from_market_result(result, artifact) == ()
+    assert facts_from_market_result(result, ToolArtifact(
+        "tencent", "quote", as_of=result.as_of, status="success", source_id="other-source",
+    )) == ()
+    inconsistent_context = SourceResult(
+        "quote-source", "tencent", "quote", "market", "success", as_of=result.as_of,
+        payload=result.payload, coverage=result.coverage,
+        request_context={"symbol": "600690", "code": "600691"},
+    )
+    assert facts_from_market_result(inconsistent_context, artifact) == ()
+
+
+def test_tencent_quote_rejects_wrong_timestamp_and_missing_requested_identity():
+    from webapp.source_runtime import SourceCoverage, SourceResult
+
+    row = {"symbol": "sh600690", "code": "600690", "price": 20.11,
+           "time": "2026-10-19 16:14:52"}
+    artifact = ToolArtifact(
+        "tencent", "quote", as_of="2026-10-20 16:14:52", status="success", source_id="quote-source",
+    )
+    wrong_day = SourceResult(
+        "quote-source", "tencent", "quote", "market", "success",
+        as_of="2026-10-20 16:14:52", payload=(row,),
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-19"),
+        request_context={"symbol": "600690"},
+    )
+    no_frozen_identity = SourceResult(
+        "quote-source", "tencent", "quote", "market", "success",
+        as_of="2026-10-20 16:14:52",
+        payload=({**row, "time": "2026-10-20 16:14:52"},),
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-20"),
+    )
+
+    assert facts_from_market_result(wrong_day, artifact) == ()
+    assert facts_from_market_result(no_frozen_identity, artifact) == ()
+
+
+def test_tencent_quote_skips_boolean_and_non_finite_numeric_cells():
+    from webapp.source_runtime import SourceCoverage, SourceResult
+
+    result = SourceResult(
+        "quote-source", "tencent", "quote", "market", "success",
+        as_of="2026-10-20 16:14:52",
+        payload=({"symbol": "sh600690", "code": "600690", "price": True,
+                  "prev_close": 20.76, "change": float("nan"), "change_pct": float("inf"),
+                  "time": "2026-10-20 16:14:52"},),
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-20"),
+        request_context={"symbol": "600690"},
+    )
+    artifact = ToolArtifact(
+        "tencent", "quote", as_of=result.as_of, status="success", source_id=result.call_id,
+    )
+
+    facts = facts_from_market_result(result, artifact)
+
+    assert [(fact.metric, fact.value, fact.unit) for fact in facts] == [
+        ("previous_close", 20.76, "元/股"),
+    ]
+    extreme = SourceResult(
+        "quote-source-2", "tencent", "quote", "market", "success",
+        as_of="2026-10-20 16:14:52",
+        payload=({"symbol": "sh600690", "code": "600690", "price": 20.11,
+                  "change_pct": 1001, "time": "2026-10-20 16:14:52"},),
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-20"),
+        request_context={"symbol": "600690"},
+    )
+    extreme_facts = facts_from_market_result(extreme, ToolArtifact(
+        "tencent", "quote", as_of=extreme.as_of, status="success", source_id=extreme.call_id,
+    ))
+    assert [(fact.metric, fact.value) for fact in extreme_facts] == [("price", 20.11)]

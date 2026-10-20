@@ -51,16 +51,21 @@ def test_knowledge_basis_shows_unretrieved_notice_only_for_explicit_flag():
     assert "未检索外部来源" not in result["legacy"]
 
 
-def test_chat_session_id_renderer_is_session_scoped_and_escapes_markup():
+def test_chat_session_id_renderer_adds_copy_action_and_hides_compact_history_identity():
     result = _run_node(
         f"""const r=require({json.dumps(str(CHAT_RENDERING_JS))});
-        console.log(JSON.stringify({{html:r.renderSessionId('abc123'), unsafe:r.renderSessionId('<img>')}}));"""
+        console.log(JSON.stringify({{html:r.renderSessionId('abc123'), unsafe:r.renderSessionId('<img>'),
+          compact:r.renderSessionId('abc123', true)}}));"""
     )
 
     assert '会话 ID' in result["html"]
     assert '<code>abc123</code>' in result["html"]
+    assert 'data-chat-action="copy-session-id"' in result["html"]
+    assert 'aria-label="复制会话 ID"' in result["html"]
+    assert 'aria-live="polite"' in result["html"]
     assert '&lt;img&gt;' in result["unsafe"]
     assert '<img>' not in result["unsafe"]
+    assert result["compact"] == ""
 
 
 def test_chat_renderer_normalizes_html_sup_citations_to_markdown_labels():
@@ -509,21 +514,20 @@ def test_run_status_renders_regenerate_for_incomplete_runs_without_a_fake_contin
     )
 
     assert "已停止" in result["stopped"]
-    assert "反馈编号：<code>run-stopped</code>" in result["stopped"]
-    assert 'aria-label="复制反馈编号"' in result["stopped"] and '复制编号' in result["stopped"]
+    assert "反馈编号" not in result["stopped"]
+    assert 'data-chat-action="copy-run-id"' not in result["stopped"]
     assert "重试回答" in result["stopped"]
     assert 'data-chat-action="continue"' not in result["stopped"]
     assert "继续研究" not in result["stopped"]
     assert "部分完成" in result["partial"]
-    assert "反馈编号：<code>run-partial</code>" in result["partial"]
+    assert "反馈编号" not in result["partial"]
     assert "重试回答" in result["partial"]
     assert "未能完成" in result["failed"]
-    assert "反馈编号：<code>run-failed</code>" in result["failed"]
+    assert "反馈编号" not in result["failed"]
     assert "重试回答" in result["failed"]
     assert "已完成" in result["completed"]
-    assert "反馈编号：<code>run-debug-123</code>" in result["completed"]
-    assert 'data-chat-action="copy-run-id"' in result["completed"]
-    assert 'data-chat-run-id="run-debug-123"' in result["completed"] and 'aria-label="复制反馈编号"' in result["completed"]
+    assert "反馈编号" not in result["completed"]
+    assert 'data-chat-action="copy-run-id"' not in result["completed"]
     assert "重试回答" not in result["completed"]
     assert "较早的回答，原始来源明细未保存" in result["legacy"]
 
