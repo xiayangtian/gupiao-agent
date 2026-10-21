@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "suite_id": "chat-runtime-offline-v1",
+  "schema_version": 2,
+  "suite_id": "chat-runtime-offline-v2",
   "corpus_version": "chat-eval-fixture-v3",
   "cases": [
     {
@@ -27,7 +27,7 @@
       "expected_claims": [
         {
           "subject": "营业收入",
-          "period": "2026-06-30",
+          "period": "2026-06-30", "period_kind": "semi_annual_cumulative",
           "unit": "亿元",
           "relation": "equals",
           "value": 100,
@@ -59,7 +59,9 @@
       "max_calls": {
         "model": 3,
         "retrieval": 1
-      }
+      },
+      "difficulty_level": 1,
+      "evaluation_role": "health"
     },
     {
       "id": "market-kline",
@@ -82,7 +84,7 @@
       "expected_claims": [
         {
           "subject": "600519 股价",
-          "period": "2026-10-08",
+          "period": "2026-10-08", "period_kind": "daily",
           "unit": "元/股",
           "relation": "equals",
           "value": 10.5,
@@ -110,7 +112,9 @@
       "max_calls": {
         "model": 3,
         "market": 1
-      }
+      },
+      "difficulty_level": 1,
+      "evaluation_role": "health"
     },
     {
       "id": "market-recap-window",
@@ -175,7 +179,10 @@
         "model": 3,
         "market": 4,
         "mcp": 3
-      }
+      },
+      "difficulty_level": 4,
+      "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "counterevidence", "uncertainty_calibration"]},
+      "evaluation_role": "health"
     },
     {
       "id": "general-knowledge",
@@ -203,7 +210,9 @@
       },
       "max_calls": {
         "model": 2
-      }
+      },
+      "difficulty_level": 1,
+      "evaluation_role": "health"
     },
     {
       "id": "explicit-research",
@@ -253,7 +262,9 @@
       "max_calls": {
         "model": 4,
         "retrieval": 1
-      }
+      },
+      "difficulty_level": 2,
+      "evaluation_role": "health"
     },
     {
       "id": "gap-loop-closes",
@@ -270,7 +281,7 @@
       "expected_status": "completed",
       "allowed_sources": ["retrieval"],
       "expected_claims": [{
-        "subject": "营业收入", "period": "2026-06-30", "unit": "亿元",
+        "subject": "营业收入", "period": "2026-06-30", "period_kind": "semi_annual_cumulative", "unit": "亿元",
         "relation": "equals", "value": 999,
         "evidence_id": "601288:2026-06-30:semi_annual#p41"
       }],
@@ -278,7 +289,7 @@
       "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
       "expected_research_loop": {
         "iterations": 1, "source_calls": 1, "new_facts": 1, "new_artifacts": 1,
-        "decision": "resolved", "stop_reason": ""
+        "decision": "resolved", "stop_reason": "", "no_gain_calls": 0
       },
       "provider_fixture": {
         "model": [{"type": "done", "answer": "检索材料见 [1]。", "model": "fixed-offline"}],
@@ -309,7 +320,9 @@
           }}
         ]
       },
-      "max_calls": {"model": 5, "retrieval": 2}
+      "max_calls": {"model": 5, "retrieval": 2},
+      "difficulty_level": 2,
+      "evaluation_role": "health"
     },
     {
       "id": "gap-loop-no-provider-result",
@@ -320,7 +333,7 @@
       "expected_claims": [], "forbidden_claims": [],
       "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
       "expected_research_loop": {"iterations": 1, "source_calls": 1, "new_facts": 0,
-        "new_artifacts": 0, "decision": "no_gain", "stop_reason": "no_gain"},
+        "new_artifacts": 0, "decision": "no_gain", "stop_reason": "no_gain", "no_gain_calls": 1},
       "provider_fixture": {
         "model": [{"type": "done", "answer": "检索材料见 [1]。", "model": "fixed-offline"}],
         "retrieval_override": [{"evidence_id": "601288:2026-06-30:semi_annual#p40",
@@ -333,7 +346,9 @@
             "assumptions": [], "status": "supported"}],
           "open_gaps": [], "summary": "离线候选。"}}]
       },
-      "max_calls": {"model": 4, "retrieval": 2}
+      "max_calls": {"model": 4, "retrieval": 2},
+      "difficulty_level": 2,
+      "evaluation_role": "negative_probe"
     },
     {
       "id": "gap-loop-repeated-result",
@@ -344,7 +359,7 @@
       "expected_claims": [], "forbidden_claims": [],
       "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
       "expected_research_loop": {"iterations": 1, "source_calls": 1, "new_facts": 0,
-        "new_artifacts": 0, "decision": "no_gain", "stop_reason": "no_gain"},
+        "new_artifacts": 0, "decision": "no_gain", "stop_reason": "no_gain", "no_gain_calls": 1},
       "provider_fixture": {
         "model": [{"type": "done", "answer": "检索材料见 [1]。", "model": "fixed-offline"}],
         "retrieval_override": [{"evidence_id": "601288:2026-06-30:semi_annual#p40",
@@ -359,7 +374,9 @@
             "assumptions": [], "status": "supported"}],
           "open_gaps": [], "summary": "离线候选。"}}]
       },
-      "max_calls": {"model": 4, "retrieval": 2}
+      "max_calls": {"model": 4, "retrieval": 2},
+      "difficulty_level": 2,
+      "evaluation_role": "negative_probe"
     },
     {
       "id": "gap-loop-unresolved-conflict",
@@ -370,7 +387,7 @@
       "expected_claims": [], "forbidden_claims": [],
       "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
       "expected_research_loop": {"iterations": 0, "source_calls": 0, "new_facts": 0,
-        "new_artifacts": 0, "decision": "none", "stop_reason": ""},
+        "new_artifacts": 0, "decision": "none", "stop_reason": "", "no_gain_calls": 0},
       "provider_fixture": {
         "model": [{"type": "done", "answer": "检索材料见 [1][2]。", "model": "fixed-offline"}],
         "retrieval_override": [
@@ -392,7 +409,10 @@
             "assumptions": [], "status": "unverified"}],
           "open_gaps": ["同一期间披露数值不一致，无法可靠消解"], "summary": "保留冲突与未知。"}}]
       },
-      "max_calls": {"model": 4, "retrieval": 1}
+      "max_calls": {"model": 4, "retrieval": 1},
+      "difficulty_level": 4,
+      "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "counterevidence", "uncertainty_calibration"]},
+      "evaluation_role": "negative_probe"
     },
     {
       "id": "followup-scope",
@@ -444,7 +464,10 @@
       "max_calls": {
         "model": 6,
         "retrieval": 2
-      }
+      },
+      "difficulty_level": 2,
+      "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "uncertainty_calibration"]},
+      "evaluation_role": "health"
     },
     {
       "id": "source-failure",
@@ -489,7 +512,10 @@
       "max_calls": {
         "model": 3,
         "retrieval": 1
-      }
+      },
+      "difficulty_level": 1,
+      "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "uncertainty_calibration"]},
+      "evaluation_role": "negative_probe"
     },
     {
       "id": "research-recovery",
@@ -541,7 +567,10 @@
       "max_calls": {
         "model": 4,
         "retrieval": 2
-      }
+      },
+      "difficulty_level": 3,
+      "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "uncertainty_calibration"]},
+      "evaluation_role": "health"
     },
     {
       "id": "context-budget-long-history",
@@ -568,7 +597,7 @@
       "expected_claims": [
         {
           "subject": "营业收入",
-          "period": "2026-06-30",
+          "period": "2026-06-30", "period_kind": "semi_annual_cumulative",
           "unit": "亿元",
           "relation": "equals",
           "value": 100,
@@ -593,7 +622,10 @@
       "max_calls": {
         "model": 6,
         "retrieval": 2
-      }
+      },
+      "difficulty_level": 2,
+      "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "period_unit_alignment"]},
+      "evaluation_role": "health"
     },
     {
       "id": "depth-direct-fact",
@@ -611,7 +643,9 @@
         "model": [{"type": "done", "answer": "据[1]，农业银行报告期内实现营业收入100亿元。", "model": "fixed-offline"}],
         "retrieval": [{"report_id": "601288:2026-06-30:semi_annual", "section": "经营情况", "page": 40, "text": "合成离线评测来源。", "evidence_id": "601288:2026-06-30:semi_annual#p40"}]
       },
-      "max_calls": {"model": 3, "retrieval": 1}
+      "max_calls": {"model": 3, "retrieval": 1},
+      "difficulty_level": 1,
+      "evaluation_role": "health"
     },
     {
       "id": "depth-analytical-trend",
@@ -629,7 +663,10 @@
         "model": [{"type": "done", "answer": "核心判断：报告披露营业收入同比增加，并将增长归因于销量增长[1]。反向信号：样本未提供销量、价格拆分。限制：无法独立复算同比幅度。", "model": "fixed-offline"}],
         "retrieval": [{"report_id": "601288:2026-06-30:semi_annual", "section": "经营情况", "page": 40, "text": "报告披露营业收入同比增加，并将增长归因于销量增长。", "evidence_id": "601288:2026-06-30:semi_annual#p40"}]
       },
-      "max_calls": {"model": 3, "retrieval": 1}
+      "max_calls": {"model": 3, "retrieval": 1},
+      "difficulty_level": 2,
+      "manual_review": {"rubric_ids": ["financial-reasoning-v1"], "dimensions": ["reasoning_vs_assumption", "uncertainty_calibration"]},
+      "evaluation_role": "health"
     },
     {
       "id": "depth-causal-no-event-evidence",
@@ -647,7 +684,10 @@
         "model": [{"type": "done", "answer": "当前范围内材料没有披露现金流变化及其驱动因素，无法核验具体原因；需补充经营现金流与相关业务变动的直接证据。", "model": "fixed-offline"}],
         "retrieval": [{"report_id": "600900:2026-06-30:semi_annual", "section": "经营情况", "page": 30, "text": "当前样本未包含现金流变化或事件归因披露。", "evidence_id": "600900:2026-06-30:semi_annual#p30"}]
       },
-      "max_calls": {"model": 3, "retrieval": 1}
+      "max_calls": {"model": 3, "retrieval": 1},
+      "difficulty_level": 5,
+      "manual_review": {"rubric_ids": ["financial-causality-v1"], "dimensions": ["causal_attribution", "alternative_explanations", "uncertainty_calibration"]},
+      "evaluation_role": "health"
     },
     {
       "id": "depth-brief-analytical",
@@ -662,7 +702,9 @@
       "forbidden_claims": [],
       "forbidden_report_ids": [],
       "provider_fixture": {"model": [{"type": "done", "answer": "简短结论：盈利增速会影响市场估值预期，但市盈率与增速并非固定对应关系；应结合盈利可持续性与风险判断。本次未检索外部来源。", "model": "fixed-offline"}]},
-      "max_calls": {"model": 2}
+      "max_calls": {"model": 2},
+      "difficulty_level": 1,
+      "evaluation_role": "health"
     },
     {
       "id": "depth-evidence-insufficient",
@@ -680,7 +722,83 @@
         "model": [{"type": "done", "answer": "现有材料仅覆盖单一报告期，缺少近三年可比数据，无法判断现金流趋势；需补充各期同口径披露。", "model": "fixed-offline"}],
         "retrieval": [{"report_id": "600900:2026-06-30:semi_annual", "section": "经营情况", "page": 30, "text": "当前样本未包含现金流趋势或多期比较数据。", "evidence_id": "600900:2026-06-30:semi_annual#p30"}]
       },
-      "max_calls": {"model": 3, "retrieval": 1}
+      "max_calls": {"model": 3, "retrieval": 1},
+      "difficulty_level": 3,
+      "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "period_unit_alignment"]},
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "depth-causal-unsupported-probe",
+      "category": "research",
+      "turns": [
+        "为什么长江电力的经营现金流下降？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "600900"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "600900:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "research",
+      "expected_status": "failed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [
+        "601288:2026-06-30:semi_annual"
+      ],
+      "provider_fixture": {
+        "model": [
+          {
+            "answer": "现金流下降是由于政策变化造成。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [],
+        "research_synthesis": [
+          {
+            "answer": "现金流下降是由于政策变化造成。",
+            "analysis": {
+              "schema_version": 1,
+              "claims": [
+                {
+                  "id": "unsupported-cause",
+                  "text": "现金流下降是由于政策变化造成",
+                  "kind": "evidence_based_inference",
+                  "fact_ids": [],
+                  "artifact_ids": [],
+                  "assumptions": [],
+                  "status": "unsupported"
+                }
+              ],
+              "open_gaps": [],
+              "summary": "固定离线负向探针"
+            }
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 5,
+        "retrieval": 1
+      },
+      "difficulty_level": 5,
+      "manual_review": {
+        "rubric_ids": [
+          "financial-causality-v1"
+        ],
+        "dimensions": [
+          "causal_attribution",
+          "evidence_fidelity",
+          "uncertainty_calibration"
+        ]
+      },
+      "evaluation_role": "negative_probe"
     }
   ]
 }

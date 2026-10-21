@@ -267,7 +267,7 @@ def test_offline_research_gap_loop_closes_with_new_scoped_evidence(tmp_path):
     assert observation.call_attempts["retrieval"] == 2
     assert observation.research_loop == {
         "iterations": 1, "source_calls": 1, "new_facts": 1, "new_artifacts": 1,
-        "decision": "resolved", "stop_reason": "",
+        "decision": "resolved", "stop_reason": "", "no_gain_calls": 0,
     }
     assert any(float(fact.get("value", 0)) == 999 for fact in observation.facts)
     from webapp.chat_runtime_eval_report import score
@@ -290,9 +290,28 @@ def test_offline_research_gap_loop_scores_no_gain_and_unresolved_conflict(tmp_pa
     assert observation.research_loop == dict(case.expected_research_loop)
     if case_id == "gap-loop-unresolved-conflict":
         assert observation.research_loop["iterations"] == 0
+        assert observation.conflicts
+        assert all(set(claim) == {"kind", "status", "text", "fact_ids", "artifact_ids"}
+                   for claim in observation.research_claims)
     else:
+        assert case_score.no_gain_calls == 1
         assert observation.research_loop["decision"] == "no_gain"
         assert observation.call_attempts["retrieval"] == 2
+
+
+def test_level_five_unsupported_causal_synthesis_is_rejected_offline(tmp_path):
+    from webapp import server
+    from webapp.chat_runtime_eval_report import score
+
+    case = _case("depth-causal-unsupported-probe")
+    observation = OfflineChatHarness(case, workspace=tmp_path / case.id).run(server.app)
+    result = score(case, observation)
+
+    assert case.difficulty_level == 5 and case.evaluation_role == "negative_probe"
+    assert observation.persisted_status == "failed"
+    assert "现金流下降是由于政策变化造成" not in observation.answer
+    assert "status_mismatch" not in result.blocking_codes
+    assert observation.call_attempts["retrieval"] == 1
 
 
 def test_offline_harness_reports_only_selected_answer_depth_and_contract_status(tmp_path):

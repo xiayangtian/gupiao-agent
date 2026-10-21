@@ -28,7 +28,7 @@ from fastapi.testclient import TestClient
 from webapp.chat_models import CompanyRef, Scope
 from webapp.chat_runtime_eval_cases import RuntimeCase
 
-HARNESS_VERSION = "chat-runtime-offline-v1"
+HARNESS_VERSION = "chat-runtime-offline-v2"
 
 # Frozen evaluation clock: the baseline must not change with the wall clock.
 FROZEN_NOW = dt.datetime(2026, 10, 8, 15, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
@@ -111,6 +111,8 @@ class RuntimeObservation:
     selected_depth: str | None = None
     depth_contract_passed: bool | None = None
     research_loop: Mapping[str, Any] = field(default_factory=dict)
+    research_claims: tuple[Mapping[str, Any], ...] = ()
+    conflicts: tuple[Mapping[str, Any], ...] = ()
 
 
 def _deny_network(*_args: Any, **_kwargs: Any) -> Any:
@@ -707,8 +709,10 @@ def _drive(case: RuntimeCase, app: FastAPI, fixture: ProviderFixture) -> Runtime
         raise AssertionError("terminal SSE status does not match the persisted AnswerRun")
     research_loop: dict[str, Any] = {
         "iterations": 0, "source_calls": 0, "new_facts": 0,
-        "new_artifacts": 0, "decision": "none", "stop_reason": "",
+        "new_artifacts": 0, "decision": "none", "stop_reason": "", "no_gain_calls": 0,
     }
+    research_claims: tuple[Mapping[str, Any], ...] = ()
+    conflicts: tuple[Mapping[str, Any], ...] = ()
     research_run_id = durable_run.get("research_run_id")
     research_run = (server.chat_store.get_research_run(session_id, research_run_id)
                     if isinstance(research_run_id, str) and research_run_id else None)
@@ -722,7 +726,18 @@ def _drive(case: RuntimeCase, app: FastAPI, fixture: ProviderFixture) -> Runtime
             "new_artifacts": sum(len(item.new_artifact_ids) for item in iterations),
             "decision": latest.decision if latest is not None else "none",
             "stop_reason": latest.stop_reason if latest is not None else "",
+            "no_gain_calls": sum(item.decision in {"no_gain", "duplicate"} for item in iterations),
         }
+        conflicts = tuple(
+            conflict for step in research_run.step_runs for conflict in step.conflicts
+        )
+        final_analysis = next((step.analysis for step in reversed(research_run.step_runs)
+                               if step.status == "completed" and step.analysis is not None), None)
+        if final_analysis is not None:
+            research_claims = tuple({
+                "kind": claim.kind, "status": claim.status, "text": claim.text,
+                "fact_ids": claim.fact_ids, "artifact_ids": claim.artifact_ids,
+            } for claim in final_analysis.claims)
     from webapp.chat_retrieval_window import diagnose_retrieval
 
     return RuntimeObservation(
@@ -739,6 +754,8 @@ def _drive(case: RuntimeCase, app: FastAPI, fixture: ProviderFixture) -> Runtime
         selected_depth=fixture.selected_depth,
         depth_contract_passed=fixture.depth_contract_passed,
         research_loop=research_loop,
+        research_claims=research_claims,
+        conflicts=conflicts,
         retrieval_diagnostics={
             claim.evidence_id: diagnose_retrieval(
                 claim.evidence_id,

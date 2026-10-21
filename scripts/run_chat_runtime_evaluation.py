@@ -21,7 +21,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-_SANITIZED_KEYS = ("suite_id", "corpus_version", "code_revision", "harness_version", "generated_at", "totals", "cases")
+_SANITIZED_KEYS = (
+    "report_schema_version", "suite_id", "corpus_version", "fixture_version", "code_revision",
+    "harness_version", "evaluation_manifest_fingerprint", "generated_at", "totals",
+    "difficulty_summary", "safety_blocker_codes", "cases",
+)
 
 
 def _code_revision() -> str:
@@ -69,6 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--cases", required=True, help="Path to a versioned runtime case manifest.")
     parser.add_argument("--output", required=True, help="Destination JSON report path (isolated, never the quality sidecar).")
+    parser.add_argument("--review-packet", help="Optional local output path for the content-minimal human review packet.")
     parser.add_argument("--limit", type=int, default=0, help="Optional cap on the number of cases to run (0 = all).")
     parser.add_argument("--context-window-strategy", choices=("legacy", "relevance"), default="relevance",
                         help="Evidence passage projection policy for a declared baseline/candidate run.")
@@ -80,11 +85,23 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     from webapp.chat_runtime_eval_cases import RuntimeSuite
-    from webapp.chat_runtime_eval_report import build_report, score, write_report
+    from webapp.chat_runtime_eval_report import (
+        build_report, build_review_packet, score, write_report, write_review_packet,
+    )
     from webapp.chat_runtime_eval_runner import FROZEN_NOW, HARNESS_VERSION, OfflineChatHarness
 
     cases_path = Path(args.cases).expanduser().resolve()
     output_path = Path(args.output).expanduser().resolve()
+    review_packet_path = Path(args.review_packet).expanduser().resolve() if args.review_packet else None
+    if output_path == cases_path:
+        print("report output must not overwrite the case manifest", file=sys.stderr)
+        return 2
+    if review_packet_path is not None and (
+        review_packet_path in {cases_path, output_path}
+        or review_packet_path.name == "research_quality_summary.json"
+    ):
+        print("review packet must use a separate local path", file=sys.stderr)
+        return 2
     if output_path.name == "research_quality_summary.json":
         print("refusing to overwrite the read-only quality sidecar", file=sys.stderr)
         return 2
@@ -108,13 +125,16 @@ def main(argv: list[str] | None = None) -> int:
         try:
             observation = harness.run(server.app)
         except AssertionError as exc:
-            results.append({"id": case.id, "category": case.category, "status": "harness_error",
-                            "error": str(exc)[:200], "calls": dict(harness.fixture.calls)})
+            results.append({"id": case.id, "category": case.category,
+                            "difficulty_level": case.difficulty_level, "evaluation_role": case.evaluation_role,
+                            "status": "harness_error",
+                            "error_type": type(exc).__name__, "calls": dict(harness.fixture.calls)})
             continue
         case_score = score(case, observation)
         scores.append(case_score)
         results.append({
-            "id": case.id, "category": case.category, "status": observation.persisted_status,
+            "id": case.id, "category": case.category, "difficulty_level": case.difficulty_level,
+            "evaluation_role": case.evaluation_role, "status": observation.persisted_status,
             "expected_status": case.expected_status,
             "status_matches_expectation": observation.persisted_status == case.expected_status,
             "event_count": len(observation.events),
@@ -130,8 +150,11 @@ def main(argv: list[str] | None = None) -> int:
     report = build_report(suite.suite_id, suite.corpus_version, _code_revision(), scores,
                           elapsed_seconds=time.perf_counter() - started,
                           clock=FROZEN_NOW.isoformat(),
+                          evaluation_manifest_fingerprint=suite.evaluation_manifest_fingerprint,
                           context_window_strategy=args.context_window_strategy,
-                          context_budget=args.context_budget)
+                          context_budget=args.context_budget,
+                          case_difficulty_levels={case.id: case.difficulty_level for case in selected},
+                          case_evaluation_roles={case.id: case.evaluation_role for case in selected})
     limits_by_case = {case.id: dict(case.max_calls) for case in selected}
     for item in report["cases"]:
         item["call_limits"] = limits_by_case.get(item["case_id"], {})
@@ -144,6 +167,8 @@ def main(argv: list[str] | None = None) -> int:
                    "statuses_matching_expectation": sum(1 for item in scores if item.terminal_matches)},
     }
     write_report(output_path, payload)
+    if review_packet_path is not None:
+        write_review_packet(review_packet_path, build_review_packet(suite, selected))
     print(json.dumps(payload["totals"], ensure_ascii=False))
     return 0 if harness_errors == 0 else 1
 

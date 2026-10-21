@@ -1,6 +1,6 @@
 # 智能问答深度分析升级：困难金融能力扩展与评测闭环
 
-**状态：** 用户于 2026-10-21 在阶段 C 合入后明确授权阶段 D 实施；按已批准的独立计划执行，不扩大到自动学习、自动交易或未授权来源。总体架构与安全边界见[深度分析与有界研究循环总设计](../chat-loop-design-overview.md)。
+**状态：** 阶段 D 实现已完成，聚焦验证已通过；只读审查、集成与合入待完成。用户于 2026-10-21 在阶段 C 合入后明确授权阶段 D；按已批准的独立计划执行，不扩大到自动学习、自动交易或未授权来源。总体架构与安全边界见[深度分析与有界研究循环总设计](../chat-loop-design-overview.md)。
 
 ## 目标与范围
 
@@ -29,6 +29,15 @@
 - 质量增益与调用量、延迟、费用同时呈现；usage/价格不可知时标 unknown，不虚构成本。
 - 阈值由阶段 A baseline 与人工复核校准后写入具体实施计划；改动不可比较或缺少关键标注时不得声明提升。
 - 失败时可回滚到已验证的前一阶段行为，困难级别明确降级为 partial/unknown。
+
+## 阶段 D 实施与验证记录
+
+- 离线病例采用 schema v2：难度 1–5、健康案例与负向探针、人工复核 rubric 白名单、claim 类型/期间口径契约及凭证、网络和 evidence ID 校验；schema v1 兼容仍有测试覆盖。
+- 固定离线 CLI 执行 19 个病例，19/19 被评分、0 harness errors、0 blocking、预期终态 19/19 匹配；五级均同时含健康/负向病例且覆盖完整。各级质量门禁均为 `not_evaluated`，不得视为质量通过。
+- usage 19/19 为 `unknown`，总成本为 `unknown`。人工复核包只在显式指定路径输出，10 个病例仅含允许的安全引用；隐私检查通过。未执行人工 adjudication 或真实提供方质量验证。
+- 阶段 C v1 与阶段 D v2 评测因 suite、harness、schema 和 case contract 不兼容而拒绝比较；同 schema 安全回归用例验证新增 scope blocker 会阻止比较通过。
+- 每份已校验用例清单计算稳定的 canonical SHA-256 fingerprint，覆盖套件元数据、gold claims/status、Scope、rubric、调用限制与 provider fixtures；报告 schema v3 输出该 fingerprint，比对缺失或变更均拒绝声称可比。回归测试覆盖 gold、Scope、provider fixture 变更。
+- Fingerprint 修复后聚焦实现及直接影响面测试 195 passed、3 个依赖弃用警告，含设计台账测试；`compileall` 与 `git diff --check` 通过。离线 CLI：report schema v3，19/19 评分、0 harness errors/阻断、19/19 终态匹配；五级覆盖完整、quality gate 均为 `not_evaluated`，usage/cost unknown。人工复核包 10 个病例，隐私检查通过。只读复审已发现的 fingerprint 问题已修复并待复审；离线替身不证明真实模型质量提升，阶段 A–D 总体升级仍未完成。
 
 ## 不在本阶段
 
