@@ -400,6 +400,34 @@ class FakeAIStream:
                "model": "test-model", "usage": {"total_tokens": 10}}
 
 
+def test_answer_depth_contract_is_shared_by_context_and_rag_generation_paths():
+    from webapp.source_runtime import AnswerContext
+
+    analytical_ai = FakeAIStream(answer="主要判断有限。")
+    list(RagQA(object(), analytical_ai).answer_from_context(
+        "比较两家银行近三年盈利趋势", context=AnswerContext(),
+    ))
+    assert "核心判断" in analytical_ai.last_system
+    assert "反向信号" in analytical_ai.last_system
+
+    brief_ai = FakeAIStream(answer="结论有限。")
+    list(RagQA(object(), brief_ai).answer_from_context(
+        "简要分析近三年营收趋势", context=AnswerContext(),
+    ))
+    assert "简洁" in brief_ai.last_system
+    assert "核心判断" not in brief_ai.last_system
+    assert "证据" in brief_ai.last_system
+    assert "限制" in brief_ai.last_system
+
+    rag_ai = FakeAIStream(answer="市盈率用于估值比较。")
+    list(RagQA(object(), rag_ai, tool_executor=lambda *_args: "{}", max_tool_rounds=1).answer_stream(
+        "什么是市盈率？", skip_retrieval=True,
+        tools=[{"type": "function", "function": {"name": "fixture_tool"}}],
+    ))
+    assert "直接、简洁地回答" in rag_ai.last_system
+    assert "不套用分析模板" in rag_ai.last_system
+
+
 def test_knowledge_mode_answers_without_retrieval_or_tools():
     from webapp.source_runtime import AnswerContext
 
@@ -416,10 +444,10 @@ def test_knowledge_mode_answers_without_retrieval_or_tools():
     assert events[-1]["citations"] == []
     assert "未检索" in ai.last_system
     assert "已查" not in ai.last_system
-    assert "一般金融概念问题，优先用3–5句解释" in ai.last_system
-    assert all(instruction in ai.last_system for instruction in (
-        "先给定义", "公式或关系", "简单例子", "适用边界", "明确要求简答时从简",
-    ))
+    assert "直接、简洁地回答" in ai.last_system
+    assert "unknown_or_unverified" in ai.last_system
+    assert "scenario_assumption" in ai.last_system
+    assert "chain-of-thought" in ai.last_system
     assert ai.last_messages[-1]["content"] == "什么是市盈率？"
 
 

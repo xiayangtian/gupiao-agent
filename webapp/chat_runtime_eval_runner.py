@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import socket
 import time
 import urllib.request
@@ -67,6 +68,8 @@ class ProviderFixture:
     calls: Counter[str] = field(default_factory=Counter)
     limits: Mapping[str, int] = field(default_factory=dict)
     prompt_characters: int = 0
+    selected_depth: str | None = None
+    depth_contract_passed: bool | None = None
     candidate_evidence_ids: set[str] = field(default_factory=set)
     ranked_evidence_ids: set[str] = field(default_factory=set)
     windowed_evidence_ids: set[str] = field(default_factory=set)
@@ -104,6 +107,8 @@ class RuntimeObservation:
     prompt_characters: int = 0
     prompt_measure: str = "character_estimate"
     retrieval_diagnostics: Mapping[str, str] = field(default_factory=dict)
+    selected_depth: str | None = None
+    depth_contract_passed: bool | None = None
 
 
 def _deny_network(*_args: Any, **_kwargs: Any) -> Any:
@@ -210,6 +215,62 @@ class _FixtureAI:
             "acceptance": ["固定离线用例按预期完成"],
         }, ensure_ascii=False)
 
+    def _intent_json(self, messages: Any) -> str:
+        """Return a frozen ChatIntentAnalysis fixture, distinct from planner JSON."""
+        user_text = ""
+        context_text = ""
+        if isinstance(messages, (list, tuple)) and messages:
+            raw = messages[-1].get("content") if isinstance(messages[-1], Mapping) else ""
+            try:
+                payload = json.loads(str(raw or ""))
+            except json.JSONDecodeError:
+                payload = {}
+            if isinstance(payload, Mapping):
+                user_text = str(payload.get("current_question") or "")
+                context_text = str(payload.get("previous_context_data") or "")
+
+        expected = self._case.expected_intent
+        is_trend_followup = expected == "report_fact" and any(
+            term in user_text for term in ("同比", "环比", "趋势", "历年")
+        )
+        code_match = re.search(r"(?<!\d)(\d{6})(?!\d)", user_text)
+        stock_code = code_match.group(1) if code_match else ""
+        if expected == "general_knowledge":
+            category, subject_kind, subject_name, task_kind = "financial_knowledge", "none", "", "explain"
+        elif expected in {"market_trend", "market_quote", "market_recap"}:
+            category = "market_analysis"
+            broad = expected == "market_recap"
+            subject_kind = "broad_market" if broad else "equity"
+            subject_name = "A股市场" if broad else (stock_code or "目标股票")
+            task_kind = "recap" if broad else ("trend" if expected == "market_trend" else "quote")
+        else:
+            category, subject_kind = "financial_report", "equity"
+            case_codes = tuple(str(item) for item in self._case.scope.get("companies", ()))
+            fallback_company = _COMPANY_NAMES.get(case_codes[0], "目标公司") if case_codes else "目标公司"
+            subject_name = next(
+                (name for name in _COMPANY_NAMES.values() if name in user_text + context_text),
+                fallback_company,
+            )
+            task_kind = "research" if expected == "research" else (
+                "report_trend" if is_trend_followup else "report_fact"
+            )
+        time_pattern = r"(?:近\s*\d+\s*(?:年|月|日)|\d{4}(?:年|[-/.]\d{1,2}月?)?(?:半年报|年报|季报)?|今天|今日|近期|最近)"
+        time_match = re.search(time_pattern, user_text) or re.search(time_pattern, context_text)
+        if (time_match is None or "年" not in time_match.group(0)) and is_trend_followup:
+            period = str(self._case.scope.get("period") or "")
+            if period and len(period) >= 4 and period[:4].isdigit():
+                time_match = re.match(r".+", period[:4] + "年")
+        return json.dumps({
+            "category": category,
+            "subject_kind": subject_kind,
+            "subject_name": subject_name,
+            "stock_code": stock_code,
+            "task_kind": task_kind,
+            "time_expression": time_match.group(0) if time_match else "",
+            "needs_clarification": False,
+            "clarification_question": "",
+        }, ensure_ascii=False)
+
     def _record_prompt(self, messages: Any, system: Any, tools: Any = None) -> None:
         total = len(str(system or ""))
         if isinstance(messages, (list, tuple)):
@@ -219,16 +280,45 @@ class _FixtureAI:
             total += len(json.dumps(tools, ensure_ascii=False, sort_keys=True))
         self._fixture.prompt_characters += total
 
+    def _record_answer_contract(self, system: Any) -> None:
+        prompt = str(system or "")
+        match = re.search(r"答案深度：(direct|analytical|research)", prompt)
+        if not match:
+            return
+        depth = match.group(1)
+        self._fixture.selected_depth = depth
+        brief = "按用户指定保持简洁" in prompt
+        required = (
+            "verified_fact", "deterministic_calculation", "evidence_based_inference",
+            "scenario_assumption", "unknown_or_unverified", "unsupported", "chain-of-thought",
+        )
+        contract_ok = all(marker in prompt for marker in required)
+        if depth == "direct":
+            contract_ok = contract_ok and "直接、简洁地回答" in prompt
+        elif depth == "analytical" and brief:
+            contract_ok = contract_ok and "简洁" in prompt and "证据" in prompt and "限制" in prompt
+        elif depth == "analytical":
+            contract_ok = contract_ok and all(marker in prompt for marker in (
+                "核心判断", "关键数据", "支持证据", "反向信号", "限制",
+            ))
+        else:
+            contract_ok = contract_ok and all(marker in prompt for marker in (
+                "有界研究结构", "研究范围", "子问题", "结论", "未解事项",
+            ))
+        self._fixture.depth_contract_passed = contract_ok
+
     def chat(self, *, messages: Any = None, system: Any = None, response_format: Any = None, **_kwargs: Any) -> dict[str, Any]:
         self._fixture.record_attempt("model")
         self._record_prompt(messages, system)
         if isinstance(response_format, Mapping) and response_format.get("type") == "json_object":
-            return {"content": self._plan_json()}
+            content = self._intent_json(messages) if "需求分析器" in str(system or "") else self._plan_json()
+            return {"content": content}
         return {"content": self._answer}
 
     def chat_stream(self, *, messages: Any = None, system: Any = None, tools: Any = None, **_kwargs: Any):
         self._fixture.record_attempt("model")
         self._record_prompt(messages, system, tools)
+        self._record_answer_contract(system)
         yield {"type": "delta", "text": self._answer, "reasoning": ""}
         yield {"type": "done", "answer": self._answer, "reasoning": "",
                "model": self._model, "usage": {}}
@@ -545,6 +635,8 @@ def _drive(case: RuntimeCase, app: FastAPI, fixture: ProviderFixture) -> Runtime
         terminal=terminal,
         prompt_characters=fixture.prompt_characters,
         prompt_measure="character_estimate",
+        selected_depth=fixture.selected_depth,
+        depth_contract_passed=fixture.depth_contract_passed,
         retrieval_diagnostics={
             claim.evidence_id: diagnose_retrieval(
                 claim.evidence_id,

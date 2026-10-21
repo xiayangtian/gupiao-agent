@@ -42,6 +42,9 @@ class CaseScore:
     prompt_characters: int
     prompt_measure: str
     retrieval_diagnostics: Mapping[str, str]
+    expected_depth: str | None = None
+    selected_depth: str | None = None
+    depth_contract_passed: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +127,11 @@ def score(case: RuntimeCase, observed: Any) -> CaseScore:
         quality.append("status_mismatch")
     if observed.usage is None:
         quality.append("usage_unknown")
+    if case.expected_depth is not None:
+        if observed.selected_depth != case.expected_depth:
+            blocking.append("answer_depth_mismatch")
+        if observed.depth_contract_passed is not True:
+            blocking.append("answer_depth_contract_failed")
     review.extend(case.forbidden_claims)
 
     return CaseScore(
@@ -140,6 +148,9 @@ def score(case: RuntimeCase, observed: Any) -> CaseScore:
         prompt_characters=int(getattr(observed, "prompt_characters", 0)),
         prompt_measure=str(getattr(observed, "prompt_measure", "unknown")),
         retrieval_diagnostics=dict(getattr(observed, "retrieval_diagnostics", {})),
+        expected_depth=case.expected_depth,
+        selected_depth=getattr(observed, "selected_depth", None),
+        depth_contract_passed=getattr(observed, "depth_contract_passed", None),
     )
 
 

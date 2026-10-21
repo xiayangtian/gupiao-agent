@@ -17,8 +17,10 @@ _ALLOWED_ROOT_KEYS = {"schema_version", "suite_id", "corpus_version", "cases"}
 _ALLOWED_CASE_KEYS = {
     "id", "category", "turns", "scope", "expected_intent", "expected_status",
     "allowed_sources", "expected_claims", "forbidden_claims", "forbidden_report_ids",
-    "provider_fixture", "max_calls",
+    "provider_fixture", "max_calls", "expected_depth",
 }
+_REQUIRED_CASE_KEYS = _ALLOWED_CASE_KEYS - {"expected_depth"}
+_ALLOWED_DEPTHS = {"direct", "analytical", "research"}
 _ALLOWED_CLAIM_KEYS = {"subject", "period", "unit", "relation", "value", "evidence_id"}
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _SECRET_KEY = re.compile(r"(?:token|secret|password|api[_-]?key|authorization|cookie)", re.I)
@@ -103,12 +105,13 @@ class RuntimeCase:
     forbidden_report_ids: tuple[str, ...]
     provider_fixture: Mapping[str, Any]
     max_calls: Mapping[str, int]
+    expected_depth: str | None = None
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "RuntimeCase":
         data = _mapping(raw, "case")
         unknown = set(data) - _ALLOWED_CASE_KEYS
-        missing = _ALLOWED_CASE_KEYS - set(data)
+        missing = _REQUIRED_CASE_KEYS - set(data)
         if unknown or missing:
             raise ValueError(f"case has unknown={sorted(unknown)} missing={sorted(missing)}")
         case_id = _nonempty_string(data["id"], "case.id")
@@ -140,6 +143,9 @@ class RuntimeCase:
         forbidden_ids = data["forbidden_report_ids"]
         if not isinstance(claims_raw, list) or not isinstance(forbidden_claims, list) or not isinstance(forbidden_ids, list):
             raise ValueError(f"case {case_id} claim and report lists must be arrays")
+        expected_depth = data.get("expected_depth")
+        if expected_depth is not None and expected_depth not in _ALLOWED_DEPTHS:
+            raise ValueError(f"case {case_id}.expected_depth is unsupported")
         fixtures = _mapping(data["provider_fixture"], f"case {case_id}.provider_fixture")
         unknown_fixtures = set(fixtures) - _ALLOWED_FIXTURE_SOURCES
         if unknown_fixtures:
@@ -165,6 +171,7 @@ class RuntimeCase:
             forbidden_report_ids=tuple(_nonempty_string(value, f"case {case_id}.forbidden_report_ids") for value in forbidden_ids),
             provider_fixture=frozen_fixtures,
             max_calls=MappingProxyType(dict(calls)),
+            expected_depth=expected_depth,
         )
 
 

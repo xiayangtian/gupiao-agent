@@ -79,6 +79,7 @@ from financial_report_fetcher.rag.web_search import TavilyWebSearch, normalize_s
 
 from .autocomplete import StockIndex
 from .chat_evidence import EvidenceNormalizer
+from .chat_answer_depth import is_brief_answer_requested, resolve_answer_depth
 from .chat_followups import build_previous_turn_context, fallback_search_query
 from .chat_execution import (
     build_source_runtime, execute_source, market_overview_window_compatible,
@@ -3026,6 +3027,10 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         and route.intent == "general_knowledge"
         and not resolved_request.context_only_followup
     )
+    answer_depth = resolve_answer_depth(
+        body.question, task_kind=intent_analysis.task_kind, category=intent_analysis.category,
+    )
+    brief_requested = is_brief_answer_requested(body.question)
     resolution = await asyncio.to_thread(
         _resolve_scope, body, run_id, requires_company=route.requires_company, question=question,
     )
@@ -3351,16 +3356,23 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         scope=scope, run_id=run_id, knowledge_mode=True,
                         knowledge_notice=knowledge_notice,
                         market_analysis=intent_analysis.category == "market_analysis",
+                        answer_depth=answer_depth, brief_requested=brief_requested,
                     )
                 else:
                     # Compatibility for lightweight answerer implementations; production RagQA
                     # always uses answer_from_context to keep this path evidence-free.
                     kwargs = {"question": body.question, "history": history, "tools": None,
-                              "scope": scope, "run_id": run_id}
-                    parameters = inspect.signature(chat_qa.answer_stream).parameters.values()
-                    if any(parameter.name == "tool_policy" for parameter in parameters) or any(
-                        parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters
-                    ):
+                              "scope": scope, "run_id": run_id,
+                              "answer_depth": answer_depth, "brief_requested": brief_requested}
+                    parameters = tuple(inspect.signature(chat_qa.answer_stream).parameters.values())
+                    parameter_names = {parameter.name for parameter in parameters}
+                    accepts_kwargs = any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters)
+                    if not accepts_kwargs:
+                        if "answer_depth" not in parameter_names:
+                            kwargs.pop("answer_depth", None)
+                        if "brief_requested" not in parameter_names:
+                            kwargs.pop("brief_requested", None)
+                    if "tool_policy" in parameter_names or accepts_kwargs:
                         kwargs["tool_policy"] = policy
                     yield from chat_qa.answer_stream(**kwargs)
 
@@ -3781,6 +3793,10 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         parameter.kind is inspect.Parameter.VAR_KEYWORD
                         for parameter in answer_parameters.values()
                     )
+                    if accepts_answer_kwargs or "answer_depth" in answer_parameters:
+                        answer_kwargs["answer_depth"] = answer_depth
+                    if accepts_answer_kwargs or "brief_requested" in answer_parameters:
+                        answer_kwargs["brief_requested"] = brief_requested
                     if is_market_request and (accepts_answer_kwargs or "market_intent" in answer_parameters):
                         answer_kwargs["market_intent"] = route.intent
                     if is_market_request and (accepts_answer_kwargs or "market_window" in answer_parameters):
@@ -3795,14 +3811,21 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             try:
                 kwargs = dict(question=body.question, history=history, filters=body.filters, tools=tools,
                               priority_report_id=priority_report_id, scope=scope, run_id=run_id,
-                              skip_retrieval=bool(planning.plan and planning.plan.source_mode in {"market_recap", "general_web", "external_market", "conversation_context"}))
+                              skip_retrieval=bool(planning.plan and planning.plan.source_mode in {"market_recap", "general_web", "external_market", "conversation_context"}),
+                              answer_depth=answer_depth, brief_requested=brief_requested)
                 parameters = inspect.signature(chat_qa.answer_stream).parameters.values()
                 accepts_kwargs = any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters)
                 if any(parameter.name == "tool_policy" for parameter in parameters) or accepts_kwargs:
                     kwargs["tool_policy"] = policy
                 if any(parameter.name == "source_runtime" for parameter in parameters) or accepts_kwargs:
                     kwargs["source_runtime"] = runtime
-                if not accepts_kwargs and not any(parameter.name == "skip_retrieval" for parameter in parameters):
+                parameter_names = {parameter.name for parameter in parameters}
+                if not accepts_kwargs:
+                    if "answer_depth" not in parameter_names:
+                        kwargs.pop("answer_depth", None)
+                    if "brief_requested" not in parameter_names:
+                        kwargs.pop("brief_requested", None)
+                if not accepts_kwargs and "skip_retrieval" not in parameter_names:
                     kwargs.pop("skip_retrieval", None)
                 yield from chat_qa.answer_stream(**kwargs)
             finally:
@@ -4082,7 +4105,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     state.verification_report = verifier.verify(
                         answer, scope, state.facts, state.evidence_artifacts, state.conflicts,
                         requested_period=verification_period, window=market_window,
-                        answer_intent=route.intent,
+                        answer_intent="financial_knowledge" if knowledge_mode else route.intent,
                     )
                     if market_claim_issues:
                         combined_issues = list(state.verification_report.issues)
@@ -4108,7 +4131,8 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         else:
                             answer = verifier.degrade_blocked(
                                 answer, scope, state.facts, requested_period=verification_period,
-                                window=market_window, answer_intent=route.intent,
+                                window=market_window,
+                                answer_intent="financial_knowledge" if knowledge_mode else route.intent,
                             )
                     elif state.verification_report.status == "partial":
                         answer = answer.rstrip() + "\n\n存在口径/时间差异或外部参考，请结合来源核对。"

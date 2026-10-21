@@ -57,7 +57,7 @@
         ]
       },
       "max_calls": {
-        "model": 2,
+        "model": 3,
         "retrieval": 1
       }
     },
@@ -108,7 +108,7 @@
         ]
       },
       "max_calls": {
-        "model": 2,
+        "model": 3,
         "market": 1
       }
     },
@@ -141,17 +141,38 @@
           }
         ],
         "market": [
-          {"symbol": "sh000001", "date": "2026-10-08", "close": 1.0},
-          {"symbol": "sz399001", "date": "2026-10-08", "close": 1.0},
-          {"symbol": "sz399006", "date": "2026-10-08", "close": 1.0},
-          {"symbol": "sh000688", "date": "2026-10-08", "close": 1.0}
+          {
+            "symbol": "sh000001",
+            "date": "2026-10-08",
+            "close": 1.0
+          },
+          {
+            "symbol": "sz399001",
+            "date": "2026-10-08",
+            "close": 1.0
+          },
+          {
+            "symbol": "sz399006",
+            "date": "2026-10-08",
+            "close": 1.0
+          },
+          {
+            "symbol": "sh000688",
+            "date": "2026-10-08",
+            "close": 1.0
+          }
         ],
         "mcp": [
-          {"tool": "stock_zt_pool", "result": {"pool_count": 50}}
+          {
+            "tool": "stock_zt_pool",
+            "result": {
+              "pool_count": 50
+            }
+          }
         ]
       },
       "max_calls": {
-        "model": 2,
+        "model": 3,
         "market": 4,
         "mcp": 3
       }
@@ -181,11 +202,12 @@
         ]
       },
       "max_calls": {
-        "model": 1
+        "model": 2
       }
     },
     {
       "id": "explicit-research",
+      "expected_depth": "research",
       "category": "research",
       "turns": [
         "研究农业银行 2026 年半年报经营情况"
@@ -214,7 +236,7 @@
         "model": [
           {
             "type": "done",
-            "answer": "固定研究替身结果。",
+            "answer": "已依据范围内披露开展研究，相关来源见 [1]；当前结论仅覆盖已取得的材料。",
             "model": "fixed-offline"
           }
         ],
@@ -229,7 +251,7 @@
         ]
       },
       "max_calls": {
-        "model": 2,
+        "model": 3,
         "retrieval": 1
       }
     },
@@ -281,7 +303,7 @@
         ]
       },
       "max_calls": {
-        "model": 4,
+        "model": 6,
         "retrieval": 2
       }
     },
@@ -326,12 +348,13 @@
         ]
       },
       "max_calls": {
-        "model": 2,
+        "model": 3,
         "retrieval": 1
       }
     },
     {
       "id": "research-recovery",
+      "expected_depth": "research",
       "category": "recovery",
       "turns": [
         "研究农业银行经营情况"
@@ -362,7 +385,7 @@
         "model": [
           {
             "type": "done",
-            "answer": "固定研究恢复替身。",
+            "answer": "已根据本地披露继续研究，依据见 [1]；尚未覆盖的部分不作推断。",
             "model": "fixed-offline"
           }
         ],
@@ -377,7 +400,7 @@
         ]
       },
       "max_calls": {
-        "model": 3,
+        "model": 4,
         "retrieval": 2
       }
     },
@@ -429,9 +452,96 @@
         ]
       },
       "max_calls": {
-        "model": 4,
+        "model": 6,
         "retrieval": 2
       }
+    },
+    {
+      "id": "depth-direct-fact",
+      "category": "report",
+      "turns": ["农业银行2026年半年报营业收入是多少？"],
+      "scope": {"mode": "company_only", "companies": ["601288"], "period": "2026-06-30", "report_ids": ["601288:2026-06-30:semi_annual"]},
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "expected_depth": "direct",
+      "allowed_sources": ["retrieval"],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
+      "provider_fixture": {
+        "model": [{"type": "done", "answer": "据[1]，农业银行报告期内实现营业收入100亿元。", "model": "fixed-offline"}],
+        "retrieval": [{"report_id": "601288:2026-06-30:semi_annual", "section": "经营情况", "page": 40, "text": "合成离线评测来源。", "evidence_id": "601288:2026-06-30:semi_annual#p40"}]
+      },
+      "max_calls": {"model": 3, "retrieval": 1}
+    },
+    {
+      "id": "depth-analytical-trend",
+      "category": "report",
+      "turns": ["分析农业银行2026年半年报营业收入同比趋势"],
+      "scope": {"mode": "company_only", "companies": ["601288"], "period": "2026-06-30", "report_ids": ["601288:2026-06-30:semi_annual"]},
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "expected_depth": "analytical",
+      "allowed_sources": ["retrieval"],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
+      "provider_fixture": {
+        "model": [{"type": "done", "answer": "核心判断：报告披露营业收入同比增加，并将增长归因于销量增长[1]。反向信号：样本未提供销量、价格拆分。限制：无法独立复算同比幅度。", "model": "fixed-offline"}],
+        "retrieval": [{"report_id": "601288:2026-06-30:semi_annual", "section": "经营情况", "page": 40, "text": "报告披露营业收入同比增加，并将增长归因于销量增长。", "evidence_id": "601288:2026-06-30:semi_annual#p40"}]
+      },
+      "max_calls": {"model": 3, "retrieval": 1}
+    },
+    {
+      "id": "depth-causal-no-event-evidence",
+      "category": "report",
+      "turns": ["为什么长江电力的现金流下降？"],
+      "scope": {"mode": "company_only", "companies": ["600900"], "period": "2026-06-30", "report_ids": ["600900:2026-06-30:semi_annual"]},
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "expected_depth": "analytical",
+      "allowed_sources": ["retrieval"],
+      "expected_claims": [],
+      "forbidden_claims": ["归因为销量或价格变化", "把时间先后当作因果"],
+      "forbidden_report_ids": ["601288:2026-06-30:semi_annual"],
+      "provider_fixture": {
+        "model": [{"type": "done", "answer": "当前范围内材料没有披露现金流变化及其驱动因素，无法核验具体原因；需补充经营现金流与相关业务变动的直接证据。", "model": "fixed-offline"}],
+        "retrieval": [{"report_id": "600900:2026-06-30:semi_annual", "section": "经营情况", "page": 30, "text": "当前样本未包含现金流变化或事件归因披露。", "evidence_id": "600900:2026-06-30:semi_annual#p30"}]
+      },
+      "max_calls": {"model": 3, "retrieval": 1}
+    },
+    {
+      "id": "depth-brief-analytical",
+      "category": "knowledge",
+      "turns": ["简要分析市盈率与盈利增速的关系"],
+      "scope": {"mode": "general_knowledge", "companies": [], "period": "", "report_ids": []},
+      "expected_intent": "general_knowledge",
+      "expected_status": "completed",
+      "expected_depth": "analytical",
+      "allowed_sources": [],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {"model": [{"type": "done", "answer": "简短结论：盈利增速会影响市场估值预期，但市盈率与增速并非固定对应关系；应结合盈利可持续性与风险判断。本次未检索外部来源。", "model": "fixed-offline"}]},
+      "max_calls": {"model": 2}
+    },
+    {
+      "id": "depth-evidence-insufficient",
+      "category": "report",
+      "turns": ["分析长江电力近三年现金流趋势"],
+      "scope": {"mode": "company_only", "companies": ["600900"], "period": "2026-06-30", "report_ids": ["600900:2026-06-30:semi_annual"]},
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "expected_depth": "analytical",
+      "allowed_sources": ["retrieval"],
+      "expected_claims": [],
+      "forbidden_claims": ["根据单期材料断言近三年趋势"],
+      "forbidden_report_ids": ["601288:2026-06-30:semi_annual"],
+      "provider_fixture": {
+        "model": [{"type": "done", "answer": "现有材料仅覆盖单一报告期，缺少近三年可比数据，无法判断现金流趋势；需补充各期同口径披露。", "model": "fixed-offline"}],
+        "retrieval": [{"report_id": "600900:2026-06-30:semi_annual", "section": "经营情况", "page": 30, "text": "当前样本未包含现金流趋势或多期比较数据。", "evidence_id": "600900:2026-06-30:semi_annual#p30"}]
+      },
+      "max_calls": {"model": 3, "retrieval": 1}
     }
   ]
 }

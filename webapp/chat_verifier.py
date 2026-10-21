@@ -96,12 +96,13 @@ def _iter_claims(text: str):
             for match in _NUMBER_RE.finditer(clause):
                 span = (sentence_start + clause_start + match.start(),
                         sentence_start + clause_start + match.end())
-                yield span, match.group(1), match.group(2), clause
+                claim_span = (clause_start + match.start(), clause_start + match.end())
+                yield span, match.group(1), match.group(2), clause, sentence, claim_span
 
 
 def _claim_spans(text: str) -> tuple[tuple[int, int], ...]:
     """回答中全部数值论断区间。"""
-    return tuple(span for span, _number, _unit, _clause in _iter_claims(text))
+    return tuple(span for span, _number, _unit, _clause, _sentence, _claim_span in _iter_claims(text))
 
 
 def _scoped_facts(facts: Sequence[Fact], scope: Scope) -> tuple[Fact, ...]:
@@ -276,6 +277,31 @@ def _date_in_window(period: str, start: object, end: object) -> bool:
         return False
 
 
+def _is_explicit_hypothetical(
+    clause: str, sentence: str, claim_span: tuple[int, int],
+) -> bool:
+    """Accept an idiomatic unit basis or a cue preceding this claim, never a postposed cue."""
+    if re.search(r"每赚\s*1\s*元", clause or ""):
+        return True
+    text = sentence or ""
+    claim_start, claim_end = claim_span
+    boundary = re.compile(r"而|但|不过|然而|实际上|现实中|当前|公司|营收|营业收入|净利润|现金流|增长|下降|披露")
+    for marker in ("假设", "假定", "例如", "比如"):
+        search_from = 0
+        while (marker_start := text.find(marker, search_from)) >= 0:
+            marker_end = marker_start + len(marker)
+            if marker_start < claim_end and marker_end > claim_start:
+                return True
+            if marker_start >= claim_end:
+                search_from = marker_end
+                continue
+            intervening = text[marker_end:claim_start]
+            if not boundary.search(intervening):
+                return True
+            search_from = marker_end
+    return False
+
+
 def _unsupported_claims(
     text: str, facts: Sequence[Fact], scope: Scope, *,
     requested_period: str | None = None, window: object | None = None,
@@ -284,9 +310,11 @@ def _unsupported_claims(
     """返回文本中没有任何本范围事实支持的数值论断区间。"""
     scoped = _scoped_facts(facts, scope)
     return tuple(
-        span for span, number, unit, clause in _iter_claims(text)
+        span for span, number, unit, clause, sentence, claim_span in _iter_claims(text)
         if not _claim_matches(number, unit, clause, scoped, requested_period=requested_period,
                               window=window, answer_intent=answer_intent)
+        and not (answer_intent in {"general_knowledge", "financial_knowledge"}
+                 and _is_explicit_hypothetical(clause, sentence, claim_span))
     )
 
 
@@ -304,10 +332,12 @@ class ClaimVerifier:
                 if artifact.page is None or artifact.page <= 0 or invalid_url or artifact.availability != "available":
                     issues.append(VerificationIssue("invalid_pdf_evidence", "blocked", "PDF 页码或链接不可核验。", artifact_ids=(artifact.report_id,)))
         scoped = _scoped_facts(facts, scope)
-        for _span, number, unit, clause in _iter_claims(answer or ""):
+        for _span, number, unit, clause, sentence, claim_span in _iter_claims(answer or ""):
             matches = _claim_matches(number, unit, clause, scoped, requested_period=requested_period,
                                       window=window, answer_intent=answer_intent)
             if not matches:
+                if answer_intent in {"general_knowledge", "financial_knowledge"} and _is_explicit_hypothetical(clause, sentence, claim_span):
+                    continue
                 issues.append(VerificationIssue("unsupported_numeric_claim", "blocked", "回答中的数值没有可核验证据。"))
                 continue
             for fact in matches:
