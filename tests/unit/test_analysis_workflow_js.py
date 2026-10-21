@@ -37,6 +37,37 @@ def _run_node(source: str) -> dict:
     return json.loads(completed.stdout)
 
 
+def test_report_list_orders_report_types_only_by_report_period_descending():
+    reports = [
+        {"period": "2025-09-30", "type": "quarterly", "title": "2025 三季报"},
+        {"period": "2024-12-31", "type": "annual", "title": "2024 年报"},
+        {"period": "2025-06-30", "type": "semi_annual", "title": "2025 半年报"},
+        {"period": "2025-03-31", "type": "quarterly", "title": "2025 一季报"},
+    ]
+    result = _run_node(
+        f"""
+        const fs = require('fs');
+        const vm = require('vm');
+        const source = fs.readFileSync({json.dumps(str(APP_JS))}, 'utf8');
+        const start = source.indexOf('function renderReports(');
+        const end = source.indexOf('\\nfunction showPdfLoading', start);
+        const reportList = {{innerHTML: ''}};
+        const sandbox = {{
+          STATE: {{selected: {{code: '600900'}}, analysisCache: {{}}, downloading: {{}}}},
+          TYPE_LABEL: {{annual: '年报', semi_annual: '半年报', quarterly: '季报'}},
+          reportList, $: () => reportList, $$: () => [], analysisKey: () => '',
+          escapeHtml: value => value, selectReport: () => {{}}, startAnalysis: () => {{}},
+          console
+        }};
+        vm.runInNewContext(source.slice(start, end) +
+          '; renderReports(' + JSON.stringify({json.dumps(reports, ensure_ascii=False)}) +
+          '); console.log(JSON.stringify([...reportList.innerHTML.matchAll(/data-period="([^"]+)"/g)].map(match => match[1])));', sandbox);
+        """
+    )
+
+    assert result == ["2025-09-30", "2025-06-30", "2025-03-31", "2024-12-31"]
+
+
 def test_conclusion_emphasis_uses_readable_red_instead_of_browser_yellow():
     """关键信息强调必须是可读的深红色，紧凑段落与分层次段落保持一致。"""
     css = STYLE_CSS.read_text(encoding="utf-8")

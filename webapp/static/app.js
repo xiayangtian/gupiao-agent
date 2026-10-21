@@ -324,9 +324,7 @@ async function loadReports() {
 }
 
 function renderReports(list) {
-  var typeOrder = ['annual', 'semi_annual', 'quarterly'];
   var sorted = [].concat(list).sort(function (a, b) { return b.period.localeCompare(a.period); });
-  sorted.sort(function (a, b) { return typeOrder.indexOf(a.type) - typeOrder.indexOf(b.type); });
   var rl = $('#report-list');
   if (!rl) return;
   var selCode = STATE.selected ? STATE.selected.code : '';
