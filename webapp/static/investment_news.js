@@ -271,7 +271,7 @@
       await loadDigestDays(latestDigestDay);
       if (!digestRefreshed || dayChanged) await loadDigest();
       digestRefreshed = true;
-      setStatus('news-digest-run-status', '定时综述已更新并切换至 ' + latestDigestDay + '。', 'success');
+      setStatus('news-digest-run-status', '定时综述已更新并切换至 ' + latestDigestDay + '。', 'success', true);
     }
     var failedDigestRun = latestUnrecoveredDigestFailure(shanghaiToday());
     if (failedDigestRun && digestRuns.some(function (run) { return run.run_id === failedDigestRun.run_id; })) {

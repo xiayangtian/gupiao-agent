@@ -234,6 +234,11 @@ def test_scheduled_digest_switches_the_open_page_to_the_new_summary_date(app_url
         assert result["day"] == selected["today"]
         assert result["title"].startswith("今日 AI 综述")
         assert "仅由本地 fixture 生成的综述" in result["summary"]
+        status = _browser(session, "eval", "document.querySelector('#news-digest-run-status')?.textContent")
+        assert "定时综述已更新并切换至" in status["data"]["result"]
+        _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 5200))")
+        cleared_status = _browser(session, "eval", "document.querySelector('#news-digest-run-status')?.textContent")
+        assert cleared_status["data"]["result"] == ""
         assert _browser(session, "errors")["data"].get("errors", []) == []
     finally:
         _browser(session, "close", allow_failure=True)
