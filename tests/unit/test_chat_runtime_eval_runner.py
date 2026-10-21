@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 
 import pytest
 
@@ -6,6 +7,7 @@ from webapp.chat_runtime_eval_cases import RuntimeSuite
 from webapp.chat_runtime_eval_runner import (
     OfflineChatHarness,
     ProviderFixture,
+    _FixtureAI,
     _network_guard,
     _parse_sse,
     run_case,
@@ -16,6 +18,48 @@ SUITE = Path(__file__).resolve().parents[1] / "fixtures/chat_runtime_eval_cases.
 
 def _case(case_id: str):
     return next(case for case in RuntimeSuite.load(SUITE).cases if case.id == case_id)
+
+
+def test_offline_model_fixture_returns_chat_intent_schema_for_intent_prompt():
+    from webapp.chat_intent import parse_chat_intent_analysis
+    from webapp.chat_intent_analyzer import _INTENT_SYSTEM_PROMPT
+
+    case = _case("research-recovery")
+    fixture = ProviderFixture(version="test-v1", case_id=case.id, limits={"model": 1})
+    client = _FixtureAI(case, fixture)
+
+    response = client.chat(
+        messages=[{"role": "user", "content": json.dumps({"current_question": case.turns[0]})}],
+        system=_INTENT_SYSTEM_PROMPT,
+        response_format={"type": "json_object"},
+    )
+
+    parsed = parse_chat_intent_analysis(json.loads(response["content"]))
+    assert parsed.category == "financial_report"
+    assert parsed.task_kind == "research"
+
+
+def test_offline_model_fixture_preserves_subject_and_period_for_contextual_followup():
+    from webapp.chat_intent import parse_chat_intent_analysis
+    from webapp.chat_intent_analyzer import _INTENT_SYSTEM_PROMPT
+
+    case = _case("followup-scope")
+    fixture = ProviderFixture(version="test-v1", case_id=case.id, limits={"model": 1})
+    client = _FixtureAI(case, fixture)
+    response = client.chat(
+        messages=[{"role": "user", "content": json.dumps({
+            "current_question": "同比变化如何？",
+            "previous_context_data": "农业银行 2026年半年报营业收入，主体农业银行，期间2026-06-30",
+        }, ensure_ascii=False)}],
+        system=_INTENT_SYSTEM_PROMPT,
+        response_format={"type": "json_object"},
+    )
+
+    parsed = parse_chat_intent_analysis(json.loads(response["content"]))
+    assert parsed.category == "financial_report"
+    assert parsed.subject_name == "农业银行"
+    assert parsed.task_kind == "report_trend"
+    assert parsed.time_expression
 
 
 @pytest.mark.parametrize("case_id, expected_status", [
@@ -186,6 +230,44 @@ def test_cli_refuses_to_overwrite_the_quality_sidecar(tmp_path):
     target = tmp_path / "research_quality_summary.json"
     assert module.main(["--cases", str(suite_path), "--output", str(target)]) == 2
     assert not target.exists()
+
+
+@pytest.mark.parametrize("case_id, expected_depth", [
+    ("depth-direct-fact", "direct"),
+    ("depth-analytical-trend", "analytical"),
+    ("depth-causal-no-event-evidence", "analytical"),
+    ("depth-brief-analytical", "analytical"),
+    ("depth-evidence-insufficient", "analytical"),
+    ("explicit-research", "research"),
+    ("research-recovery", "research"),
+])
+def test_depth_baseline_cases_select_contract_without_leaking_prompt(tmp_path, case_id, expected_depth):
+    from webapp import server
+
+    case = _case(case_id)
+    observation = OfflineChatHarness(case, workspace=tmp_path / case_id).run(server.app)
+
+    assert observation.persisted_status == case.expected_status
+    assert observation.selected_depth == expected_depth
+    assert observation.depth_contract_passed is True
+    assert "system" not in observation.__dict__
+    assert "prompt" not in observation.__dict__
+    if case_id == "depth-causal-no-event-evidence":
+        assert "无法核验具体原因" in observation.answer
+        assert "归因为销量或价格变化" not in observation.answer
+
+
+def test_offline_harness_reports_only_selected_answer_depth_and_contract_status(tmp_path):
+    from dataclasses import replace
+    from webapp import server
+
+    case = replace(_case("report-number-after-300"), expected_depth="direct")
+    observation = OfflineChatHarness(case, workspace=tmp_path / "depth-contract").run(server.app)
+
+    assert observation.selected_depth == "direct"
+    assert observation.depth_contract_passed is True
+    assert "system" not in observation.__dict__
+    assert "prompt" not in observation.__dict__
 
 
 def test_run_case_entrypoint_evaluates_one_case(tmp_path):

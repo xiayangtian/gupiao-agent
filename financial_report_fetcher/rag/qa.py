@@ -16,6 +16,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 from financial_report_fetcher.report_identity import build_report_id
 from webapp.chat_context_budget import BudgetPolicy, ContextSelection, build_chat_messages
+from webapp.chat_answer_depth import (
+    answer_depth_instruction, is_brief_answer_requested, resolve_answer_depth,
+)
 from webapp.chat_models import Scope, ToolPolicy
 from webapp.source_runtime import AnswerContext, SourceCall, SourceRuntime, SourceResult
 from webapp.source_adapters import normalize_source
@@ -661,6 +664,7 @@ class RagQA:
         scope: Optional[Scope] = None, run_id: Optional[str] = None,
         allow_supplement: bool = False, knowledge_mode: bool = False,
         knowledge_notice: str = "", market_analysis: bool = False,
+        answer_depth: Optional[str] = None, brief_requested: Optional[bool] = None,
     ):
         """Generate from immutable evidence, or from server-authorized finance knowledge only."""
         del run_id
@@ -693,11 +697,12 @@ class RagQA:
                 "本轮未检索外部来源，不得声称已检索或核实；不能核实当前行情、时事或公司财报，不得编造当前价格、涨跌、事件、"
                 "公司指标或把一般知识写成某公司的事实。若问题要求这些事实，先明确说明缺少可核验数据，"
                 "再给出不依赖该事实的一般分析框架。使用简体中文。"
-                "一般金融概念问题，优先用3–5句解释：先给定义，再说明关键公式或关系/直观含义，"
-                "配一个明确标为假设的简单例子，并补充适用边界或常见误解；按问题相关性取舍，不为凑长度重复；"
-                "用户明确要求简答时从简。"
+                "根据服务端选定的答案深度组织内容，不要为凑长度重复。"
                 + (" 本轮服务端限制：" + knowledge_notice if knowledge_notice else "")
             )
+        selected_depth = answer_depth or resolve_answer_depth(question)
+        selected_brief = is_brief_answer_requested(question) if brief_requested is None else brief_requested
+        system += "\n" + answer_depth_instruction(selected_depth, brief_requested=selected_brief)
         tools = [SUPPLEMENT_REQUEST_TOOL] if allow_supplement else None
         seen_supplement: set[str] = set()
         initial_parts: List[str] = []
@@ -819,6 +824,7 @@ class RagQA:
         tool_policy: Optional[ToolPolicy] = None,
         skip_retrieval: bool = False,
         *, source_runtime: Optional[SourceRuntime] = None,
+        answer_depth: Optional[str] = None, brief_requested: Optional[bool] = None,
     ):
         """流式检索回答，可选工具调用编排。事件：
 
@@ -872,6 +878,9 @@ class RagQA:
             system = EMPTY_RETRIEVAL_TOOL_PROMPT
         else:
             system = SYSTEM_PROMPT_TEMPLATE.format(context="")
+        selected_depth = answer_depth or resolve_answer_depth(question)
+        selected_brief = is_brief_answer_requested(question) if brief_requested is None else brief_requested
+        system += "\n" + answer_depth_instruction(selected_depth, brief_requested=selected_brief)
 
         selection = self._budgeted_messages(
             question, history, scope, self._context_evidence(hits, question),

@@ -79,6 +79,20 @@ def test_repository_runtime_suite_is_versioned_and_offline():
                    for value in (fixture if isinstance(fixture, tuple) else (fixture,)))
 
 
+def test_runtime_suite_accepts_optional_validated_expected_depth(tmp_path):
+    raw = _valid_suite()
+    raw["cases"][0]["expected_depth"] = "analytical"
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+    assert RuntimeSuite.load(path).cases[0].expected_depth == "analytical"
+
+    raw["cases"][0]["expected_depth"] = "verbose"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="expected_depth"):
+        RuntimeSuite.load(path)
+
+
 def test_runtime_suite_loads_immutable_cases(tmp_path):
     path = tmp_path / "cases.json"
     path.write_text(json.dumps(_valid_suite()), encoding="utf-8")

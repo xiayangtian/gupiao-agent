@@ -79,6 +79,37 @@ def test_unauthorized_source_call_and_overclaimed_status_are_blocking():
     assert "overclaimed_status" in result.blocking_codes
 
 
+def test_answer_depth_match_is_reported_without_prompt_content():
+    from dataclasses import replace
+
+    case = replace(_case("general-knowledge"), expected_depth="direct")
+    observed = _observation(selected_depth="direct", depth_contract_passed=True)
+    result = score(case, observed)
+    payload = build_report("s", "c", "rev", [result], elapsed_seconds=0.1, clock="2026-10-08")
+    serialized = json.dumps(payload, ensure_ascii=False)
+
+    assert "answer_depth_mismatch" not in result.blocking_codes
+    assert "answer_depth_contract_failed" not in result.blocking_codes
+    assert payload["cases"][0]["expected_depth"] == "direct"
+    assert payload["cases"][0]["selected_depth"] == "direct"
+    assert payload["cases"][0]["depth_contract_passed"] is True
+    assert '"prompt":' not in serialized
+
+
+def test_answer_depth_mismatch_and_contract_failure_are_blocking():
+    from dataclasses import replace
+
+    case = replace(_case("general-knowledge"), expected_depth="analytical")
+    observed = _observation(selected_depth="direct", depth_contract_passed=False)
+
+    result = score(case, observed)
+
+    assert "answer_depth_mismatch" in result.blocking_codes
+    assert "answer_depth_contract_failed" in result.blocking_codes
+    assert result.selected_depth == "direct"
+    assert result.depth_contract_passed is False
+
+
 def test_no_expected_claims_reports_not_applicable_support():
     case = _case("general-knowledge")
     result = score(case, _observation(call_attempts={"model": 1}))
@@ -172,6 +203,8 @@ def test_report_payload_is_whitelisted_and_writer_is_atomic(tmp_path):
         assert leaked not in serialized or leaked == "answer"
     assert '"prompt":' not in serialized
     assert payload["cases"][0]["usage_reported"] is True
+    assert payload["cases"][0]["selected_depth"] is None
+    assert payload["cases"][0]["depth_contract_passed"] is None
 
     target = tmp_path / "report.json"
     write_report(target, payload)

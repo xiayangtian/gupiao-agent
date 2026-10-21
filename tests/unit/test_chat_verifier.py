@@ -1,3 +1,5 @@
+import pytest
+
 from webapp.chat_models import EvidenceArtifact, Fact, FactConflict, Scope
 from webapp.chat_verifier import SAFE_UNSUPPORTED_CLAIM_TEXT, ClaimVerifier
 
@@ -14,10 +16,39 @@ def _artifact(code="601288"):
     return EvidenceArtifact.pdf(f"{code}:2026-06-30:semi_annual", "report.pdf", 40, "营业收入", pdf_url="/api/history-pdf/report.pdf#page=40")
 
 
+@pytest.mark.parametrize("answer", [
+    "比如市盈率按假设的10倍讨论，而公司营收增长30%。",
+    "公司营收增长30%，比如假设股价10元作示例。",
+])
+def test_general_knowledge_hypothetical_example_does_not_exempt_other_claims_in_sentence(answer):
+    report = ClaimVerifier().verify(
+        answer, Scope.whole_corpus(), (), (), (), answer_intent="financial_knowledge",
+    )
+
+    assert report.status == "blocked"
+    assert any(issue.code == "unsupported_numeric_claim" for issue in report.issues)
+
+
 def test_numeric_claim_without_supporting_fact_is_blocked():
     report = ClaimVerifier().verify("营收为 4108.71 亿元", _scope(), facts=(), artifacts=(), conflicts=())
     assert report.status == "blocked"
     assert report.issues[0].code == "unsupported_numeric_claim"
+
+
+def test_general_knowledge_allows_explicitly_hypothetical_numeric_examples_only():
+    verifier = ClaimVerifier()
+    hypothetical = "比如假设股价20元、每股收益2元，市盈率就是10倍，这是一个假设示例。"
+
+    report = verifier.verify(hypothetical, Scope.whole_corpus(), (), (), (), answer_intent="general_knowledge")
+    unsupported = verifier.verify(
+        "假设股价20元、每股收益2元；当前市盈率为30倍。",
+        Scope.whole_corpus(), (), (), (), answer_intent="general_knowledge",
+    )
+
+    assert report.status == "passed"
+    assert report.supported_fact_ids == ()
+    assert unsupported.status == "blocked"
+    assert any(issue.code == "unsupported_numeric_claim" for issue in unsupported.issues)
 
 
 def test_scope_external_fact_is_blocked_even_when_number_has_artifact():
