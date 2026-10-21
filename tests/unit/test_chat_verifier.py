@@ -2,7 +2,8 @@ import pytest
 
 from webapp.chat_models import EvidenceArtifact, Fact, FactConflict, Scope, VerificationIssue, VerificationReport
 from webapp.chat_verifier import (
-    SAFE_UNSUPPORTED_CLAIM_TEXT, ClaimVerifier, should_enforce_answer_verification,
+    SAFE_UNSUPPORTED_CLAIM_TEXT, ClaimVerifier, has_authorized_retrieval_evidence,
+    should_enforce_answer_verification,
 )
 
 
@@ -29,6 +30,12 @@ def test_general_knowledge_hypothetical_example_does_not_exempt_other_claims_in_
 
     assert report.status == "blocked"
     assert any(issue.code == "unsupported_numeric_claim" for issue in report.issues)
+
+
+def test_whole_corpus_report_ids_alone_are_not_authorized_retrieval_evidence():
+    assert not has_authorized_retrieval_evidence(
+        ["not-a-known-report:2026-06-30:annual"], Scope.whole_corpus(),
+    )
 
 
 def test_numeric_claim_without_supporting_fact_is_blocked():

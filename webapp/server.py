@@ -104,7 +104,7 @@ from .execution_planner import ExecutionPlanner, PlanningCapabilities, PlanningR
 from .execution_executor import (
     ExecutionExecutor, include_previous_market_bar, market_kline_grain, market_kline_request_count,
 )
-from .chat_verifier import ClaimVerifier, should_enforce_answer_verification
+from .chat_verifier import ClaimVerifier, has_authorized_retrieval_evidence, should_enforce_answer_verification
 from .chat_scope import ScopeRequest, ScopeResolution, ScopeResolver
 from .chat_time import MarketWindow, resolve_financial_period, resolve_financial_period_range, resolve_market_window, select_market_bars
 from .market_breadth import get_market_snapshot, load_a_share_index_kline
@@ -2519,7 +2519,7 @@ def _relay_rag_event(
             error = evt.get("market_draft_error")
             state.market_draft_error = "" if error == "" and isinstance(claims, list) else "invalid_market_draft"
         state.retrieval_report_ids.extend(evt.get("retrieval_report_ids", []) or [])
-        state.retrieval_degraded = bool(evt.get("retrieval_degraded", False))
+        state.retrieval_degraded = state.retrieval_degraded or bool(evt.get("retrieval_degraded", False))
         state.model_name = evt.get("model") or ""
         legacy_citations = evt.get("citations", []) or []
         legacy_web_sources = evt.get("web_sources", []) or []
@@ -4210,7 +4210,13 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                                        run_id, ",".join(issue_codes[:8]) or "unknown")
                     answer_verification_blocked = should_enforce_answer_verification(
                         state.verification_report,
-                        has_authorized_evidence=bool(state.facts or state.evidence_artifacts),
+                        has_authorized_evidence=bool(
+                            state.facts or state.evidence_artifacts
+                            or has_authorized_retrieval_evidence(
+                                state.retrieval_report_ids, scope,
+                                retrieval_degraded=state.retrieval_degraded,
+                            )
+                        ),
                         force_enforcement=(
                             state.market_answer_mode
                             or route.intent in {"market_quote", "market_trend", "market_recap", "realtime_market"}

@@ -46,6 +46,22 @@ def should_enforce_answer_verification(
     return any(issue.code != "unsupported_numeric_claim" for issue in blocking_issues)
 
 
+def has_authorized_retrieval_evidence(
+    report_ids: Sequence[str], scope: Scope, *, retrieval_degraded: bool = False,
+) -> bool:
+    """Whether successful RAG hits identify only reports allowed by frozen Scope."""
+    if retrieval_degraded or not report_ids or not scope.source_policy.local_pdf:
+        return False
+    if any(not isinstance(report_id, str) or not report_id.strip() for report_id in report_ids):
+        return False
+    # Whole-corpus scope has no explicit report allow-list to validate IDs against;
+    # a report ID alone must not turn an arbitrary/unavailable record into evidence.
+    if scope.mode == "whole_corpus":
+        return False
+    allowed_report_ids = set(scope.report_ids)
+    return bool(allowed_report_ids) and set(report_ids).issubset(allowed_report_ids)
+
+
 # 论断边界：以句末标点或换行切分。
 _SENTENCE_END_RE = re.compile(r"[。！？!?；;\n]")
 # 分句边界：指标词只在数值所在分句内判定；千分位逗号不能切分金额（否则指标词

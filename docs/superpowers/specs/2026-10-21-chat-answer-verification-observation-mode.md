@@ -6,7 +6,7 @@
 
 ## 行为契约
 
-- 默认 `CHAT_ANSWER_VERIFICATION_ENFORCEMENT=0`：当本轮存在授权 Facts 或 EvidenceArtifact，且阻断问题仅为 `unsupported_numeric_claim` 时，显示模型候选回答，运行状态降为 `partial`，原始 VerificationReport 仍记录 `blocked`。
+- 默认 `CHAT_ANSWER_VERIFICATION_ENFORCEMENT=0`：当本轮存在授权 Facts、EvidenceArtifact，或成功且未降级的 RAG 命中报告 ID（仅在非 whole_corpus Scope 有显式报告 allow-list、所有 ID 均在列表内且本轮允许 local_pdf 时），并且阻断问题仅为 `unsupported_numeric_claim` 时，显示模型候选回答，运行状态降为 `partial`，原始 VerificationReport 仍记录 `blocked`。没有 citations/Facts 的 scoped RAG hits 仍表示模型上下文中确有本轮获准文档证据；报告 ID 缺失、越界、混合越界 ID 或检索降级不算授权证据；whole_corpus 没有可验证的显式报告 allow-list，因此仅靠 report IDs 不足以放行。检索降级标志在单轮事件流中单调保持：一旦为 true，后续缺少/false 字段不得清除。
 - 设置 `CHAT_ANSWER_VERIFICATION_ENFORCEMENT=1` 可恢复原有数值拦截与降级替换。
 - 没有本轮授权证据、范围违规、PDF 证据无效、未分类/未知阻断问题仍 fail-closed。无效配置值按开启拦截处理。
 - 结构化研究主张的证据引用/Scope/计算 lineage 校验、行情 `quote/trend/recap` 的结构化草稿与来源绑定校验、ToolPolicy、冻结 Scope、来源授权和调用预算不变；行情链路继续强制执行全部答案核验。

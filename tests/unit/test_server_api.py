@@ -4673,6 +4673,87 @@ def test_m2_policy_is_emitted_and_unsupported_numeric_is_observation_only(client
     assert run["status"] == "partial"
 
 
+@pytest.mark.parametrize(
+    ("retrieval_report_ids", "retrieval_degraded", "candidate_visible"),
+    [
+        (["601288:2026-06-30:semi_annual"], False, True),
+        ([], False, False),
+        (["600660:2026-06-30:semi_annual"], False, False),
+        (["601288:2026-06-30:semi_annual", "600660:2026-06-30:semi_annual"], False, False),
+        (["601288:2026-06-30:semi_annual"], True, False),
+    ],
+)
+def test_observation_mode_uses_only_successful_in_scope_rag_hits_as_evidence(
+    client, env, monkeypatch, retrieval_report_ids, retrieval_degraded, candidate_visible,
+):
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
+
+    class NoCitationNormalizer:
+        def normalize_rag_citations(self, *_args, **_kwargs):
+            return ()
+
+        def normalize_web_sources(self, *_args, **_kwargs):
+            return ()
+
+    class RAGWithRetrievalHits:
+        def answer_stream(self, question, **kwargs):
+            yield {
+                "type": "done",
+                "answer": "营业收入为 100 亿元",
+                "citations": [],
+                "model": "m",
+                "usage": {},
+                "tools_used": [],
+                "retrieval_report_ids": retrieval_report_ids,
+                "retrieval_degraded": retrieval_degraded,
+            }
+
+    monkeypatch.setattr(server, "EvidenceNormalizer", NoCitationNormalizer)
+    monkeypatch.setattr(server, "rag_qa", RAGWithRetrievalHits())
+    events = _read_sse(client.post("/api/chat/stream", json={
+        "question": "半年报营业收入是多少？",
+        "focus_report": {"code": "601288", "name": "农业银行", "period": "2026-06-30"},
+    }))
+
+    run = _event(events, "done")["run"]
+    assert run["facts"] == []
+    assert run["artifacts"] == []
+    assert run["retrieval_report_ids"] == retrieval_report_ids
+    assert run["verification_report"]["status"] == "blocked"
+    if candidate_visible:
+        assert run["content"] == "营业收入为 100 亿元"
+        assert run["status"] == "partial"
+    else:
+        assert run["content"] == "没有找到可核实的公开披露，暂时无法确认这个数值。"
+        assert run["status"] == "partial"
+
+
+def test_retrieval_degradation_is_monotonic_across_relayed_rag_events():
+    from webapp.chat_models import Scope
+
+    class NoCitationNormalizer:
+        def normalize_rag_citations(self, *_args, **_kwargs):
+            return ()
+
+        def normalize_web_sources(self, *_args, **_kwargs):
+            return ()
+
+    scope = Scope.company_only("601288", "农业银行", ["601288:2026-06-30:semi_annual"])
+    state = server._RagRunState(scope=scope)
+    normalizer = NoCitationNormalizer()
+    server._relay_rag_event({
+        "type": "done", "answer": "", "citations": [], "retrieval_report_ids": [],
+        "retrieval_degraded": True,
+    }, state, normalizer)
+    server._relay_rag_event({
+        "type": "done", "answer": "营业收入为 100 亿元", "citations": [],
+        "retrieval_report_ids": ["601288:2026-06-30:semi_annual"],
+    }, state, normalizer)
+
+    assert state.retrieval_degraded is True
+    assert state.retrieval_report_ids == ["601288:2026-06-30:semi_annual"]
+
+
 def test_numeric_verification_can_be_reenabled_for_chat_answer(client, env, monkeypatch):
     monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "1")
 
