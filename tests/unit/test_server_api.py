@@ -4645,12 +4645,22 @@ def test_pdf_citations_are_projected_to_literal_scoped_facts_before_verification
     assert any(frame.startswith("event: fact") for frame in frames)
 
 
-def test_m2_policy_is_emitted_and_unsupported_numeric_is_degraded(client, env, monkeypatch):
+def test_m2_policy_is_emitted_and_unsupported_numeric_is_observation_only(client, env, monkeypatch):
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
+
+    class FakeEvidenceNormalizer:
+        def normalize_rag_citations(self, *_args, **_kwargs):
+            from webapp.chat_models import EvidenceArtifact
+            return (EvidenceArtifact.pdf("601288:2026-06-30:semi_annual", "agri.pdf", 1, "公开披露"),)
+        def normalize_web_sources(self, *_args, **_kwargs):
+            return ()
+
     class PolicyRag:
         def answer_stream(self, question, **kwargs):
             assert kwargs["tool_policy"].intent == "report_fact"
             yield {"type": "done", "answer": "营收为 100 亿元", "citations": [], "model": "m", "usage": {}, "tools_used": [], "retrieval_report_ids": [], "retrieval_degraded": False}
 
+    monkeypatch.setattr(server, "EvidenceNormalizer", FakeEvidenceNormalizer)
     monkeypatch.setattr(server, "rag_qa", PolicyRag())
     events = _read_sse(client.post("/api/chat/stream", json={
         "question": "半年报营收多少？",
@@ -4658,11 +4668,39 @@ def test_m2_policy_is_emitted_and_unsupported_numeric_is_degraded(client, env, m
     }))
     assert _event(events, "policy_resolved")["intent"] == "report_fact"
     assert _event(events, "verification")["verification"]["status"] == "blocked"
-    assert "没有找到可核实的公开披露" in _event(events, "done")["run"]["content"]
+    run = _event(events, "done")["run"]
+    assert run["content"] == "营收为 100 亿元"
+    assert run["status"] == "partial"
 
 
-def test_m2_mcp_financial_reference_cannot_support_report_fact_claims(client, env, monkeypatch):
-    """财务 MCP 参考值不能替代 PDF 对半年报事实的核验。"""
+def test_numeric_verification_can_be_reenabled_for_chat_answer(client, env, monkeypatch):
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "1")
+
+    class FakeEvidenceNormalizer:
+        def normalize_rag_citations(self, *_args, **_kwargs):
+            from webapp.chat_models import EvidenceArtifact
+            return (EvidenceArtifact.pdf("601288:2026-06-30:semi_annual", "agri.pdf", 1, "公开披露"),)
+        def normalize_web_sources(self, *_args, **_kwargs):
+            return ()
+
+    class PolicyRag:
+        def answer_stream(self, question, **kwargs):
+            yield {"type": "done", "answer": "营收为 100 亿元", "citations": [], "model": "m", "usage": {}, "tools_used": [], "retrieval_report_ids": [], "retrieval_degraded": False}
+
+    monkeypatch.setattr(server, "EvidenceNormalizer", FakeEvidenceNormalizer)
+    monkeypatch.setattr(server, "rag_qa", PolicyRag())
+    events = _read_sse(client.post("/api/chat/stream", json={
+        "question": "半年报营收多少？",
+        "focus_report": {"code": "601288", "name": "农业银行", "period": "2026-06-30"},
+    }))
+    run = _event(events, "done")["run"]
+    assert "没有找到可核实的公开披露" in run["content"]
+    assert run["verification_report"]["status"] == "blocked"
+
+
+def test_m2_mcp_financial_reference_is_preserved_as_an_unverified_candidate(client, env, monkeypatch):
+    """Verifier 只诊断数值证据不足，不再替换用户可见回答。"""
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
     class MixedClaimRag:
         def answer_stream(self, question, **kwargs):
             yield {"type": "tool_call", "name": "get_financial_metrics", "arguments": {"symbol": "601288"}}
@@ -4685,9 +4723,9 @@ def test_m2_mcp_financial_reference_cannot_support_report_fact_claims(client, en
 
     run = _event(events, "done")["run"]
     assert run["verification_report"]["status"] == "blocked"
-    assert "100 亿元" not in run["content"]
-    assert "621" not in run["content"]
-    assert run["content"].count("没有找到可核实的公开披露") == 1
+    assert "100 亿元" in run["content"]
+    assert "621 亿元" in run["content"]
+    assert "外部参考" in run["content"]
 
 
 def test_resume_history_passes_full_safe_history_to_budget_projection():
@@ -5965,7 +6003,8 @@ def test_market_recap_missing_overview_uses_verified_index_only_fallback(client,
     assert "指数点位比较不代表整体市场广度" in done["answer"]
 
 
-def test_market_recap_blocked_answer_uses_verified_index_only_fallback(client, env, monkeypatch, tmp_path):
+def test_market_recap_invalid_structured_draft_still_uses_verified_fallback(client, env, monkeypatch, tmp_path):
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
 

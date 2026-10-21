@@ -1,7 +1,9 @@
 from threading import Event
 import json
 
-from webapp.chat_models import EvidenceArtifact, IntentDecision, Scope, ToolPolicy, VerificationReport
+from webapp.chat_models import (
+    EvidenceArtifact, IntentDecision, Scope, ToolPolicy, VerificationIssue, VerificationReport,
+)
 from webapp.research_agent import ResearchAgent
 from webapp.research_executor import ResearchExecutor
 from webapp.research_models import ResearchAnalysis, ResearchClaim, ResearchPlan, ResearchRun, ResearchStep, ResearchStepRun
@@ -102,6 +104,27 @@ def test_verifier_blocked_answer_marks_research_partial_not_completed():
     assert answer.status == "partial"
     assert answer.verification_report.status == "blocked"
     assert answer.content != "研究结论见范围内披露。"
+
+
+def test_numeric_verification_block_is_observation_only_when_authorized_artifacts_exist(monkeypatch):
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
+
+    class NumericBlockedVerifier:
+        def verify(self, *args):
+            return VerificationReport("blocked", issues=(VerificationIssue(
+                "unsupported_numeric_claim", "blocked", "回答中的数值没有可核验证据。",
+            ),))
+
+    agent = ResearchAgent(
+        planner=ResearchPlanner(), executor=ResearchExecutor(_production_handlers()),
+        verifier=NumericBlockedVerifier(),
+    )
+    answer = agent.run("比较近三年盈利质量", _scope(), IntentDecision("research_task"), _policy(),
+                       stop_event=Event(), emit=lambda _: None)
+
+    assert answer.status == "partial"
+    assert answer.verification_report.status == "blocked"
+    assert answer.content == "研究结论见范围内披露。"
 
 
 def test_simple_question_uses_normal_answer_without_plan():

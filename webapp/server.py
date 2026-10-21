@@ -104,7 +104,7 @@ from .execution_planner import ExecutionPlanner, PlanningCapabilities, PlanningR
 from .execution_executor import (
     ExecutionExecutor, include_previous_market_bar, market_kline_grain, market_kline_request_count,
 )
-from .chat_verifier import ClaimVerifier
+from .chat_verifier import ClaimVerifier, should_enforce_answer_verification
 from .chat_scope import ScopeRequest, ScopeResolution, ScopeResolver
 from .chat_time import MarketWindow, resolve_financial_period, resolve_financial_period_range, resolve_market_window, select_market_bars
 from .market_breadth import get_market_snapshot, load_a_share_index_kline
@@ -4208,11 +4208,21 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         issue_codes = sorted({issue.code for issue in state.verification_report.issues})
                         logger.warning("chat_run_verification_blocked run_id=%s issue_codes=%s",
                                        run_id, ",".join(issue_codes[:8]) or "unknown")
-                    if state.verification_report.status == "blocked":
+                    answer_verification_blocked = should_enforce_answer_verification(
+                        state.verification_report,
+                        has_authorized_evidence=bool(state.facts or state.evidence_artifacts),
+                        force_enforcement=(
+                            state.market_answer_mode
+                            or route.intent in {"market_quote", "market_trend", "market_recap", "realtime_market"}
+                            or any(source.category == "market" for source in state.source_results)
+                        ),
+                    )
+                    if answer_verification_blocked:
                         fallback = _verified_market_fallback()
                         if fallback is not None:
                             answer = fallback
-                    if state.verification_report.status == "blocked":
+                            answer_verification_blocked = False
+                    if answer_verification_blocked:
                         if route.intent in {"market_quote", "market_trend", "market_recap"}:
                             answer = "已取得行情来源数据，但回答未通过数字证据核验，无法可靠生成行情结论。"
                         else:
@@ -4226,6 +4236,9 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     yield _sse("verification", {"verification": state.verification_report.to_dict()})
                     verification_status = (state.verification_report.status if state.verification_report
                                            else "passed" if knowledge_mode else None)
+                    if state.verification_report and state.verification_report.status == "blocked" \
+                            and not answer_verification_blocked:
+                        verification_status = "partial"
                     status = resolve_answer_status(
                         stopped=False, failed=False, waiting_consent=False,
                         required_missing=state.required_sources_missing,

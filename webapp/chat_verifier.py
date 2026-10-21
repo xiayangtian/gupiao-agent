@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
+import os
 import re
 from typing import Sequence
 
@@ -15,6 +16,35 @@ _MONEY_SCALES = {"元": 1e-8, "万元": 1e-4, "亿元": 1.0}
 
 # blocked 回答的最小降级文案：只说「无法核验该数值」，不整段重写回答。
 SAFE_UNSUPPORTED_CLAIM_TEXT = "没有找到可核实的公开披露，暂时无法确认这个数值。"
+
+
+def should_enforce_answer_verification(
+    report: VerificationReport, *, has_authorized_evidence: bool,
+    force_enforcement: bool = False,
+) -> bool:
+    """Keep scope/source failures blocking; numeric-claim blocking is opt-in.
+
+    The full report remains available for diagnostics. With the default
+    observation-only mode, unsupported numbers are not rewritten when this
+    turn has authorized evidence, while scope, artifact-integrity, and
+    unclassified failures remain fail-closed.
+    """
+    if report.status != "blocked":
+        return False
+    if force_enforcement:
+        return True
+    enforcement = os.getenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0").strip().lower()
+    if enforcement in {"1", "true", "yes", "on"}:
+        return True
+    if enforcement not in {"0", "false", "no", "off", ""}:
+        return True
+    if not has_authorized_evidence:
+        return True
+    blocking_issues = [issue for issue in report.issues if issue.severity in {"blocked", "error"}]
+    if not blocking_issues:
+        return True
+    return any(issue.code != "unsupported_numeric_claim" for issue in blocking_issues)
+
 
 # 论断边界：以句末标点或换行切分。
 _SENTENCE_END_RE = re.compile(r"[。！？!?；;\n]")

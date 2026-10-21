@@ -1,7 +1,9 @@
 import pytest
 
-from webapp.chat_models import EvidenceArtifact, Fact, FactConflict, Scope
-from webapp.chat_verifier import SAFE_UNSUPPORTED_CLAIM_TEXT, ClaimVerifier
+from webapp.chat_models import EvidenceArtifact, Fact, FactConflict, Scope, VerificationIssue, VerificationReport
+from webapp.chat_verifier import (
+    SAFE_UNSUPPORTED_CLAIM_TEXT, ClaimVerifier, should_enforce_answer_verification,
+)
 
 
 def _scope():
@@ -33,6 +35,57 @@ def test_numeric_claim_without_supporting_fact_is_blocked():
     report = ClaimVerifier().verify("营收为 4108.71 亿元", _scope(), facts=(), artifacts=(), conflicts=())
     assert report.status == "blocked"
     assert report.issues[0].code == "unsupported_numeric_claim"
+
+
+def test_numeric_verification_is_observation_only_by_default_but_requires_authorized_evidence(monkeypatch):
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
+    report = VerificationReport("blocked", issues=(VerificationIssue(
+        "unsupported_numeric_claim", "blocked", "回答中的数值没有可核验证据。",
+    ),))
+
+    assert not should_enforce_answer_verification(report, has_authorized_evidence=True)
+    assert should_enforce_answer_verification(report, has_authorized_evidence=False)
+
+
+def test_numeric_verification_can_be_reenabled_and_scope_blocks_are_never_disabled(monkeypatch):
+    numeric = VerificationReport("blocked", issues=(VerificationIssue(
+        "unsupported_numeric_claim", "blocked", "回答中的数值没有可核验证据。",
+    ),))
+    scope = VerificationReport("blocked", issues=(VerificationIssue(
+        "scope_violation", "blocked", "事实超出本次问答范围。",
+    ),))
+
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "1")
+    assert should_enforce_answer_verification(numeric, has_authorized_evidence=True)
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
+    assert should_enforce_answer_verification(scope, has_authorized_evidence=True)
+    assert should_enforce_answer_verification(
+        numeric, has_authorized_evidence=True, force_enforcement=True,
+    )
+
+
+def test_unknown_and_mixed_blockers_remain_fail_closed(monkeypatch):
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
+    unknown = VerificationReport("blocked", issues=(VerificationIssue(
+        "future_blocker", "blocked", "未分类问题。",
+    ),))
+    mixed = VerificationReport("blocked", issues=(
+        VerificationIssue("unsupported_numeric_claim", "blocked", "数值无支持。"),
+        VerificationIssue("scope_violation", "blocked", "事实超出范围。"),
+    ))
+
+    assert should_enforce_answer_verification(unknown, has_authorized_evidence=True)
+    assert should_enforce_answer_verification(mixed, has_authorized_evidence=True)
+    assert should_enforce_answer_verification(VerificationReport("blocked"), has_authorized_evidence=True)
+
+
+def test_invalid_numeric_enforcement_setting_fails_closed(monkeypatch):
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "maybe")
+    numeric = VerificationReport("blocked", issues=(VerificationIssue(
+        "unsupported_numeric_claim", "blocked", "回答中的数值没有可核验证据。",
+    ),))
+
+    assert should_enforce_answer_verification(numeric, has_authorized_evidence=True)
 
 
 def test_general_knowledge_allows_explicitly_hypothetical_numeric_examples_only():

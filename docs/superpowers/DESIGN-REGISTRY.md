@@ -18,6 +18,7 @@
 方案 | 状态 | 可执行性 | 方案入口
 --- | --- | --- | ---
 | A 股行情多来源降级与核验（阶段 A） | 实施中 | — | [主记录](#market-data-source-fallback) |
+| 智能问答数值回答核验观察模式 | 实施中 | — | [主记录](#chat-answer-verification-observation-mode) |
 | A 股日度全市场概览表 | 待核实 | — | [主记录](#a-share-market-summary-table) |
 | 投资资讯周一周末综述与可用日期筛选 | 待核实 | — | [主记录](#investment-news-monday-weekend) |
 
@@ -77,3 +78,4 @@
 | <a id="market-intent-defaults-followup-slots"></a>市场请求默认值与多轮澄清槽位修复 | [设计](specs/2026-10-20-market-intent-defaults-followup-slots-design.md) | [实施计划](plans/2026-10-20-market-intent-defaults-followup-slots.md) | 已实现 | — | 用户确认后在 `feat/market-intent-defaults-followup-slots` 实施，本地 `main` fast-forward 合并 eb6c3fc（实现 `8b7bb3f`）；明确市场缺省 A 股、期限缺省今日，独立 7 天默认 A 股，保留 pending/上一轮可信行情槽位并支持市场及时间修正，未授权境外市场不调用 A 股源。合并后聚焦回归 `python3 -m pytest tests/unit/test_chat_intent.py tests/unit/test_chat_request_resolution.py tests/unit/test_chat_followups.py tests/unit/test_chat_store.py tests/unit/test_chat_time.py tests/unit/test_chat_horizon_matrix.py tests/unit/test_execution_planner.py tests/unit/test_chat_supplement_ui.py tests/unit/test_server_api.py -q -k 'not chat_stream_concurrent_sessions'`：369 passed、1 deselected、3 依赖 deprecation warnings；`compileall` 与 `git diff --check` 通过。设计台账完整性测试 8 passed、1 既有失败，缺少登记的历史 spec 为 `specs/2026-10-16-a-share-market-summary-table.md` 和 `specs/2026-10-19-investment-news-monday-weekend-design.md`。未推送远端；运行服务未重启，根工作区含未提交用户内容。TASK-20261019-014 | 2026-10-20 |
 | <a id="a-share-market-summary-table"></a>A 股日度全市场概览表 | [设计](specs/2026-10-16-a-share-market-summary-table.md) | [实施计划](plans/2026-10-16-a-share-market-summary-table.md) | 待核实 | — | 原有设计/计划文件未纳入登记；本次仅补齐导航，不核定其实施分支、合并状态或交付证据 | 2026-10-21 |
 | <a id="investment-news-monday-weekend"></a>投资资讯周一周末综述与可用日期筛选 | [设计](specs/2026-10-19-investment-news-monday-weekend-design.md) | [实施计划](plans/2026-10-19-investment-news-monday-weekend.md) | 待核实 | — | 原有设计/计划文件未纳入登记；本次仅补齐导航，不核定其实施分支、合并状态或交付证据 | 2026-10-21 |
+| <a id="chat-answer-verification-observation-mode"></a>智能问答数值回答核验观察模式 | [设计](specs/2026-10-21-chat-answer-verification-observation-mode.md) | [实施计划](plans/2026-10-21-chat-answer-verification-observation-mode.md) | 实施中 | — | 分支 `fix/chat-verification-observe-only`；`TASK-20261021-009`；默认观察 unsupported_numeric_claim，保留无授权证据/范围/结构化主张阻断；聚焦实现与验证进行中，尚无合并证据 | 2026-10-21 |

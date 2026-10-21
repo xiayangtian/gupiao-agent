@@ -8,7 +8,7 @@ from webapp.chat_models import (
     AnswerRun, EvidenceArtifact, Fact, FactConflict, IntentDecision, Scope, ToolPolicy,
     VerificationIssue, VerificationReport,
 )
-from webapp.chat_verifier import ClaimVerifier
+from webapp.chat_verifier import ClaimVerifier, should_enforce_answer_verification
 from webapp.research_executor import ResearchExecutor
 from webapp.research_models import ResearchRun
 from webapp.research_synthesis import validate_research_claims
@@ -145,7 +145,9 @@ class ResearchAgent:
                             "research_analysis_incomplete", "warning", "研究分析保留未解决项或未完全支持的主张。",
                         ),), supported_fact_ids=verification.supported_fact_ids)
                     executed = executed.transition("partial" if incomplete else "completed")
-                    if verification.status == "blocked":
+                    if should_enforce_answer_verification(
+                        verification, has_authorized_evidence=bool(facts or artifacts),
+                    ):
                         content = "未找到可核验的披露，不能确认该结论。"
         if not content:
             content = "研究未完成；请根据步骤状态补充来源或重试。"
