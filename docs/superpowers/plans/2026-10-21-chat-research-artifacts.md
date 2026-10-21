@@ -85,7 +85,7 @@
 - [x] **Step 1: Add tests** for old stored run load, new analysis field persistence, resume from failed step and no repeated completed source calls.
 - [x] **Step 2: Add event tests** ensuring SSE exposes only step status/label/count and safe result summary, never prompts or raw arguments.
 - [x] **Step 3: Implement additive serialization and concise UI summary**; progress SSE uses a safe projection and does not inline the full internal artifacts/analysis payload.
-- [x] **Step 4: Run** targeted model/agent/store/browser suites and inspect stopped/partial/completed display states (`54 + 41 + 53 + 5` tests passed; the browser fixture verifies all three statuses).
+- [x] **Step 4: Run** targeted model/agent/store/browser suites and inspect stopped/partial/completed display states (`55 + 41 + 53 + 5` tests passed; the browser fixture verifies all three statuses).
 - [x] **Step 5: Run `python3 -m compileall -q webapp` and `git diff --check`**, then commit stage B only (`compileall` and `git diff --check` passed; staged changes are limited to this stage).
 
 ## Self-review / coverage
