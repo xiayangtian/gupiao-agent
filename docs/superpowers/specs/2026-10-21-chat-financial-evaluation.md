@@ -1,6 +1,6 @@
 # 智能问答深度分析升级：困难金融能力扩展与评测闭环
 
-**状态：** 阶段 D 实现已完成，聚焦验证已通过；只读审查、集成与合入待完成。用户于 2026-10-21 在阶段 C 合入后明确授权阶段 D；按已批准的独立计划执行，不扩大到自动学习、自动交易或未授权来源。总体架构与安全边界见[深度分析与有界研究循环总设计](../chat-loop-design-overview.md)。
+**状态：** 阶段 D 已在本地 `main` 合入（878aaa7），合并后聚焦验证通过；阶段 A–D 的实现均已集成。真实提供方质量测量与人工 adjudication 未执行，因此不宣称模型质量提升。阶段 D 于 2026-10-21 在阶段 C 合入后获明确授权；实施未扩大到自动学习、自动交易或未授权来源。总体架构与安全边界见[深度分析与有界研究循环总设计](../chat-loop-design-overview.md)。
 
 ## 目标与范围
 
@@ -37,7 +37,7 @@
 - usage 19/19 为 `unknown`，总成本为 `unknown`。人工复核包只在显式指定路径输出，10 个病例仅含允许的安全引用；隐私检查通过。未执行人工 adjudication 或真实提供方质量验证。
 - 阶段 C v1 与阶段 D v2 评测因 suite、harness、schema 和 case contract 不兼容而拒绝比较；同 schema 安全回归用例验证新增 scope blocker 会阻止比较通过。
 - 每份已校验用例清单计算稳定的 canonical SHA-256 fingerprint，覆盖套件元数据、gold claims/status、Scope、rubric、调用限制与 provider fixtures；报告 schema v3 输出该 fingerprint，比对缺失或变更均拒绝声称可比。回归测试覆盖 gold、Scope、provider fixture 变更。
-- Fingerprint 修复后聚焦实现及直接影响面测试 195 passed、3 个依赖弃用警告，含设计台账测试；`compileall` 与 `git diff --check` 通过。离线 CLI：report schema v3，19/19 评分、0 harness errors/阻断、19/19 终态匹配；五级覆盖完整、quality gate 均为 `not_evaluated`，usage/cost unknown。人工复核包 10 个病例，隐私检查通过。只读复审已发现的 fingerprint 问题已修复并待复审；离线替身不证明真实模型质量提升，阶段 A–D 总体升级仍未完成。
+- Fingerprint 修复后聚焦实现及直接影响面测试 195 passed、3 个依赖弃用警告，含设计台账测试；`compileall` 与 `git diff --check` 通过。只读 reviewer 复审结论 OK、无 Critical/Important/Minor findings。代码于本地 `main` fast-forward 合并 878aaa7；合并后重复运行聚焦测试 195 passed、3 warnings，并重新运行离线 CLI：report schema v3，19/19 评分、0 harness errors/阻断、19/19 终态匹配；五级覆盖完整、quality gate 均为 `not_evaluated`，usage/cost unknown。人工复核包 10 个病例，隐私检查通过。未重启服务（无运行时/UI 改动），未推送远端。离线替身不证明真实模型质量提升。
 
 ## 不在本阶段
 

@@ -80,7 +80,7 @@
 - [x] **Step 2: Run stage A-D compatible report pairs** and ensure any safety regression blocks regardless of total score.
 - [x] **Step 3: Confirm each difficulty level** has health cases and negative probes; report no level as passed when critical gold labels or reviewer adjudication are missing.
 - [x] **Step 4: Run focused test groups** for evaluation cases, runner, report, verifier, research agent/executor and registry; run `python3 -m compileall -q webapp scripts` and `git diff --check`.
-- [ ] **Step 5: Commit stage D** with per-level evidence and unresolved dataset limitations; do not label the overall upgrade completed unless stages A-D have each passed and merged.
+- [x] **Step 5: Commit stage D** with per-level evidence and unresolved dataset limitations; do not label the overall upgrade completed unless stages A-D have each passed and merged.
 
 ## Self-review / coverage
 
@@ -96,4 +96,4 @@
 - Comparison integrity: each validated manifest receives a canonical SHA-256 fingerprint over suite metadata, gold labels, scope, rubric/case policy and provider fixtures. Reports carry it; comparisons reject missing or changed fingerprints. Report schema advanced to v3. Regression tests prove gold, scope and fixture changes alter the fingerprint and are incomparable.
 - Opt-in private review packet: 10 cases with approved safe references; privacy assertions passed. No human adjudication or real-provider quality measurement has been performed.
 - Stage C v1 and stage D v2 reports are correctly rejected as incomparable (suite, harness, schema and case contract changed). Same-schema safety-regression comparison blocks a new scope violation.
-- Remaining: read-only re-review, integration/merge. This evidence does not declare the overall A–D upgrade complete or claim model-quality improvement.
+- Integration: fast-forwarded to local `main` as `878aaa7`; merged-tree focused validation repeated successfully. No runtime/UI behavior changed, so no local service restart was needed; no remote push performed. Stages A–D implementation work is integrated; this does not claim real-provider model-quality improvement because human adjudication and real-provider evaluation remain outstanding.
