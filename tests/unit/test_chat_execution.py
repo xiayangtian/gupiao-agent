@@ -160,6 +160,31 @@ def test_server_frozen_market_plan_uses_one_authorized_tencent_call_without_mode
     assert runtime.budget.snapshot()["web"] == 0
 
 
+def test_resume_with_unknown_historical_usage_fails_closed_for_external_calls():
+    from types import SimpleNamespace
+    from webapp.chat_execution import build_source_runtime
+    from webapp.chat_models import Scope
+    from webapp.source_adapters import SourceAccess
+    from webapp.source_runtime import SourceCall, SourceResult
+
+    access = SourceAccess(mcp_enabled=False, listed_tools=frozenset(), whitelist=frozenset(),
+                          mcp_allow=lambda: False, web_enabled=False, tencent_enabled=True)
+    runtime = build_source_runtime(
+        scope=Scope.company_only("600519", "贵州茅台"), policy=SimpleNamespace(max_calls=1),
+        cfg=SimpleNamespace(mcp_max_tool_calls=1), use_mcp=False,
+        source_mode="external_market", access=access, block_external=True,
+    )
+    calls = []
+    result = runtime.call(
+        SourceCall("tencent", "quote", "market", {"symbol": "600519"}),
+        lambda: calls.append(True) or SourceResult("", "tencent", "quote", "market", "success"),
+    )
+
+    assert result.status == "unavailable"
+    assert result.error_code == "budget_exhausted"
+    assert calls == []
+
+
 def test_akshare_market_snapshot_is_blocked_when_external_market_sources_are_disabled():
     from types import SimpleNamespace
     from webapp.chat_execution import build_source_runtime

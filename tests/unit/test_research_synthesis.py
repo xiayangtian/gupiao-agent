@@ -2,7 +2,8 @@ import json
 
 from webapp.chat_models import EvidenceArtifact, Fact, Scope, VerificationReport
 from webapp.research_models import (
-    ResearchAnalysis, ResearchClaim, ResearchPlan, ResearchRun, ResearchStep, ResearchStepRun,
+    ResearchAnalysis, ResearchClaim, ResearchGap, ResearchIteration, ResearchPlan, ResearchRun,
+    ResearchStep, ResearchStepRun,
 )
 from webapp.research_synthesis import (
     ResearchSynthesisInput, ResearchVerification, build_synthesis_input, research_artifact_id,
@@ -19,11 +20,12 @@ def _scope():
 
 
 def _fact(*, company_code="601288", verification="verified", source_type="pdf", **kwargs):
+    evidence_ids = kwargs.pop("evidence_ids", (f"{REPORT_ID}#p10",))
     return Fact(
         metric="revenue", value=120.0, unit="亿元", period="2024-12-31",
         period_kind="annual_cumulative", entity_scope="consolidated",
         company_code=company_code, source_type=source_type,
-        evidence_ids=(f"{REPORT_ID}#p10",), verification=verification,
+        evidence_ids=evidence_ids, verification=verification,
         source_category="local_pdf", **kwargs,
     )
 
@@ -66,6 +68,32 @@ def test_synthesis_input_contains_only_completed_typed_outputs_and_excludes_step
     assert "FAILED_TEXT_MUST_NOT_BE_USED" not in serialized
     assert "prompt" not in serialized
     assert "chain_of_thought" not in serialized
+
+
+def test_synthesis_input_includes_only_completed_synthetic_gap_steps():
+    plan = ResearchPlan("分析农业银行营业收入", _scope(), (
+        ResearchStep("gather", "retrieve", "获取证据"),
+        ResearchStep("final", "answer", "综合", ("gather",)),
+    ), ("基于证据",))
+    gap = ResearchGap("gap-1", (), "missing_period_evidence", True, ("local_pdf",),
+                      ("取得期间证据",), "resolved")
+    iteration = ResearchIteration.from_dict({
+        "schema_version": 1, "number": 1, "gap_id": "gap-1", "step_id": "gap_loop_step_1",
+        "source_kind": "local_pdf", "request_hash": "a" * 64,
+        "new_fact_ids": [], "new_artifact_ids": [], "calls_used": 0,
+        "elapsed_seconds": 0.1, "decision": "resolved", "stop_reason": "",
+    })
+    run = ResearchRun("gap-run", plan, "verifying", (
+        ResearchStepRun("gather", "completed"),
+        ResearchStepRun("gap_loop_step_1", "completed", artifacts=(_artifact().to_dict(),)),
+        ResearchStepRun("final", "pending"),
+    ), gaps=(gap,), iterations=(iteration,))
+
+    synthesis_input = build_synthesis_input(run)
+
+    assert [step.step_id for step in synthesis_input.steps] == ["gather", "gap_loop_step_1"]
+    assert synthesis_input.steps[1].kind == "retrieve"
+    assert synthesis_input.steps[1].artifacts[0].id == research_artifact_id(_artifact())
 
 
 def test_synthesis_input_caps_evidence_counts_and_snippet_size():
@@ -125,6 +153,20 @@ def test_claim_validation_accepts_supported_fact_assumption_and_labeled_inferenc
     assert result.accepted_claim_ids == ("claim-fact", "claim-inference", "claim-scenario", "claim-unknown")
     assert claims[1].kind == "evidence_based_inference"
     assert claims[2].kind == "scenario_assumption"
+
+
+def test_fact_scope_ignores_noncanonical_pdf_page_urls_when_matching_report_identity():
+    fact = _fact(evidence_ids=(
+        f"{REPORT_ID}#p10",
+        "/api/history-pdf/601288-2024-12-31-annual.pdf?jump=123#page=10",
+        "601288-2024-12-31-annual.pdf",
+    ))
+    claim = ResearchClaim("claim-in-scope", "农业银行营业收入为 120 亿元。", "verified_fact",
+                          fact_ids=(fact.id,), status="supported")
+
+    result = validate_research_claims((claim,), scope=_scope(), facts=(fact,), artifacts=())
+
+    assert result.status == "passed"
 
 
 def test_claim_validation_blocks_unknown_ids_and_out_of_scope_evidence():
@@ -338,6 +380,37 @@ def test_synthesis_adapter_rejects_bad_claims_without_exposing_model_payload():
         assert "证据引用与范围校验" in str(exc)
     else:
         raise AssertionError("invalid model claim must be rejected")
+
+
+def test_synthesis_adapter_can_return_blocked_candidate_only_when_explicitly_requested():
+    synthesis_input = build_synthesis_input(_run())
+    fact = synthesis_input.steps[0].facts[0]
+    output = {
+        "answer": "候选中的数字结论待补证。",
+        "analysis": {
+            "schema_version": 1,
+            "claims": [{
+                "id": "revenue-inference", "text": "收入表现待核对。", "kind": "evidence_based_inference",
+                "fact_ids": [fact.id], "artifact_ids": [], "assumptions": [], "status": "supported",
+            }],
+            "open_gaps": [], "summary": "候选综合。",
+        },
+    }
+
+    class Client:
+        def chat(self, **_kwargs):
+            return {"content": json.dumps(output, ensure_ascii=False)}
+
+    class Verifier:
+        def verify(self, *_args):
+            return VerificationReport("blocked", issues=())
+
+    result = synthesize_research_answer(
+        Client(), synthesis_input, claim_verifier=Verifier(), allow_blocked_candidate=True,
+    )
+
+    assert result.answer == "候选中的数字结论待补证。"
+    assert result.verification_report.status == "blocked"
 
 
 def test_synthesis_adapter_rejects_blocked_answer_verification():

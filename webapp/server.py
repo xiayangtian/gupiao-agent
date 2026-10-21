@@ -113,7 +113,8 @@ from .chat_evaluation import FAILURE_CODES
 from .research_export import ExportValidationError, ResearchExporter
 from .research_workspace import ResearchWorkspaceQuery, ResearchWorkspaceStore
 from .research_agent import ResearchAgent, research_run_public_summary
-from .research_executor import ResearchExecutor
+from .research_executor import ResearchExecutor, ResearchLoopBudget
+from .research_gaps import build_gap_request
 from .research_models import ResearchRun
 from .research_synthesis import build_synthesis_input, synthesize_research_answer
 from .chat_supplement import (
@@ -604,7 +605,9 @@ def _build_mcp_tool_executor(cfg: Any, *, retry: bool = True) -> Optional[Callab
 
 def _source_runtime_for_run(scope: Scope, policy: ToolPolicy, cfg: Any, *, use_mcp: bool,
                             source_mode: str, control: ChatRunControl | None = None,
-                            daily_recap: bool = False) -> Any:
+                            daily_recap: bool = False,
+                            initial_usage: Mapping[str, int] | None = None,
+                            block_external_if_usage_unknown: bool = False) -> Any:
     web = TavilyWebSearch(timeout=getattr(cfg, "web_search_timeout", 15))
     deepseek = DeepSeekWebSearch(timeout=getattr(cfg, "web_search_timeout", 15))
     listed = frozenset(item.get("function", {}).get("name", "")
@@ -623,7 +626,8 @@ def _source_runtime_for_run(scope: Scope, policy: ToolPolicy, cfg: Any, *, use_m
     )
     return build_source_runtime(scope=scope, policy=policy, cfg=cfg, use_mcp=use_mcp,
                                 source_mode=source_mode, access=access, control=control,
-                                daily_recap=daily_recap)
+                                daily_recap=daily_recap, initial_usage=initial_usage,
+                                block_external=block_external_if_usage_unknown)
 
 
 def _has_unresolved_external_failure(sources: Any) -> bool:
@@ -2639,6 +2643,13 @@ def _research_resume_origin(session: Mapping[str, Any], run_id: str) -> _Researc
     return _ResearchResumeOrigin("", [], None, None)
 
 
+def _research_loop_budget(policy: ToolPolicy, scope: Scope, max_elapsed_seconds: float) -> ResearchLoopBudget:
+    # ToolPolicy rounds govern external tool loops. A local-PDF-only targeted query is
+    # separately bounded to one iteration and does not grant any MCP/web call budget.
+    max_iterations = 1 if scope.source_policy.local_pdf else policy.max_rounds
+    return ResearchLoopBudget(max_iterations, policy.max_calls, max_elapsed_seconds)
+
+
 def _research_step_handlers(
     state: "_RagRunState",
     *,
@@ -2734,7 +2745,7 @@ def _research_step_handlers(
         synthesis_input = build_synthesis_input(current_run, question=question)
         if not any(step.artifacts or step.facts for step in synthesis_input.steps):
             raise ValueError("未取得已完成步骤的可核验证据")
-        result = synthesize_research_answer(ai_client, synthesis_input)
+        result = synthesize_research_answer(ai_client, synthesis_input, allow_blocked_candidate=True)
         return {
             "answer": result.answer,
             "analysis": result.analysis.to_dict(),
@@ -2742,8 +2753,63 @@ def _research_step_handlers(
             "input_summary": "基于已完成并持久化的研究证据后置综合",
         }
 
+    def resolve_gap(gap: Any, current_run: ResearchRun) -> Dict[str, Any]:
+        # 仅支持冻结 Scope 内的本地 PDF 定向检索；外部来源族没有本阶段
+        # 已验证的单调用适配器时显式拒绝，不退回开放式 RagQA/tool loop。
+        if (gap.allowed_source_kinds != ("local_pdf",)
+                or not scope.source_policy.local_pdf
+                or rag_qa is None or not callable(getattr(rag_qa, "retrieve", None))):
+            return {"status": "unsupported", "calls_used": 0}
+        query = build_gap_request(current_run, gap, "local_pdf")
+        if not query:
+            return {"status": "unavailable", "calls_used": 0}
+        retrieve = rag_qa.retrieve
+        # Scope already supplies a hard report filter; skip secondary priority retrieval so one gap iteration
+        # performs one bounded local query rather than a second side query.
+        kwargs = {"scope": scope, "priority_report_id": None, "filters": filters}
+        try:
+            parameters = inspect.signature(retrieve).parameters.values()
+            accepts_kwargs = any(item.kind is inspect.Parameter.VAR_KEYWORD for item in parameters)
+            accepted_names = {item.name for item in parameters}
+            kwargs = {key: value for key, value in kwargs.items()
+                      if accepts_kwargs or key in accepted_names}
+            hits = retrieve(query, **kwargs)
+        except (TypeError, ValueError):
+            return {"status": "unavailable", "calls_used": 0}
+        if not isinstance(hits, (list, tuple)) or not hits:
+            return {"status": "no_result", "calls_used": 1}
+        bounded_hits = list(hits[:8])
+        citation_builder = getattr(rag_qa, "_build_citations", None)
+        if callable(citation_builder):
+            try:
+                citations = citation_builder(
+                    bounded_hits, "".join(f"[{index}]" for index in range(1, len(bounded_hits) + 1)), query,
+                )
+            except Exception:
+                citations = []
+        else:
+            citations = [
+                {"source": "pdf", "report_id": item.get("report_id", ""),
+                 "page": item.get("page"), "snippet": str(item.get("text") or item.get("document") or "")[:200]}
+                for item in bounded_hits if isinstance(item, Mapping)
+            ]
+        if not isinstance(citations, (list, tuple)):
+            citations = []
+        in_scope_citations = [item for item in citations if isinstance(item, Mapping)
+                              and (scope.mode == "whole_corpus" or item.get("report_id") in scope.report_ids)]
+        artifacts = normalizer.normalize_rag_citations(
+            in_scope_citations, analysis_dir=ANALYSIS_DIR, reports_dir=REPORTS_DIR,
+            jump_version=int(time.time() * 1000),
+        )
+        facts = tuple(fact for artifact in artifacts
+                      for fact in FactNormalizer().facts_from_pdf_evidence(artifact, scope))
+        conflicts = detect_conflicts([*merged_facts(current_run), *facts])
+        return {"artifacts": [item.to_dict() for item in artifacts],
+                "facts": [item.to_dict() for item in facts],
+                "conflicts": [item.to_dict() for item in conflicts], "calls_used": 1}
+
     return {"retrieve": retrieve_research, "normalize": normalize_research, "compare": compare_research,
-            "verify": verify_research, "answer": answer_research}
+            "verify": verify_research, "answer": answer_research, "gap_resolver": resolve_gap}
 
 
 def _chat_qa_or_degraded() -> RagQA:
@@ -3912,7 +3978,16 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 loop = asyncio.get_running_loop()
                 research_events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
                 stop_event = threading.Event()
-                agent = ResearchAgent(executor=ResearchExecutor(handlers), persist=persist_research)
+                gap_resolver = handlers.pop("gap_resolver", None)
+                loop_seconds = min(CHAT_RESEARCH_TIMEOUT_SECONDS,
+                                   run_control.remaining_seconds() if run_control is not None
+                                   else CHAT_RESEARCH_TIMEOUT_SECONDS)
+                executor = ResearchExecutor(
+                    handlers, gap_resolver=gap_resolver,
+                    loop_budget=_research_loop_budget(policy, scope, loop_seconds),
+                    source_budget=research_runtime.budget,
+                )
+                agent = ResearchAgent(executor=executor, persist=persist_research)
                 def emit_research(event: dict[str, Any]) -> None:
                     loop.call_soon_threadsafe(research_events.put_nowait, event)
                 research_task: asyncio.Task[Any] | None = None
@@ -4263,13 +4338,25 @@ async def resume_research_run(run_id: str, body: ResumeResearchRequest, request:
         research_runtime = _source_runtime_for_run(
             research_run.plan.scope, origin.policy, RagConfig.load(), use_mcp=bool(origin.policy.allowed_tools),
             source_mode="external_market",
+            initial_usage=({"total": research_run.source_usage.total,
+                            "market": research_run.source_usage.market,
+                            "web": research_run.source_usage.web}
+                           if research_run.source_usage is not None else None),
+            block_external_if_usage_unknown=research_run.source_usage is None,
         )
         handlers = _research_step_handlers(
             state, question=origin.question, history=origin.history, filters={}, tools=None,
             priority_report_id=None, scope=research_run.plan.scope, policy=origin.policy, run_id=run_id,
             source_runtime=research_runtime,
         )
-        agent = ResearchAgent(executor=ResearchExecutor(handlers),
+        gap_resolver = handlers.pop("gap_resolver", None)
+        executor = ResearchExecutor(
+            handlers, gap_resolver=gap_resolver,
+            loop_budget=_research_loop_budget(origin.policy, research_run.plan.scope,
+                                               CHAT_RESEARCH_TIMEOUT_SECONDS),
+            source_budget=research_runtime.budget,
+        )
+        agent = ResearchAgent(executor=executor,
                               persist=lambda saved: chat_store.save_research_run(body.session_id, saved))
         loop = asyncio.get_running_loop()
         events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()

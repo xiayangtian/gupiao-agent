@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+import math
 import re
 from typing import Any, Literal, Mapping
 from uuid import uuid4
@@ -26,7 +27,13 @@ _RESEARCH_CLAIM_KINDS = frozenset((
     "scenario_assumption", "unknown_or_unverified",
 ))
 _RESEARCH_CLAIM_STATUSES = frozenset(("supported", "partial", "unsupported", "unverified"))
+_RESEARCH_GAP_STATUSES = frozenset(("open", "authorized", "resolved", "blocked", "no_gain"))
+_RESEARCH_GAP_SOURCE_KINDS = frozenset(("local_pdf", "market_data", "web"))
+_RESEARCH_ITERATION_DECISIONS = frozenset(("started", "continue", "resolved", "no_gain", "duplicate", "blocked", "failed", "stopped"))
+_ITERATION_STOP_DECISIONS = frozenset(("no_gain", "duplicate", "blocked", "failed", "stopped"))
 _CLAIM_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,255}\Z")
+_REASON_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
+_REQUEST_HASH_RE = re.compile(r"[a-f0-9]{64}\Z")
 _FORBIDDEN_INTERNAL_KEYS = frozenset((
     "reasoning", "chain_of_thought", "prompt", "raw_arguments", "vector_distance",
 ))
@@ -262,6 +269,218 @@ class ResearchAnalysis:
 
 
 @dataclass(frozen=True)
+class ResearchGap:
+    id: str
+    claim_ids: tuple[str, ...]
+    reason_code: str
+    required: bool
+    allowed_source_kinds: tuple[str, ...]
+    acceptance: tuple[str, ...]
+    status: str = "open"
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        _identifier(self.id, "gap id")
+        if not isinstance(self.claim_ids, tuple):
+            raise ValueError("claim_ids must be a tuple")
+        _identifiers(self.claim_ids, "claim_ids")
+        if not isinstance(self.reason_code, str) or _REASON_CODE_RE.fullmatch(self.reason_code) is None:
+            raise ValueError("reason_code must be a stable code")
+        if not isinstance(self.required, bool):
+            raise ValueError("required must be a boolean")
+        if not isinstance(self.allowed_source_kinds, tuple):
+            raise ValueError("allowed_source_kinds must be a tuple")
+        source_kinds = _texts(self.allowed_source_kinds, "allowed_source_kinds")
+        if len(set(source_kinds)) != len(source_kinds):
+            raise ValueError("allowed_source_kinds must be unique")
+        if set(source_kinds) - _RESEARCH_GAP_SOURCE_KINDS:
+            raise ValueError("unsupported gap source kind")
+        if not isinstance(self.acceptance, tuple) or not self.acceptance:
+            raise ValueError("acceptance must be a non-empty tuple")
+        _texts(self.acceptance, "acceptance")
+        if self.status not in _RESEARCH_GAP_STATUSES:
+            raise ValueError("unsupported research gap status")
+        if isinstance(self.schema_version, bool) or not isinstance(self.schema_version, int) or self.schema_version != 1:
+            raise ValueError("unsupported research gap schema_version")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version, "id": self.id,
+            "claim_ids": list(self.claim_ids), "reason_code": self.reason_code,
+            "required": self.required, "allowed_source_kinds": list(self.allowed_source_kinds),
+            "acceptance": list(self.acceptance), "status": self.status,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ResearchGap":
+        if not isinstance(data, Mapping):
+            raise ValueError("research gap must be an object")
+        _reject_private_fields(data, "research gap")
+        _reject_unknown_fields(data, frozenset({
+            "schema_version", "id", "claim_ids", "reason_code", "required",
+            "allowed_source_kinds", "acceptance", "status",
+        }), "research gap")
+        return cls(
+            _identifier(data.get("id"), "gap id"),
+            _identifiers(data.get("claim_ids", []), "claim_ids"),
+            _text(data.get("reason_code"), "reason_code"),
+            data.get("required"),
+            _texts(data.get("allowed_source_kinds", []), "allowed_source_kinds"),
+            _texts(data.get("acceptance", []), "acceptance"),
+            _text(data.get("status", "open"), "gap status"),
+            data.get("schema_version", 1),
+        )
+
+
+@dataclass(frozen=True)
+class ResearchIteration:
+    number: int
+    gap_id: str
+    step_id: str
+    source_kind: str
+    request_hash: str
+    new_fact_ids: tuple[str, ...]
+    new_artifact_ids: tuple[str, ...]
+    calls_used: int
+    elapsed_seconds: float
+    decision: str
+    stop_reason: str = ""
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        if isinstance(self.number, bool) or not isinstance(self.number, int) or self.number < 1:
+            raise ValueError("number must be a positive integer")
+        _identifier(self.gap_id, "gap_id")
+        _identifier(self.step_id, "step_id")
+        if self.source_kind not in _RESEARCH_GAP_SOURCE_KINDS:
+            raise ValueError("unsupported research iteration source kind")
+        if not isinstance(self.request_hash, str) or _REQUEST_HASH_RE.fullmatch(self.request_hash) is None:
+            raise ValueError("request_hash must be a lowercase SHA-256 hex digest")
+        for name in ("new_fact_ids", "new_artifact_ids"):
+            values = getattr(self, name)
+            if not isinstance(values, tuple):
+                raise ValueError(f"{name} must be a tuple")
+            _identifiers(values, name)
+        if isinstance(self.calls_used, bool) or not isinstance(self.calls_used, int) or self.calls_used < 0:
+            raise ValueError("calls_used must be a non-negative integer")
+        if (isinstance(self.elapsed_seconds, bool)
+                or not isinstance(self.elapsed_seconds, (int, float))
+                or not math.isfinite(float(self.elapsed_seconds))
+                or self.elapsed_seconds < 0):
+            raise ValueError("elapsed_seconds must be a finite non-negative number")
+        object.__setattr__(self, "elapsed_seconds", float(self.elapsed_seconds))
+        if self.decision not in _RESEARCH_ITERATION_DECISIONS:
+            raise ValueError("unsupported research iteration decision")
+        if not isinstance(self.stop_reason, str):
+            raise ValueError("stop_reason must be a string")
+        if self.stop_reason and _REASON_CODE_RE.fullmatch(self.stop_reason) is None:
+            raise ValueError("stop_reason must be a stable code")
+        if self.decision in _ITERATION_STOP_DECISIONS and not self.stop_reason:
+            raise ValueError("stop_reason is required for a stopping decision")
+        if isinstance(self.schema_version, bool) or not isinstance(self.schema_version, int) or self.schema_version != 1:
+            raise ValueError("unsupported research iteration schema_version")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version, "number": self.number,
+            "gap_id": self.gap_id, "step_id": self.step_id,
+            "source_kind": self.source_kind, "request_hash": self.request_hash,
+            "new_fact_ids": list(self.new_fact_ids), "new_artifact_ids": list(self.new_artifact_ids),
+            "calls_used": self.calls_used, "elapsed_seconds": self.elapsed_seconds,
+            "decision": self.decision, "stop_reason": self.stop_reason,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ResearchIteration":
+        if not isinstance(data, Mapping):
+            raise ValueError("research iteration must be an object")
+        _reject_private_fields(data, "research iteration")
+        _reject_unknown_fields(data, frozenset({
+            "schema_version", "number", "gap_id", "step_id", "source_kind", "request_hash",
+            "new_fact_ids", "new_artifact_ids", "calls_used", "elapsed_seconds", "decision", "stop_reason",
+        }), "research iteration")
+        return cls(
+            data.get("number"), _identifier(data.get("gap_id"), "gap_id"),
+            _identifier(data.get("step_id"), "step_id"),
+            _text(data.get("source_kind"), "source_kind"),
+            _text(data.get("request_hash"), "request_hash"),
+            _identifiers(data.get("new_fact_ids", []), "new_fact_ids"),
+            _identifiers(data.get("new_artifact_ids", []), "new_artifact_ids"),
+            data.get("calls_used"), data.get("elapsed_seconds"),
+            _text(data.get("decision"), "decision"),
+            _text(data.get("stop_reason", ""), "stop_reason", empty=True),
+            data.get("schema_version", 1),
+        )
+
+
+@dataclass(frozen=True)
+class ResearchLoopBudgetState:
+    max_iterations: int
+    max_source_calls: int
+    max_elapsed_seconds: float
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        for name in ("max_iterations", "max_source_calls"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if (isinstance(self.max_elapsed_seconds, bool)
+                or not isinstance(self.max_elapsed_seconds, (int, float))
+                or not math.isfinite(float(self.max_elapsed_seconds))
+                or self.max_elapsed_seconds < 0):
+            raise ValueError("max_elapsed_seconds must be a finite non-negative number")
+        object.__setattr__(self, "max_elapsed_seconds", float(self.max_elapsed_seconds))
+        if isinstance(self.schema_version, bool) or not isinstance(self.schema_version, int) or self.schema_version != 1:
+            raise ValueError("unsupported loop budget schema_version")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"schema_version": self.schema_version, "max_iterations": self.max_iterations,
+                "max_source_calls": self.max_source_calls, "max_elapsed_seconds": self.max_elapsed_seconds}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ResearchLoopBudgetState":
+        if not isinstance(data, Mapping):
+            raise ValueError("loop budget state must be an object")
+        _reject_private_fields(data, "loop budget state")
+        _reject_unknown_fields(data, frozenset({"schema_version", "max_iterations", "max_source_calls",
+                                                "max_elapsed_seconds"}), "loop budget state")
+        return cls(data.get("max_iterations"), data.get("max_source_calls"),
+                   data.get("max_elapsed_seconds"), data.get("schema_version", 1))
+
+
+@dataclass(frozen=True)
+class ResearchSourceUsage:
+    total: int = 0
+    market: int = 0
+    web: int = 0
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        for name in ("total", "market", "web"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if self.market + self.web > self.total:
+            raise ValueError("source category usage cannot exceed total")
+        if isinstance(self.schema_version, bool) or not isinstance(self.schema_version, int) or self.schema_version != 1:
+            raise ValueError("unsupported source usage schema_version")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"schema_version": self.schema_version, "total": self.total,
+                "market": self.market, "web": self.web}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ResearchSourceUsage":
+        if not isinstance(data, Mapping):
+            raise ValueError("source usage must be an object")
+        _reject_private_fields(data, "source usage")
+        _reject_unknown_fields(data, frozenset({"schema_version", "total", "market", "web"}), "source usage")
+        return cls(data.get("total", 0), data.get("market", 0), data.get("web", 0),
+                   data.get("schema_version", 1))
+
+
+@dataclass(frozen=True)
 class ResearchStepRun:
     step_id: str
     status: ResearchStepStatus = "pending"
@@ -338,6 +557,11 @@ class ResearchRun:
     started_at: str = ""
     finished_at: str = ""
     resume_from_step_id: str = ""
+    loop_schema_version: int = 1
+    gaps: tuple[ResearchGap, ...] = ()
+    iterations: tuple[ResearchIteration, ...] = ()
+    loop_budget_state: ResearchLoopBudgetState | None = None
+    source_usage: ResearchSourceUsage | None = None
 
     def __post_init__(self) -> None:
         _text(self.id, "research run id")
@@ -345,9 +569,34 @@ class ResearchRun:
             raise ValueError("invalid research run")
         if not isinstance(self.step_runs, tuple) or not all(isinstance(run, ResearchStepRun) for run in self.step_runs):
             raise ValueError("step_runs must be a tuple of ResearchStepRun")
-        allowed = {step.id for step in self.plan.steps}
-        if any(run.step_id not in allowed for run in self.step_runs) or len({run.step_id for run in self.step_runs}) != len(self.step_runs):
-            raise ValueError("step runs must have unique plan step ids")
+        plan_step_ids = {step.id for step in self.plan.steps}
+        if len({run.step_id for run in self.step_runs}) != len(self.step_runs):
+            raise ValueError("step runs must have unique step ids")
+        if (isinstance(self.loop_schema_version, bool) or not isinstance(self.loop_schema_version, int)
+                or self.loop_schema_version != 1):
+            raise ValueError("unsupported research loop schema_version")
+        if not isinstance(self.gaps, tuple) or not all(isinstance(gap, ResearchGap) for gap in self.gaps):
+            raise ValueError("gaps must be a tuple of ResearchGap records")
+        gap_ids = [gap.id for gap in self.gaps]
+        if len(set(gap_ids)) != len(gap_ids):
+            raise ValueError("research run must have unique gap ids")
+        if not isinstance(self.iterations, tuple) or not all(isinstance(item, ResearchIteration) for item in self.iterations):
+            raise ValueError("iterations must be a tuple of ResearchIteration records")
+        iteration_numbers = [item.number for item in self.iterations]
+        if iteration_numbers != sorted(set(iteration_numbers)):
+            raise ValueError("research iteration numbers must be unique and ordered")
+        if any(item.gap_id not in set(gap_ids) for item in self.iterations):
+            raise ValueError("research iteration gap_id must reference a known gap")
+        for item in self.iterations:
+            if item.step_id not in plan_step_ids and item.step_id != f"gap_loop_step_{item.number}":
+                raise ValueError("research iteration step_id must reference a plan step or its generated gap step")
+        allowed_step_ids = plan_step_ids | {item.step_id for item in self.iterations}
+        if any(run.step_id not in allowed_step_ids for run in self.step_runs):
+            raise ValueError("step runs must reference a plan step or a recorded gap iteration")
+        if self.loop_budget_state is not None and not isinstance(self.loop_budget_state, ResearchLoopBudgetState):
+            raise ValueError("loop_budget_state must be a ResearchLoopBudgetState")
+        if self.source_usage is not None and not isinstance(self.source_usage, ResearchSourceUsage):
+            raise ValueError("source_usage must be ResearchSourceUsage or null")
         for name in ("started_at", "finished_at", "resume_from_step_id"):
             _text(getattr(self, name), name, empty=True)
         if self.status in _TERMINAL_RESUMABLE and not self.resume_from_step_id:
@@ -357,7 +606,7 @@ class ResearchRun:
 
     @classmethod
     def new(cls, plan: ResearchPlan, *, run_id: str | None = None) -> "ResearchRun":
-        return cls(run_id or uuid4().hex, plan)
+        return cls(run_id or uuid4().hex, plan, source_usage=ResearchSourceUsage())
 
     def _first_resume_step(self) -> str | None:
         runs = {item.step_id: item for item in self.step_runs}
@@ -416,28 +665,56 @@ class ResearchRun:
         return result
 
     def with_step_run(self, step_run: ResearchStepRun) -> "ResearchRun":
-        if step_run.step_id not in {step.id for step in self.plan.steps}:
-            raise ValueError("step run is outside plan")
+        allowed = {step.id for step in self.plan.steps} | {item.step_id for item in self.iterations}
+        if step_run.step_id not in allowed:
+            raise ValueError("step run is outside plan and recorded gap iterations")
         existing = {item.step_id: item for item in self.step_runs}
         prior = existing.get(step_run.step_id)
         if prior is not None and prior.status == "completed" and step_run != prior:
             raise ValueError("completed research step is immutable")
         existing[step_run.step_id] = step_run
-        ordered = tuple(existing[step.id] for step in self.plan.steps if step.id in existing)
-        return replace(self, step_runs=ordered)
+        plan_ids = {step.id for step in self.plan.steps}
+        ordered_plan = tuple(existing[step.id] for step in self.plan.steps if step.id in existing)
+        gap_steps = sorted((item for item in existing.values() if item.step_id not in plan_ids),
+                           key=lambda item: int(item.step_id.rsplit("_", 1)[-1]))
+        return replace(self, step_runs=ordered_plan + tuple(gap_steps))
 
     def to_dict(self) -> dict[str, Any]:
         return {"id": self.id, "plan": self.plan.to_dict(), "status": self.status,
                 "step_runs": [item.to_dict() for item in self.step_runs], "started_at": self.started_at,
-                "finished_at": self.finished_at, "resume_from_step_id": self.resume_from_step_id}
+                "finished_at": self.finished_at, "resume_from_step_id": self.resume_from_step_id,
+                "loop_schema_version": self.loop_schema_version,
+                "gaps": [gap.to_dict() for gap in self.gaps],
+                "iterations": [item.to_dict() for item in self.iterations],
+                "loop_budget_state": self.loop_budget_state.to_dict() if self.loop_budget_state else None,
+                "source_usage": self.source_usage.to_dict() if self.source_usage is not None else None}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "ResearchRun":
         if not isinstance(data, Mapping) or not isinstance(data.get("plan"), Mapping):
             raise ValueError("research run must contain a plan")
-        return cls(_text(data.get("id"), "research run id"), ResearchPlan.from_dict(data["plan"]),
-                   _text(data.get("status", "planned"), "research status"),
-                   tuple(ResearchStepRun.from_dict(item) for item in data.get("step_runs", [])),
-                   _text(data.get("started_at", ""), "started_at", empty=True),
-                   _text(data.get("finished_at", ""), "finished_at", empty=True),
-                   _text(data.get("resume_from_step_id", ""), "resume_from_step_id", empty=True))
+        gaps = data.get("gaps", [])
+        iterations = data.get("iterations", [])
+        budget_state = data.get("loop_budget_state")
+        source_usage = data.get("source_usage")
+        if not isinstance(gaps, (tuple, list)) or not isinstance(iterations, (tuple, list)):
+            raise ValueError("research gaps and iterations must be arrays")
+        if budget_state is not None and not isinstance(budget_state, Mapping):
+            raise ValueError("loop_budget_state must be an object")
+        if source_usage is not None and not isinstance(source_usage, Mapping):
+            raise ValueError("source_usage must be an object or null")
+        return cls(
+            id=_text(data.get("id"), "research run id"),
+            plan=ResearchPlan.from_dict(data["plan"]),
+            status=_text(data.get("status", "planned"), "research status"),
+            step_runs=tuple(ResearchStepRun.from_dict(item) for item in data.get("step_runs", [])),
+            started_at=_text(data.get("started_at", ""), "started_at", empty=True),
+            finished_at=_text(data.get("finished_at", ""), "finished_at", empty=True),
+            resume_from_step_id=_text(data.get("resume_from_step_id", ""), "resume_from_step_id", empty=True),
+            loop_schema_version=data.get("loop_schema_version", 1),
+            gaps=tuple(ResearchGap.from_dict(item) for item in gaps),
+            iterations=tuple(ResearchIteration.from_dict(item) for item in iterations),
+            loop_budget_state=(ResearchLoopBudgetState.from_dict(budget_state)
+                               if budget_state is not None else None),
+            source_usage=(ResearchSourceUsage.from_dict(source_usage) if source_usage is not None else None),
+        )

@@ -25,7 +25,9 @@ class SourceProjection:
 
 def build_source_runtime(*, scope: Scope, policy: object, cfg: object, use_mcp: bool,
                          source_mode: str, access: SourceAccess, control: object | None = None,
-                         daily_recap: bool = False) -> SourceRuntime:
+                         daily_recap: bool = False,
+                         initial_usage: Mapping[str, int] | None = None,
+                         block_external: bool = False) -> SourceRuntime:
     configured = getattr(cfg, "mcp_max_tool_calls", 1)
     if isinstance(configured, bool) or not isinstance(configured, int):
         configured = 1
@@ -48,7 +50,10 @@ def build_source_runtime(*, scope: Scope, policy: object, cfg: object, use_mcp: 
         if call.provider in {"mcp", "akshare"} and not use_mcp:
             return False
         return access.permits(call)
-    return SourceRuntime(scope, CallBudget(total, market, web), authorize, control=control)
+    if block_external:
+        initial_usage = {"total": total, "market": 0, "web": 0}
+    return SourceRuntime(scope, CallBudget(total, market, web, initial_usage=initial_usage),
+                         authorize, control=control)
 
 
 def execute_source(runtime: SourceRuntime, call: SourceCall, invoke, *, fetched_at: str) -> SourceResult:

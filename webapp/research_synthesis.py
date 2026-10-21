@@ -161,8 +161,10 @@ def build_synthesis_input(run: ResearchRun, *, question: str | None = None) -> R
         if step_run.status != "completed":
             continue
         plan_step = plan_steps.get(step_run.step_id)
-        if plan_step is None:
+        gap_iteration = next((item for item in run.iterations if item.step_id == step_run.step_id), None)
+        if plan_step is None and gap_iteration is None:
             continue
+        step_kind = plan_step.kind if plan_step is not None else "retrieve"
         artifacts: list[EvidenceArtifact] = []
         for artifact in _typed_items(step_run.artifacts, EvidenceArtifact.from_dict):
             if artifact_count >= MAX_SYNTHESIS_ARTIFACTS:
@@ -185,7 +187,7 @@ def build_synthesis_input(run: ResearchRun, *, question: str | None = None) -> R
         conflict_count += len(conflicts)
         projected.append(ResearchSynthesisStep(
             step_id=step_run.step_id,
-            kind=plan_step.kind,
+            kind=step_kind,
             artifacts=tuple(ResearchSynthesisArtifact(research_artifact_id(item), item) for item in artifacts),
             facts=tuple(facts),
             conflicts=tuple(conflicts),
@@ -204,9 +206,9 @@ def _fact_in_scope(fact: Fact, scope: Scope) -> bool:
         return False
     if fact.source_category == "local_pdf":
         referenced_reports = [
-            evidence_id.split("#p", 1)[0]
+            match.group(1)
             for evidence_id in fact.evidence_ids
-            if "#p" in evidence_id
+            if (match := re.fullmatch(r"(\d{6}:\d{4}-\d{2}-\d{2}:[^#]+)#p\d+", evidence_id))
         ]
         if not referenced_reports or any(report_id not in scope.report_ids for report_id in referenced_reports):
             return False
@@ -351,6 +353,7 @@ def synthesize_research_answer(
     synthesis_input: ResearchSynthesisInput,
     *,
     claim_verifier: Any | None = None,
+    allow_blocked_candidate: bool = False,
 ) -> ResearchSynthesisResult:
     """Generate a structured answer from bounded persisted evidence, then validate it."""
     if not isinstance(synthesis_input, ResearchSynthesisInput):
@@ -398,6 +401,6 @@ def synthesize_research_answer(
     verification_report = claim_verifier.verify(
         answer, synthesis_input.scope, facts, artifacts, conflicts,
     )
-    if verification_report.status == "blocked":
+    if verification_report.status == "blocked" and not allow_blocked_candidate:
         raise ValueError("研究综合未通过事实与数值校验")
     return ResearchSynthesisResult(answer, analysis, claim_validation, verification_report)

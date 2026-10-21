@@ -70,6 +70,7 @@ class ProviderFixture:
     prompt_characters: int = 0
     selected_depth: str | None = None
     depth_contract_passed: bool | None = None
+    research_synthesis_index: int = 0
     candidate_evidence_ids: set[str] = field(default_factory=set)
     ranked_evidence_ids: set[str] = field(default_factory=set)
     windowed_evidence_ids: set[str] = field(default_factory=set)
@@ -109,6 +110,7 @@ class RuntimeObservation:
     retrieval_diagnostics: Mapping[str, str] = field(default_factory=dict)
     selected_depth: str | None = None
     depth_contract_passed: bool | None = None
+    research_loop: Mapping[str, Any] = field(default_factory=dict)
 
 
 def _deny_network(*_args: Any, **_kwargs: Any) -> Any:
@@ -169,8 +171,17 @@ def load_corpus(path: Path | None = None) -> tuple[dict[str, Any], ...]:
 class _FixtureStore:
     """Deterministic in-memory vector-store stand-in that still honours Scope where-filters."""
 
-    def __init__(self, documents: Iterable[Mapping[str, Any]], fixture: ProviderFixture, *, unavailable: bool) -> None:
-        self._documents = tuple(dict(document) for document in documents)
+    def __init__(self, documents: Iterable[Mapping[str, Any]], fixture: ProviderFixture, *,
+                 unavailable: bool, gap_documents: Iterable[Mapping[str, Any]] | None = None) -> None:
+        def normalize(item: Mapping[str, Any]) -> dict[str, Any]:
+            document = dict(item)
+            document.setdefault("id", str(document.get("evidence_id") or document.get("report_id") or "fixture"))
+            document.setdefault("source", "pdf")
+            document.setdefault("section", "经营情况讨论")
+            return document
+        self._documents = tuple(normalize(document) for document in documents)
+        self._gap_documents = (None if gap_documents is None
+                               else tuple(normalize(document) for document in gap_documents))
         self._fixture = fixture
         self._unavailable = unavailable
 
@@ -181,7 +192,10 @@ class _FixtureStore:
         allowed: set[str] | None = None
         if isinstance(where, Mapping) and isinstance(where.get("report_id"), Mapping):
             allowed = {str(item) for item in where["report_id"].get("$in", ())}
-        hits = [dict(document) for document in self._documents
+        source_documents = (self._gap_documents
+                            if self._fixture.calls["retrieval"] > 1 and self._gap_documents is not None
+                            else self._documents)
+        hits = [dict(document) for document in source_documents
                 if allowed is None or document["report_id"] in allowed]
         self._fixture.candidate_evidence_ids.update(
             str(hit.get("evidence_id") or hit.get("id") or "") for hit in hits
@@ -190,6 +204,14 @@ class _FixtureStore:
 
     def list_report_ids(self) -> list[str]:
         return sorted({str(document["report_id"]) for document in self._documents})
+
+
+def _thaw_fixture(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _thaw_fixture(child) for key, child in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_thaw_fixture(child) for child in value]
+    return value
 
 
 class _FixtureAI:
@@ -204,11 +226,15 @@ class _FixtureAI:
         first = answers[0] if answers else {}
         self._answer = str(first.get("answer") or "固定离线替身回答。") if isinstance(first, Mapping) else "固定离线替身回答。"
         self._model = str(first.get("model") or "fixed-offline") if isinstance(first, Mapping) else "fixed-offline"
+        self._research_synthesis_index = 0
 
     def _plan_json(self) -> str:
+        custom = self._case.provider_fixture.get("research_plan")
+        if isinstance(custom, Mapping):
+            return json.dumps(_thaw_fixture(custom), ensure_ascii=False)
         spec = _INTENT_PLANS.get(self._case.expected_intent) or _PLANS[self._case.category]
         return json.dumps({
-            "objective": f"离线评测固定计划：{self._case.id}",
+            "objective": str(self._case.turns[-1]),
             "source_mode": spec["source_mode"],
             "steps": [{"id": step_id, "kind": kind, "required": True, "depends_on": list(depends)}
                       for step_id, kind, depends in spec["steps"]],
@@ -271,6 +297,55 @@ class _FixtureAI:
             "clarification_question": "",
         }, ensure_ascii=False)
 
+    def _research_synthesis_json(self, messages: Any) -> str:
+        input_payload: Mapping[str, Any] = {}
+        if isinstance(messages, (list, tuple)) and messages:
+            raw = messages[-1].get("content") if isinstance(messages[-1], Mapping) else ""
+            try:
+                parsed = json.loads(str(raw or ""))
+            except json.JSONDecodeError:
+                parsed = {}
+            if isinstance(parsed, Mapping):
+                input_payload = parsed
+        completed_steps = input_payload.get("completed_steps", input_payload.get("steps", ()))
+        artifact_ids = [str(item.get("id")) for step in completed_steps
+                        if isinstance(step, Mapping) for item in step.get("artifacts", ())
+                        if isinstance(item, Mapping) and item.get("id")]
+        fact_ids = [str(item.get("id")) for step in completed_steps
+                    if isinstance(step, Mapping) for item in step.get("facts", ())
+                    if isinstance(item, Mapping) and item.get("id")]
+        sequence = self._case.provider_fixture.get("research_synthesis") or ()
+        index = self._fixture.research_synthesis_index
+        self._fixture.research_synthesis_index += 1
+        if isinstance(sequence, (tuple, list)) and index < len(sequence):
+            template = _thaw_fixture(sequence[index])
+        else:
+            if fact_ids:
+                claim = {"id": "offline-supported-fact", "text": "范围内事实支持该结论。",
+                         "kind": "verified_fact", "fact_ids": ["$fact_first"],
+                         "artifact_ids": [], "assumptions": [], "status": "supported"}
+            elif artifact_ids:
+                claim = {"id": "offline-supported-artifact", "text": "范围内材料支持该研究判断。",
+                         "kind": "evidence_based_inference", "fact_ids": [],
+                         "artifact_ids": ["$artifact_first"], "assumptions": [], "status": "supported"}
+            else:
+                claim = {"id": "offline-unknown", "text": "当前材料不足以确认具体结论。",
+                         "kind": "unknown_or_unverified", "fact_ids": [], "artifact_ids": [],
+                         "assumptions": [], "status": "unverified"}
+            template = {"answer": "已根据范围内材料整理结论；具体数值以可核验事实为准。",
+                        "analysis": {"schema_version": 1, "claims": [claim],
+                                     "open_gaps": [], "summary": "固定离线结构化综合。"}}
+        serialized = json.dumps(template, ensure_ascii=False)
+        replacements = {
+            "$artifact_first": artifact_ids[0] if artifact_ids else "missing-artifact",
+            "$artifact_last": artifact_ids[-1] if artifact_ids else "missing-artifact",
+            "$fact_first": fact_ids[0] if fact_ids else "missing-fact",
+            "$fact_last": fact_ids[-1] if fact_ids else "missing-fact",
+        }
+        for placeholder, value in replacements.items():
+            serialized = serialized.replace(placeholder, value)
+        return serialized
+
     def _record_prompt(self, messages: Any, system: Any, tools: Any = None) -> None:
         total = len(str(system or ""))
         if isinstance(messages, (list, tuple)):
@@ -311,7 +386,12 @@ class _FixtureAI:
         self._fixture.record_attempt("model")
         self._record_prompt(messages, system)
         if isinstance(response_format, Mapping) and response_format.get("type") == "json_object":
-            content = self._intent_json(messages) if "需求分析器" in str(system or "") else self._plan_json()
+            if "需求分析器" in str(system or ""):
+                content = self._intent_json(messages)
+            elif "金融研究综合器" in str(system or ""):
+                content = self._research_synthesis_json(messages)
+            else:
+                content = self._plan_json()
             return {"content": content}
         return {"content": self._answer}
 
@@ -459,7 +539,10 @@ class OfflineChatHarness:
     def _install(self, stack: ExitStack, server: Any) -> None:
         from financial_report_fetcher.rag.qa import RagQA
 
-        store = _FixtureStore(self._corpus, self.fixture, unavailable=self._retrieval_unavailable())
+        initial_documents = self.case.provider_fixture.get("retrieval_override", self._corpus)
+        gap_documents = self.case.provider_fixture.get("gap_retrieval")
+        store = _FixtureStore(initial_documents, self.fixture,
+                              unavailable=self._retrieval_unavailable(), gap_documents=gap_documents)
         ai = _FixtureAI(self.case, self.fixture)
         rag_qa = RagQA(store, ai, top_k=8, company_code_resolver=lambda _text: None,
                        context_window_strategy=self.context_window_strategy,
@@ -622,6 +705,24 @@ def _drive(case: RuntimeCase, app: FastAPI, fixture: ProviderFixture) -> Runtime
         raise AssertionError("terminal AnswerRun was not persisted in ChatStore")
     if durable_run.get("status") != status:
         raise AssertionError("terminal SSE status does not match the persisted AnswerRun")
+    research_loop: dict[str, Any] = {
+        "iterations": 0, "source_calls": 0, "new_facts": 0,
+        "new_artifacts": 0, "decision": "none", "stop_reason": "",
+    }
+    research_run_id = durable_run.get("research_run_id")
+    research_run = (server.chat_store.get_research_run(session_id, research_run_id)
+                    if isinstance(research_run_id, str) and research_run_id else None)
+    if research_run is not None:
+        iterations = research_run.iterations
+        latest = iterations[-1] if iterations else None
+        research_loop = {
+            "iterations": len(iterations),
+            "source_calls": sum(item.calls_used for item in iterations),
+            "new_facts": sum(len(item.new_fact_ids) for item in iterations),
+            "new_artifacts": sum(len(item.new_artifact_ids) for item in iterations),
+            "decision": latest.decision if latest is not None else "none",
+            "stop_reason": latest.stop_reason if latest is not None else "",
+        }
     from webapp.chat_retrieval_window import diagnose_retrieval
 
     return RuntimeObservation(
@@ -637,6 +738,7 @@ def _drive(case: RuntimeCase, app: FastAPI, fixture: ProviderFixture) -> Runtime
         prompt_measure="character_estimate",
         selected_depth=fixture.selected_depth,
         depth_contract_passed=fixture.depth_contract_passed,
+        research_loop=research_loop,
         retrieval_diagnostics={
             claim.evidence_id: diagnose_retrieval(
                 claim.evidence_id,

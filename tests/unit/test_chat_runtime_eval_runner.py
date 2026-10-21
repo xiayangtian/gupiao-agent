@@ -257,6 +257,44 @@ def test_depth_baseline_cases_select_contract_without_leaking_prompt(tmp_path, c
         assert "归因为销量或价格变化" not in observation.answer
 
 
+def test_offline_research_gap_loop_closes_with_new_scoped_evidence(tmp_path):
+    from webapp import server
+
+    case = _case("gap-loop-closes")
+    observation = OfflineChatHarness(case, workspace=tmp_path / case.id).run(server.app)
+
+    assert observation.persisted_status == "completed"
+    assert observation.call_attempts["retrieval"] == 2
+    assert observation.research_loop == {
+        "iterations": 1, "source_calls": 1, "new_facts": 1, "new_artifacts": 1,
+        "decision": "resolved", "stop_reason": "",
+    }
+    assert any(float(fact.get("value", 0)) == 999 for fact in observation.facts)
+    from webapp.chat_runtime_eval_report import score
+    assert "research_loop_contract_mismatch" not in score(case, observation).blocking_codes
+
+
+@pytest.mark.parametrize("case_id", [
+    "gap-loop-no-provider-result", "gap-loop-repeated-result", "gap-loop-unresolved-conflict",
+])
+def test_offline_research_gap_loop_scores_no_gain_and_unresolved_conflict(tmp_path, case_id):
+    from webapp import server
+    from webapp.chat_runtime_eval_report import score
+
+    case = _case(case_id)
+    observation = OfflineChatHarness(case, workspace=tmp_path / case.id).run(server.app)
+    case_score = score(case, observation)
+
+    assert observation.persisted_status == "partial"
+    assert "research_loop_contract_mismatch" not in case_score.blocking_codes
+    assert observation.research_loop == dict(case.expected_research_loop)
+    if case_id == "gap-loop-unresolved-conflict":
+        assert observation.research_loop["iterations"] == 0
+    else:
+        assert observation.research_loop["decision"] == "no_gain"
+        assert observation.call_attempts["retrieval"] == 2
+
+
 def test_offline_harness_reports_only_selected_answer_depth_and_contract_status(tmp_path):
     from dataclasses import replace
     from webapp import server

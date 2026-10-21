@@ -110,6 +110,21 @@ def test_answer_depth_mismatch_and_contract_failure_are_blocking():
     assert result.depth_contract_passed is False
 
 
+def test_expected_research_loop_metrics_are_blocking_and_reported():
+    case = _case("gap-loop-closes")
+    observed = _observation(research_loop={
+        "iterations": 1, "source_calls": 0, "new_facts": 0, "new_artifacts": 1,
+        "decision": "no_gain", "stop_reason": "no_gain",
+    })
+
+    result = score(case, observed)
+    payload = build_report("s", "c", "rev", [result], elapsed_seconds=0.1, clock="2026-10-21")
+
+    assert "research_loop_contract_mismatch" in result.blocking_codes
+    assert payload["cases"][0]["research_loop"]["new_facts"] == 0
+    assert '"prompt":' not in json.dumps(payload, ensure_ascii=False)
+
+
 def test_no_expected_claims_reports_not_applicable_support():
     case = _case("general-knowledge")
     result = score(case, _observation(call_attempts={"model": 1}))

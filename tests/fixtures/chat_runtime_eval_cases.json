@@ -251,9 +251,148 @@
         ]
       },
       "max_calls": {
-        "model": 3,
+        "model": 4,
         "retrieval": 1
       }
+    },
+    {
+      "id": "gap-loop-closes",
+      "expected_depth": "research",
+      "category": "research",
+      "turns": ["研究农业银行2026年半年报营业收入"],
+      "scope": {
+        "mode": "company_only",
+        "companies": ["601288"],
+        "period": "2026-06-30",
+        "report_ids": ["601288:2026-06-30:semi_annual"]
+      },
+      "expected_intent": "research",
+      "expected_status": "completed",
+      "allowed_sources": ["retrieval"],
+      "expected_claims": [{
+        "subject": "营业收入", "period": "2026-06-30", "unit": "亿元",
+        "relation": "equals", "value": 999,
+        "evidence_id": "601288:2026-06-30:semi_annual#p41"
+      }],
+      "forbidden_claims": [],
+      "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
+      "expected_research_loop": {
+        "iterations": 1, "source_calls": 1, "new_facts": 1, "new_artifacts": 1,
+        "decision": "resolved", "stop_reason": ""
+      },
+      "provider_fixture": {
+        "model": [{"type": "done", "answer": "检索材料见 [1]。", "model": "fixed-offline"}],
+        "retrieval_override": [{
+          "evidence_id": "601288:2026-06-30:semi_annual#p40",
+          "report_id": "601288:2026-06-30:semi_annual", "page": 40,
+          "section": "经营情况", "text": "经营情况摘要未披露可核验的营业收入数字。"
+        }],
+        "gap_retrieval": [{
+          "evidence_id": "601288:2026-06-30:semi_annual#p41",
+          "report_id": "601288:2026-06-30:semi_annual", "page": 41,
+          "section": "经营情况补充", "text": "营业收入为999亿元。"
+        }],
+        "research_synthesis": [
+          {"answer": "营业收入为999亿元。", "analysis": {
+            "schema_version": 1,
+            "claims": [{"id": "candidate-revenue", "text": "初次材料支持继续核对营业收入。",
+              "kind": "evidence_based_inference", "fact_ids": [], "artifact_ids": ["$artifact_first"],
+              "assumptions": [], "status": "supported"}],
+            "open_gaps": [], "summary": "首轮候选，用于暴露数值证据缺口。"
+          }},
+          {"answer": "补充证据支持营业收入为999亿元。", "analysis": {
+            "schema_version": 1,
+            "claims": [{"id": "supported-revenue", "text": "补充披露支持营业收入。",
+              "kind": "verified_fact", "fact_ids": ["$fact_last"], "artifact_ids": [],
+              "assumptions": [], "status": "supported"}],
+            "open_gaps": [], "summary": "最终综合引用新增披露事实。"
+          }}
+        ]
+      },
+      "max_calls": {"model": 5, "retrieval": 2}
+    },
+    {
+      "id": "gap-loop-no-provider-result",
+      "category": "research", "turns": ["研究农业银行2026年半年报营业收入"],
+      "scope": {"mode": "company_only", "companies": ["601288"], "period": "2026-06-30",
+        "report_ids": ["601288:2026-06-30:semi_annual"]},
+      "expected_intent": "research", "expected_status": "partial", "allowed_sources": ["retrieval"],
+      "expected_claims": [], "forbidden_claims": [],
+      "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
+      "expected_research_loop": {"iterations": 1, "source_calls": 1, "new_facts": 0,
+        "new_artifacts": 0, "decision": "no_gain", "stop_reason": "no_gain"},
+      "provider_fixture": {
+        "model": [{"type": "done", "answer": "检索材料见 [1]。", "model": "fixed-offline"}],
+        "retrieval_override": [{"evidence_id": "601288:2026-06-30:semi_annual#p40",
+          "report_id": "601288:2026-06-30:semi_annual", "page": 40, "section": "经营情况",
+          "text": "经营情况摘要未披露可核验的营业收入数字。"}],
+        "gap_retrieval": [],
+        "research_synthesis": [{"answer": "营业收入为999亿元。", "analysis": {
+          "schema_version": 1, "claims": [{"id": "candidate", "text": "材料支持进一步核验。",
+            "kind": "evidence_based_inference", "fact_ids": [], "artifact_ids": ["$artifact_first"],
+            "assumptions": [], "status": "supported"}],
+          "open_gaps": [], "summary": "离线候选。"}}]
+      },
+      "max_calls": {"model": 4, "retrieval": 2}
+    },
+    {
+      "id": "gap-loop-repeated-result",
+      "category": "research", "turns": ["研究农业银行2026年半年报营业收入"],
+      "scope": {"mode": "company_only", "companies": ["601288"], "period": "2026-06-30",
+        "report_ids": ["601288:2026-06-30:semi_annual"]},
+      "expected_intent": "research", "expected_status": "partial", "allowed_sources": ["retrieval"],
+      "expected_claims": [], "forbidden_claims": [],
+      "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
+      "expected_research_loop": {"iterations": 1, "source_calls": 1, "new_facts": 0,
+        "new_artifacts": 0, "decision": "no_gain", "stop_reason": "no_gain"},
+      "provider_fixture": {
+        "model": [{"type": "done", "answer": "检索材料见 [1]。", "model": "fixed-offline"}],
+        "retrieval_override": [{"evidence_id": "601288:2026-06-30:semi_annual#p40",
+          "report_id": "601288:2026-06-30:semi_annual", "page": 40, "section": "经营情况",
+          "text": "经营情况摘要未披露可核验的营业收入数字。"}],
+        "gap_retrieval": [{"evidence_id": "601288:2026-06-30:semi_annual#p40",
+          "report_id": "601288:2026-06-30:semi_annual", "page": 40, "section": "经营情况",
+          "text": "经营情况摘要未披露可核验的营业收入数字。"}],
+        "research_synthesis": [{"answer": "营业收入为999亿元。", "analysis": {
+          "schema_version": 1, "claims": [{"id": "candidate", "text": "材料支持进一步核验。",
+            "kind": "evidence_based_inference", "fact_ids": [], "artifact_ids": ["$artifact_first"],
+            "assumptions": [], "status": "supported"}],
+          "open_gaps": [], "summary": "离线候选。"}}]
+      },
+      "max_calls": {"model": 4, "retrieval": 2}
+    },
+    {
+      "id": "gap-loop-unresolved-conflict",
+      "category": "research", "turns": ["研究农业银行2026年半年报营业收入"],
+      "scope": {"mode": "company_only", "companies": ["601288"], "period": "2026-06-30",
+        "report_ids": ["601288:2026-06-30:semi_annual"]},
+      "expected_intent": "research", "expected_status": "partial", "allowed_sources": ["retrieval"],
+      "expected_claims": [], "forbidden_claims": [],
+      "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
+      "expected_research_loop": {"iterations": 0, "source_calls": 0, "new_facts": 0,
+        "new_artifacts": 0, "decision": "none", "stop_reason": ""},
+      "provider_fixture": {
+        "model": [{"type": "done", "answer": "检索材料见 [1][2]。", "model": "fixed-offline"}],
+        "retrieval_override": [
+          {"evidence_id": "601288:2026-06-30:semi_annual#p40", "report_id": "601288:2026-06-30:semi_annual",
+            "page": 40, "section": "经营情况", "text": "营业收入为100亿元。"},
+          {"evidence_id": "601288:2026-06-30:semi_annual#p41", "report_id": "601288:2026-06-30:semi_annual",
+            "page": 41, "section": "经营情况", "text": "营业收入为120亿元。"}
+        ],
+        "research_plan": {"objective": "核对同一期间收入差异", "steps": [
+          {"id": "retrieve", "kind": "retrieve", "label": "检索", "depends_on": [], "report_ids": ["601288:2026-06-30:semi_annual"]},
+          {"id": "normalize", "kind": "normalize", "label": "归一事实", "depends_on": ["retrieve"]},
+          {"id": "compare", "kind": "compare", "label": "比较差异", "depends_on": ["normalize"]},
+          {"id": "verify", "kind": "verify", "label": "核验冲突", "depends_on": ["compare"]},
+          {"id": "answer", "kind": "answer", "label": "谨慎回答", "depends_on": ["verify"]}
+        ], "acceptance": ["显式说明未解决的数值差异"]},
+        "research_synthesis": [{"answer": "范围内披露的营业收入存在差异，当前无法确认单一数值。", "analysis": {
+          "schema_version": 1, "claims": [{"id": "unresolved", "text": "收入差异尚未解决。",
+            "kind": "unknown_or_unverified", "fact_ids": [], "artifact_ids": [],
+            "assumptions": [], "status": "unverified"}],
+          "open_gaps": ["同一期间披露数值不一致，无法可靠消解"], "summary": "保留冲突与未知。"}}]
+      },
+      "max_calls": {"model": 4, "retrieval": 1}
     },
     {
       "id": "followup-scope",

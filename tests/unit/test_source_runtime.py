@@ -13,6 +13,20 @@ def test_budget_counts_physical_attempts_and_keeps_local_free():
     assert budget.snapshot() == {"total": 4, "market": 4, "web": 0}
 
 
+def test_call_budget_seeds_persisted_usage_and_never_reopens_exhausted_capacity():
+    from webapp.source_runtime import CallBudget
+
+    budget = CallBudget(3, 2, 2, initial_usage={"total": 2, "market": 1, "web": 1})
+    assert budget.snapshot() == {"total": 2, "market": 1, "web": 1}
+    assert budget.reserve("market")
+    assert not budget.reserve("web")
+    assert budget.snapshot() == {"total": 3, "market": 2, "web": 1}
+
+    already_exhausted = CallBudget(1, 1, 1, initial_usage={"total": 2, "market": 2, "web": 0})
+    assert not already_exhausted.reserve("market")
+    assert already_exhausted.snapshot() == {"total": 2, "market": 2, "web": 0}
+
+
 def test_duplicate_success_invokes_provider_once():
     from webapp.chat_models import Scope
     from webapp.source_runtime import CallBudget, SourceCall, SourceResult, SourceRuntime

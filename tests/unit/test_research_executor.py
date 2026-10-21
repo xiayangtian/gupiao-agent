@@ -1,8 +1,9 @@
 from threading import Event
+import json
 import time
 
-from webapp.chat_models import Scope
-from webapp.research_executor import ResearchExecutor
+from webapp.chat_models import Fact, Scope, VerificationIssue, VerificationReport
+from webapp.research_executor import ResearchExecutor, ResearchLoopBudget
 from webapp.research_models import ResearchAnalysis, ResearchClaim, ResearchPlan, ResearchRun, ResearchStep, ResearchStepRun
 
 
@@ -35,6 +36,272 @@ def test_executor_persists_structured_analysis_with_completed_answer_step():
     assert answer_run.status == "completed"
     assert answer_run.analysis == analysis
     assert result.status == "verifying"
+
+
+def test_answer_gap_loop_persists_attempt_before_call_and_resynthesizes_with_new_fact():
+    scope = Scope.company_only("601288", "农业银行", ["601288:2024-12-31:annual"])
+    plan = ResearchPlan("研究", scope, (
+        ResearchStep("get", "retrieve", "取证"),
+        ResearchStep("answer", "answer", "综合", ("get",)),
+    ), ("核对已披露指标",))
+    blocked = VerificationReport("blocked", (VerificationIssue(
+        "unsupported_numeric_claim", "error", "缺少支持", fact_ids=("fact_missing",),
+    ),))
+    passed = VerificationReport("passed")
+    fact = Fact("营业收入", 100.0, "元", "2024", "annual", "company", "601288",
+                "pdf", ("evidence-1",), verification="verified", source_category="local_pdf")
+    persisted = []
+    answer_calls = []
+    resolver_calls = []
+
+    def answer(_step, run):
+        answer_calls.append(run)
+        if len(answer_calls) == 1:
+            return {"answer": "候选", "verification": blocked.to_dict()}
+        gap_step = next(item for item in run.step_runs if item.step_id.startswith("gap_loop_step_"))
+        assert gap_step.facts
+        return {"answer": "最终答案", "verification": passed.to_dict()}
+
+    def resolve(gap, run):
+        resolver_calls.append(gap)
+        saved = persisted[-1]
+        assert saved.iterations[-1].decision == "started"
+        assert next(item for item in saved.step_runs if item.step_id == "gap_loop_step_1").status == "running"
+        assert gap.allowed_source_kinds == ("local_pdf",)
+        return {"facts": [fact.to_dict()], "calls_used": 1}
+
+    executor = ResearchExecutor(
+        {"retrieve": lambda *_: {}, "answer": answer}, persist=persisted.append,
+        gap_resolver=resolve, loop_budget=ResearchLoopBudget(2, 2, 30),
+    )
+    run = executor.execute(ResearchRun.new(plan), stop_event=Event(), emit=lambda _: None)
+
+    assert run.status == "verifying"
+    assert len(answer_calls) == 2
+    assert len(resolver_calls) == 1
+    assert run.result_of_kind("answer") == "最终答案"
+    assert run.iterations[0].decision == "resolved"
+    assert run.iterations[0].new_fact_ids == (fact.id,)
+    assert next(item for item in run.step_runs if item.step_id == "gap_loop_step_1").status == "completed"
+
+
+def test_gap_loop_stops_without_resynthesis_when_result_has_no_new_evidence():
+    scope = Scope.company_only("601288", "农业银行", ["601288:2024-12-31:annual"])
+    plan = ResearchPlan("研究", scope, (
+        ResearchStep("get", "retrieve", "取证"),
+        ResearchStep("answer", "answer", "综合", ("get",)),
+    ), ("核对",))
+    blocked = VerificationReport("blocked", (VerificationIssue(
+        "unsupported_numeric_claim", "error", "缺少支持", fact_ids=("fact_missing",),
+    ),))
+    answer_calls = []
+    executor = ResearchExecutor(
+        {"retrieve": lambda *_: {}, "answer": lambda *_: answer_calls.append(True) or {
+            "answer": "受限答案", "verification": blocked.to_dict(),
+        }},
+        gap_resolver=lambda *_: {"facts": [], "artifacts": [], "calls_used": 1},
+        loop_budget=ResearchLoopBudget(2, 2, 30),
+    )
+
+    run = executor.execute(ResearchRun.new(plan), stop_event=Event(), emit=lambda _: None)
+
+    assert len(answer_calls) == 1
+    assert run.iterations[0].decision == "no_gain"
+    assert run.iterations[0].stop_reason == "no_gain"
+
+
+def test_gap_loop_honors_zero_budget_without_calling_resolver():
+    scope = Scope.company_only("601288", "农业银行", ["601288:2024-12-31:annual"])
+    plan = ResearchPlan("研究", scope, (
+        ResearchStep("get", "retrieve", "取证"),
+        ResearchStep("answer", "answer", "综合", ("get",)),
+    ), ("核对",))
+    blocked = VerificationReport("blocked", (VerificationIssue(
+        "unsupported_numeric_claim", "error", "缺少支持", fact_ids=("fact_missing",),
+    ),))
+    calls = []
+    executor = ResearchExecutor(
+        {"retrieve": lambda *_: {}, "answer": lambda *_: {
+            "answer": "受限答案", "verification": blocked.to_dict(),
+        }}, gap_resolver=lambda *_: calls.append(True) or {},
+        loop_budget=ResearchLoopBudget(0, 0, 0),
+    )
+
+    run = executor.execute(ResearchRun.new(plan), stop_event=Event(), emit=lambda _: None)
+
+    assert calls == []
+    assert run.loop_budget_state.max_iterations == 0
+    assert run.gaps[0].status == "blocked"
+
+
+def test_gap_loop_deadline_expiry_stops_before_dispatch():
+    scope = Scope.company_only("601288", "农业银行", ["601288:2024-12-31:annual"])
+    plan = ResearchPlan("研究", scope, (
+        ResearchStep("get", "retrieve", "取证"),
+        ResearchStep("answer", "answer", "综合", ("get",)),
+    ), ("核对",))
+    blocked = VerificationReport("blocked", (VerificationIssue(
+        "unsupported_numeric_claim", "error", "缺少支持", fact_ids=("fact_missing",),
+    ),))
+    resolver_calls = []
+    executor = ResearchExecutor(
+        {"retrieve": lambda *_: {}, "answer": lambda *_: {
+            "answer": "受限答案", "verification": blocked.to_dict(),
+        }}, gap_resolver=lambda *_: resolver_calls.append(True) or {},
+        loop_budget=ResearchLoopBudget(1, 0, 0),
+    )
+
+    run = executor.execute(ResearchRun.new(plan), stop_event=Event(), emit=lambda _: None)
+
+    assert resolver_calls == []
+    assert run.iterations[0].decision == "blocked"
+    assert run.iterations[0].stop_reason == "budget_exhausted"
+
+
+def test_gap_loop_resume_seeds_usage_and_never_replays_completed_request():
+    from webapp.source_runtime import CallBudget
+
+    scope = Scope.company_only("601288", "农业银行", ["601288:2024-12-31:annual"])
+    plan = ResearchPlan("研究", scope, (
+        ResearchStep("get", "retrieve", "取证"),
+        ResearchStep("answer", "answer", "综合", ("get",)),
+    ), ("核对",))
+    blocked = VerificationReport("blocked", (VerificationIssue(
+        "unsupported_numeric_claim", "error", "缺少支持", fact_ids=("fact_missing",),
+    ),))
+    passed = VerificationReport("passed")
+    fact = Fact("营业收入", 100.0, "元", "2024", "annual", "company", "601288",
+                "pdf", ("evidence-1",), verification="verified", source_category="local_pdf")
+    stop = Event()
+    answer_calls = []
+    resolver_calls = []
+    first_budget = CallBudget(1, 1, 1)
+
+    def answer(_step, run):
+        answer_calls.append(run)
+        return {"answer": "候选", "verification": blocked.to_dict()} if len(answer_calls) == 1 else {
+            "answer": "补证后答案", "verification": passed.to_dict(),
+        }
+
+    def resolve(_gap, _run):
+        resolver_calls.append(True)
+        assert first_budget.reserve("web")
+        stop.set()
+        return {"facts": [fact.to_dict()]}
+
+    first = ResearchExecutor(
+        {"retrieve": lambda *_: {}, "answer": answer}, gap_resolver=resolve,
+        loop_budget=ResearchLoopBudget(2, 1, 30), source_budget=first_budget,
+    ).execute(ResearchRun.new(plan), stop_event=stop, emit=lambda _: None)
+
+    assert first.status == "stopped"
+    assert first.source_usage.total == 1
+    assert first.iterations[0].calls_used == 1
+    resumed_budget = CallBudget(1, 1, 1, initial_usage={
+        "total": first.source_usage.total, "market": first.source_usage.market,
+        "web": first.source_usage.web,
+    })
+    resumed = ResearchExecutor(
+        {"retrieve": lambda *_: (_ for _ in ()).throw(AssertionError("retrieval replayed")),
+         "answer": answer},
+        gap_resolver=lambda *_: resolver_calls.append(True) or {},
+        loop_budget=ResearchLoopBudget(2, 1, 30), source_budget=resumed_budget,
+    ).resume(first, stop_event=Event(), emit=lambda _: None)
+
+    assert resumed.status == "verifying"
+    assert resolver_calls == [True]
+    assert resumed.source_usage.total == 1
+    assert resumed.iterations[0].decision == "resolved"
+    assert resumed.gaps[0].status == "resolved"
+
+
+def test_interrupted_started_gap_identity_is_not_replayed():
+    from webapp.research_gaps import identify_research_gaps
+    from webapp.research_models import ResearchGap, ResearchIteration
+
+    scope = Scope.company_only("601288", "农业银行", ["601288:2024-12-31:annual"])
+    plan = ResearchPlan("研究", scope, (
+        ResearchStep("get", "retrieve", "取证"),
+        ResearchStep("answer", "answer", "综合", ("get",)),
+    ), ("核对",))
+    blocked = VerificationReport("blocked", (VerificationIssue(
+        "unsupported_numeric_claim", "error", "缺少支持", fact_ids=("fact_missing",),
+    ),))
+    base = ResearchRun.new(plan).with_step_run(ResearchStepRun("get", "completed"))
+    gap = identify_research_gaps(base, blocked)[0]
+    digest = ResearchExecutor._request_hash(base, gap, gap.allowed_source_kinds[0])
+    started = ResearchIteration(1, gap.id, "gap_loop_step_1", gap.allowed_source_kinds[0], digest,
+                                (), (), 0, 0.0, "started")
+    interrupted = ResearchRun(
+        "interrupted", plan, "stopped",
+        (ResearchStepRun("get", "completed"), ResearchStepRun("answer", "stopped"),
+         ResearchStepRun("gap_loop_step_1", "running")),
+        gaps=(gap,), iterations=(started,),
+    )
+    resolver_calls = []
+    resumed = ResearchExecutor(
+        {"answer": lambda *_: {"answer": "受限", "verification": blocked.to_dict()}},
+        gap_resolver=lambda *_: resolver_calls.append(True) or {},
+        loop_budget=ResearchLoopBudget(3, 3, 30),
+    ).resume(interrupted, stop_event=Event(), emit=lambda _: None)
+
+    assert resumed.status == "failed"
+    assert resolver_calls == []
+    assert resumed.iterations[0].decision == "stopped"
+    assert resumed.iterations[0].stop_reason == "interrupted_unknown_outcome"
+    assert next(item for item in resumed.step_runs if item.step_id == "gap_loop_step_1").status == "stopped"
+
+
+def test_gap_resolver_exception_is_sanitized_and_stops_the_loop():
+    scope = Scope.company_only("601288", "农业银行", ["601288:2024-12-31:annual"])
+    plan = ResearchPlan("研究", scope, (
+        ResearchStep("get", "retrieve", "取证"),
+        ResearchStep("answer", "answer", "综合", ("get",)),
+    ), ("核对",))
+    blocked = VerificationReport("blocked", (VerificationIssue(
+        "unsupported_numeric_claim", "error", "缺少支持", fact_ids=("fact_missing",),
+    ),))
+    run = ResearchExecutor(
+        {"retrieve": lambda *_: {}, "answer": lambda *_: {
+            "answer": "受限答案", "verification": blocked.to_dict(),
+        }},
+        gap_resolver=lambda *_: (_ for _ in ()).throw(RuntimeError("private provider details")),
+        loop_budget=ResearchLoopBudget(2, 2, 30),
+    ).execute(ResearchRun.new(plan), stop_event=Event(), emit=lambda _: None)
+
+    assert run.status == "failed"
+    assert run.iterations[0].decision == "failed"
+    assert run.iterations[0].stop_reason == "source_failed"
+    assert "private provider details" not in json.dumps(run.to_dict(), ensure_ascii=False)
+    assert next(item for item in run.step_runs if item.step_id == "gap_loop_step_1").error == "gap_resolution_failed"
+
+
+def test_unsupported_gap_source_is_blocked_without_alternate_handler():
+    from dataclasses import replace
+    from webapp.chat_models import SourcePolicy
+
+    scope = replace(Scope.company_only("601288", "农业银行", ["601288:2024-12-31:annual"]),
+                    source_policy=SourcePolicy(local_pdf=False, market_data=False, web=True))
+    plan = ResearchPlan("研究", scope, (
+        ResearchStep("get", "retrieve", "取证", tools=("web_search",)),
+        ResearchStep("answer", "answer", "综合", ("get",)),
+    ), ("核对",))
+    blocked = VerificationReport("blocked", (VerificationIssue(
+        "unsupported_numeric_claim", "error", "缺少支持", fact_ids=("fact_missing",),
+    ),))
+    calls = []
+    run = ResearchExecutor(
+        {"retrieve": lambda *_: {}, "answer": lambda *_: {
+            "answer": "受限答案", "verification": blocked.to_dict(),
+        }},
+        gap_resolver=lambda *_: calls.append(True) or {"status": "unsupported", "calls_used": 0},
+        loop_budget=ResearchLoopBudget(2, 2, 30),
+    ).execute(ResearchRun.new(plan), stop_event=Event(), emit=lambda _: None)
+
+    assert calls == [True]
+    assert run.iterations[0].decision == "blocked"
+    assert run.gaps[0].status == "blocked"
+    assert next(item for item in run.step_runs if item.step_id == "gap_loop_step_1").status == "skipped"
 
 
 def test_independent_retrieve_steps_run_before_normalize_dependency():

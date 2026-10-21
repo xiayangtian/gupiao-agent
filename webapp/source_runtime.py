@@ -154,12 +154,24 @@ class AnswerContext:
 class CallBudget:
     """Thread-safe application-call counter. Local retrieval is not an external call."""
 
-    def __init__(self, total: int, market: int, web: int) -> None:
+    def __init__(self, total: int, market: int, web: int, *,
+                 initial_usage: Mapping[str, int] | None = None) -> None:
         for name, value in (("total", total), ("market", market), ("web", web)):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} budget must be a non-negative integer")
         self._limits = {"total": total, "market": market, "web": web}
-        self._used = {"total": 0, "market": 0, "web": 0}
+        usage = dict(initial_usage or {})
+        if set(usage) - {"total", "market", "web"}:
+            raise ValueError("initial_usage contains an unknown counter")
+        for name in ("total", "market", "web"):
+            value = usage.get(name, 0)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"initial {name} usage must be a non-negative integer")
+        if usage.get("market", 0) + usage.get("web", 0) > usage.get("total", 0):
+            raise ValueError("initial category usage cannot exceed total")
+        # Values above today's configured limits mean the original run has already
+        # exhausted its allowance; preserve them so resume cannot reopen capacity.
+        self._used = {name: usage.get(name, 0) for name in ("total", "market", "web")}
         self._lock = Lock()
 
     def reserve(self, category: str) -> bool:
@@ -178,6 +190,9 @@ class CallBudget:
     def snapshot(self) -> dict[str, int]:
         with self._lock:
             return dict(self._used)
+
+    def limits(self) -> dict[str, int]:
+        return dict(self._limits)
 
 
 class SourceRuntime:

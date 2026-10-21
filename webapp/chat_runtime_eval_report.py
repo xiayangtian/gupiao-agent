@@ -45,6 +45,7 @@ class CaseScore:
     expected_depth: str | None = None
     selected_depth: str | None = None
     depth_contract_passed: bool | None = None
+    research_loop: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -132,6 +133,11 @@ def score(case: RuntimeCase, observed: Any) -> CaseScore:
             blocking.append("answer_depth_mismatch")
         if observed.depth_contract_passed is not True:
             blocking.append("answer_depth_contract_failed")
+    research_loop = dict(getattr(observed, "research_loop", {}))
+    if case.expected_research_loop is not None and any(
+        research_loop.get(key) != expected for key, expected in case.expected_research_loop.items()
+    ):
+        blocking.append("research_loop_contract_mismatch")
     review.extend(case.forbidden_claims)
 
     return CaseScore(
@@ -151,6 +157,7 @@ def score(case: RuntimeCase, observed: Any) -> CaseScore:
         expected_depth=case.expected_depth,
         selected_depth=getattr(observed, "selected_depth", None),
         depth_contract_passed=getattr(observed, "depth_contract_passed", None),
+        research_loop=research_loop,
     )
 
 

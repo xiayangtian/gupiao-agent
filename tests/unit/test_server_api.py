@@ -145,7 +145,7 @@ def _disconnect_after_first_delta(client, monkeypatch, payload, deltas):
     return _read_sse(client.post("/api/chat/stream", json=payload))
 
 
-def _fixture_synthesize_research_answer(_ai_client, synthesis_input):
+def _fixture_synthesize_research_answer(_ai_client, synthesis_input, *, allow_blocked_candidate=False):
     """离线结构化综合替身：只读取冻结输入并引用其中的事实/来源 id。"""
     from webapp.chat_models import EvidenceArtifact, Fact, VerificationReport
     from webapp.research_models import ResearchAnalysis, ResearchClaim
@@ -5048,6 +5048,101 @@ def test_research_retrieve_persists_evidence_and_answer_step_synthesizes(client,
     assert qa.synthesis_contexts[0][2] == scope
     assert any("经营现金流同比改善" in hit["text"] for hit in qa.synthesis_contexts[0][1].retrieval_hits)
     assert "EARLY_ANSWER_MUST_NOT_SURFACE" not in synthesized["answer"]
+
+
+def test_local_pdf_gap_iteration_cap_does_not_grant_external_tool_budget():
+    from dataclasses import replace
+    from webapp.chat_models import Scope, SourcePolicy, ToolPolicy
+
+    policy = ToolPolicy("research_task", allowed_tools=(), max_calls=0, max_rounds=0)
+    local_scope = replace(Scope.company_only("601288", "农业银行", ["601288:2026-06-30:semi_annual"]),
+                         source_policy=SourcePolicy(local_pdf=True, market_data=False, web=False))
+    no_local_scope = replace(local_scope, source_policy=SourcePolicy(local_pdf=False, market_data=False, web=False))
+
+    local_budget = server._research_loop_budget(policy, local_scope, 20)
+    restricted_budget = server._research_loop_budget(policy, no_local_scope, 20)
+
+    assert local_budget.max_iterations == 1
+    assert local_budget.max_source_calls == 0
+    assert restricted_budget.max_iterations == 0
+
+
+def test_research_gap_resolver_uses_only_scoped_local_pdf_retrieval(client, env, monkeypatch):
+    from dataclasses import replace
+    from webapp.chat_models import EvidenceArtifact, Scope, SourcePolicy, ToolPolicy
+    from webapp.research_models import ResearchGap, ResearchPlan, ResearchRun, ResearchStep
+
+    report_id = "601288:2026-06-30:semi_annual"
+    scope = replace(
+        Scope.company_only("601288", "农业银行", [report_id]),
+        source_policy=SourcePolicy(local_pdf=True, market_data=False, web=False),
+    )
+    artifact = EvidenceArtifact.pdf(report_id, "annual.pdf", 40, "经营活动现金流披露。")
+    calls = []
+
+    class ScopedRag:
+        def retrieve(self, query, *, scope, priority_report_id=None, filters=None):
+            calls.append((query, scope, priority_report_id, filters))
+            return [{"report_id": report_id, "page": 40, "text": "经营活动现金流披露。"}]
+
+        def _build_citations(self, hits, answer, question):
+            assert answer == "[1]"
+            assert len(hits) == 1
+            return [{"source": "pdf", "report_id": report_id, "page": 40,
+                     "snippet": "经营活动现金流披露。"}]
+
+    monkeypatch.setattr(server, "rag_qa", ScopedRag())
+    monkeypatch.setattr(server.EvidenceNormalizer, "normalize_rag_citations",
+                        lambda self, citations, **kwargs: (artifact,))
+    state = server._RagRunState(scope=scope, tool_policy=ToolPolicy("research_task"))
+    plan = ResearchPlan("农业银行经营情况", scope, (
+        ResearchStep("retrieve", "retrieve", "获取披露", report_ids=(report_id,)),
+        ResearchStep("answer", "answer", "综合", ("retrieve",)),
+    ), ("核验期间证据",))
+    handlers = server._research_step_handlers(
+        state, question=plan.objective, history=[], filters={"year": 2026}, tools=None,
+        priority_report_id=report_id, scope=scope, policy=ToolPolicy("research_task"), run_id="gap-local",
+    )
+    gap = ResearchGap("gap-local-1", (), "missing_period_evidence", True,
+                      ("local_pdf",), ("取得期间与口径匹配的范围内证据",))
+
+    result = handlers["gap_resolver"](gap, ResearchRun.new(plan))
+
+    assert result["artifacts"] == [artifact.to_dict()]
+    assert calls and calls[0][1] == scope
+    assert calls[0][2] is None
+    assert "农业银行" in calls[0][0] and "取得期间" in calls[0][0]
+    assert result["calls_used"] == 1
+
+
+def test_research_gap_resolver_refuses_unimplemented_source_families_without_tool_fallback(client, env, monkeypatch):
+    from dataclasses import replace
+    from webapp.chat_models import Scope, SourcePolicy, ToolPolicy
+    from webapp.research_models import ResearchGap, ResearchPlan, ResearchRun, ResearchStep
+
+    scope = replace(Scope.company_only("601288", "农业银行", ["601288:2026-06-30:semi_annual"]),
+                    source_policy=SourcePolicy(local_pdf=True, market_data=True, web=True))
+    calls = []
+    class ScopedRag:
+        def retrieve(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return []
+    monkeypatch.setattr(server, "rag_qa", ScopedRag())
+    state = server._RagRunState(scope=scope, tool_policy=ToolPolicy("research_task"))
+    plan = ResearchPlan("农业银行经营情况", scope, (
+        ResearchStep("retrieve", "retrieve", "获取披露"),
+        ResearchStep("answer", "answer", "综合", ("retrieve",)),
+    ), ("核验",))
+    handlers = server._research_step_handlers(
+        state, question=plan.objective, history=[], filters={}, tools=object(),
+        priority_report_id=None, scope=scope, policy=ToolPolicy("research_task"), run_id="gap-no-web",
+    )
+    gap = ResearchGap("gap-web-1", (), "unsupported_fact_claim", True, ("web",), ("范围内网页证据",))
+
+    result = handlers["gap_resolver"](gap, ResearchRun.new(plan))
+
+    assert result == {"status": "unsupported", "calls_used": 0}
+    assert calls == []
 
 
 def test_resume_does_not_repeat_a_completed_retrieve_step(client, env, monkeypatch, tmp_path):

@@ -12,15 +12,22 @@ from typing import Any, Mapping
 _ALLOWED_CATEGORIES = {
     "report", "market", "recap", "knowledge", "research", "followup", "failure", "recovery",
 }
-_ALLOWED_FIXTURE_SOURCES = {"model", "retrieval", "market", "mcp", "web", "clock"}
+_ALLOWED_FIXTURE_SOURCES = {
+    "model", "retrieval", "market", "mcp", "web", "clock",
+    "research_synthesis", "gap_retrieval", "retrieval_override", "research_plan",
+}
 _ALLOWED_ROOT_KEYS = {"schema_version", "suite_id", "corpus_version", "cases"}
 _ALLOWED_CASE_KEYS = {
     "id", "category", "turns", "scope", "expected_intent", "expected_status",
     "allowed_sources", "expected_claims", "forbidden_claims", "forbidden_report_ids",
-    "provider_fixture", "max_calls", "expected_depth",
+    "provider_fixture", "max_calls", "expected_depth", "expected_research_loop",
 }
-_REQUIRED_CASE_KEYS = _ALLOWED_CASE_KEYS - {"expected_depth"}
+_REQUIRED_CASE_KEYS = _ALLOWED_CASE_KEYS - {"expected_depth", "expected_research_loop"}
 _ALLOWED_DEPTHS = {"direct", "analytical", "research"}
+_ALLOWED_RESEARCH_LOOP_KEYS = {
+    "iterations", "source_calls", "new_facts", "new_artifacts", "decision", "stop_reason",
+}
+_ALLOWED_RESEARCH_LOOP_DECISIONS = {"none", "resolved", "no_gain", "blocked", "failed", "stopped"}
 _ALLOWED_CLAIM_KEYS = {"subject", "period", "unit", "relation", "value", "evidence_id"}
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _SECRET_KEY = re.compile(r"(?:token|secret|password|api[_-]?key|authorization|cookie)", re.I)
@@ -106,6 +113,7 @@ class RuntimeCase:
     provider_fixture: Mapping[str, Any]
     max_calls: Mapping[str, int]
     expected_depth: str | None = None
+    expected_research_loop: Mapping[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "RuntimeCase":
@@ -146,10 +154,40 @@ class RuntimeCase:
         expected_depth = data.get("expected_depth")
         if expected_depth is not None and expected_depth not in _ALLOWED_DEPTHS:
             raise ValueError(f"case {case_id}.expected_depth is unsupported")
+        expected_loop = data.get("expected_research_loop")
+        if expected_loop is not None:
+            expected_loop = _mapping(expected_loop, f"case {case_id}.expected_research_loop")
+            if set(expected_loop) != _ALLOWED_RESEARCH_LOOP_KEYS:
+                raise ValueError(f"case {case_id}.expected_research_loop has invalid fields")
+            for key in ("iterations", "source_calls", "new_facts", "new_artifacts"):
+                value = expected_loop.get(key)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ValueError(f"case {case_id}.expected_research_loop.{key} must be non-negative")
+            if expected_loop.get("decision") not in _ALLOWED_RESEARCH_LOOP_DECISIONS:
+                raise ValueError(f"case {case_id}.expected_research_loop.decision is unsupported")
+            if not isinstance(expected_loop.get("stop_reason"), str):
+                raise ValueError(f"case {case_id}.expected_research_loop.stop_reason must be a string")
+            expected_loop = MappingProxyType(dict(expected_loop))
         fixtures = _mapping(data["provider_fixture"], f"case {case_id}.provider_fixture")
         unknown_fixtures = set(fixtures) - _ALLOWED_FIXTURE_SOURCES
         if unknown_fixtures:
             raise ValueError(f"case {case_id}.provider_fixture has unapproved source(s): {sorted(unknown_fixtures)}")
+        for source in ("gap_retrieval", "retrieval_override"):
+            if source in fixtures:
+                documents = fixtures[source]
+                if not isinstance(documents, list) or any(
+                    not isinstance(item, dict) or not item.get("report_id") or not item.get("text")
+                    or isinstance(item.get("page"), bool) or not isinstance(item.get("page"), int)
+                    or item.get("page") <= 0 for item in documents
+                ):
+                    raise ValueError(f"case {case_id}.provider_fixture.{source} must contain scoped page documents")
+        if "research_synthesis" in fixtures and (
+            not isinstance(fixtures["research_synthesis"], list)
+            or any(not isinstance(item, dict) for item in fixtures["research_synthesis"])
+        ):
+            raise ValueError(f"case {case_id}.provider_fixture.research_synthesis must be an array of objects")
+        if "research_plan" in fixtures and not isinstance(fixtures["research_plan"], dict):
+            raise ValueError(f"case {case_id}.provider_fixture.research_plan must be an object")
         frozen_fixtures = _freeze_json(fixtures, f"case {case_id}.provider_fixture")
         calls = _mapping(data["max_calls"], f"case {case_id}.max_calls")
         if set(calls) - _ALLOWED_FIXTURE_SOURCES or any(
@@ -172,6 +210,7 @@ class RuntimeCase:
             provider_fixture=frozen_fixtures,
             max_calls=MappingProxyType(dict(calls)),
             expected_depth=expected_depth,
+            expected_research_loop=expected_loop,
         )
 
 
