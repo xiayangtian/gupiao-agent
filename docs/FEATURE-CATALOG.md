@@ -29,19 +29,20 @@
 <a id="report-download"></a>
 ## 财报发现、下载与预览
 
-**用户行为**：按股票代码或名称检索可披露报告；下载到本地 `reports/`；Web 可预览 PDF。本地已有有效文件应复用，不重复下载。
+**用户行为**：按股票代码或名称检索可披露报告，页面报告列表统一按真实报告期从新到旧排列，不按年报/半年报/季报类型分组；下载到本地 `reports/`；Web 可预览 PDF。本地已有有效文件应复用，不重复下载。
 
 | 项目 | 定位信息 |
 | --- | --- |
-| 核心代码 | `financial_report_fetcher/datasource.py`（报告元数据）、`downloader.py`（下载与落盘）、`report_identity.py`（报告身份）、`webapp/autocomplete.py`、`webapp/server.py` |
+| 核心代码 | `financial_report_fetcher/datasource.py`（报告元数据）、`downloader.py`（下载与落盘）、`report_identity.py`（报告身份）、`webapp/autocomplete.py`、`webapp/server.py`、`webapp/static/app.js`（报告列表排序） |
 | Web/API | 报告列表、PDF 预览及下载相关路由定义在 `webapp/server.py`；启动与配置见 [`docs/startup.md`](startup.md) |
-| 关键不变量 | `report_id` 采用 `ticker:真实报告期:report_type`；无法可靠识别报告期时拒绝猜测；下载必须原子落盘，不能以半成品替换有效 PDF |
-| 验证 | `tests/unit/test_downloader.py`、`test_models.py`、`test_server_api.py`、`tests/integration/test_download_flow.py` |
+| 关键不变量 | 报告列表严格按真实报告期降序排列，类型只作标签、不参与优先级；`report_id` 采用 `ticker:真实报告期:report_type`；无法可靠识别报告期时拒绝猜测；下载必须原子落盘，不能以半成品替换有效 PDF |
+| 验证 | `tests/unit/test_downloader.py`、`test_models.py`、`test_server_api.py`、`test_analysis_workflow_js.py`、`tests/integration/test_download_flow.py` |
 | 设计与记录 | [财报分析前端界面](superpowers/specs/2026-08-03-财报分析前端界面-design.md)、[P0 可靠性修复](superpowers/specs/2026-08-30-P0可靠性修复设计.md) |
 
 **变更记录**
 
 - 历史实现已在设计台账中确认；原始合并记录缺失，详见[RAG 知识库与通用问答](superpowers/DESIGN-REGISTRY.md#rag-knowledge-qa)等台账条目。
+- `b1e5188`：财报分析列表移除报告类型优先排序，统一按报告期降序展示，确保各类报告按时间交错排列；新增前端排序回归测试。
 
 <a id="trusted-chat"></a>
 ## 证据化财报分析
