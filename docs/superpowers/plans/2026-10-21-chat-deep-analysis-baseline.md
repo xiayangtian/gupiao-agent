@@ -86,7 +86,7 @@
 - [x] **Step 2: Run existing fixed evaluation and new runtime evaluation** against the same fixture/case versions; record results separately because the fixed runner does not execute actual SSE orchestration.
 - [x] **Step 3: Verify** simple-answer prompt/output contract and existing chat API/SSE/AnswerRun fields with targeted regression tests.
 - [x] **Step 4: Run `git diff --check` and `python3 -m compileall -q webapp financial_report_fetcher`**.
-- [ ] **Step 5: Commit** stage A changes and record exact command outputs in the design registry; do not mark later stages complete.
+- [x] **Step 5: Commit** stage A changes and record exact command outputs in the design registry; do not mark later stages complete.
 
 ## Self-review / coverage
 
