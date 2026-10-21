@@ -54,6 +54,7 @@ from webapp.chat_store import ChatStore  # noqa: E402
 from webapp.research_models import ResearchPlan, ResearchRun, ResearchStep, ResearchStepRun  # noqa: E402
 from webapp.research_workspace import ResearchWorkspaceStore  # noqa: E402
 from webapp.execution_planner import PlanningResult  # noqa: E402
+from webapp.chat_intent import ChatIntentAnalysis  # noqa: E402
 
 
 FIXTURE_REPORT_ID = "601288:2026-06-30:semi_annual"
@@ -218,6 +219,59 @@ class _FallbackExecutionPlanner:
 
     def plan(self, *_args, **_kwargs):
         return PlanningResult("fallback")
+
+
+class _FakeSynthesisAI:
+    """Offline JSON-only synthesis fake; claims cite only ids in the bounded input."""
+
+    api_key = "browser-acceptance"
+
+    def chat(self, *, messages, **_kwargs):
+        source = json.loads(messages[-1]["content"])
+        facts = [fact for step in source.get("completed_steps", []) for fact in step.get("facts", [])]
+        artifacts = [artifact for step in source.get("completed_steps", []) for artifact in step.get("artifacts", [])]
+        objective = source.get("objective", "")
+        partial = "部分验收" in objective
+        if "失败验收" in objective:
+            answer = "已基于范围内披露恢复研究。"
+        elif partial:
+            answer = "已取得来源，但目前仍有未解决的数据缺口。"
+        else:
+            answer = "已基于范围内披露完成来源核对。"
+        if partial:
+            claim = {
+                "id": "browser-unknown-claim", "text": "当前证据不足以确认完整结论。",
+                "kind": "unknown_or_unverified", "fact_ids": [], "artifact_ids": [],
+                "assumptions": [], "status": "unverified",
+            }
+        elif facts:
+            verified = all(fact.get("verification") == "verified" for fact in facts)
+            claim = {
+                "id": "browser-fact-claim", "text": "已基于已保存事实完成研究综合。",
+                "kind": "verified_fact" if verified else "evidence_based_inference",
+                "fact_ids": [fact["id"] for fact in facts],
+                "artifact_ids": [artifact["id"] for artifact in artifacts],
+                "assumptions": [], "status": "supported" if verified else "partial",
+            }
+        elif artifacts:
+            claim = {
+                "id": "browser-source-claim", "text": "已基于范围内披露完成来源核对。",
+                "kind": "verified_fact", "fact_ids": [],
+                "artifact_ids": [artifact["id"] for artifact in artifacts],
+                "assumptions": [], "status": "supported",
+            }
+        else:
+            claim = {
+                "id": "browser-unknown-claim", "text": "当前证据不足以确认结论。",
+                "kind": "unknown_or_unverified", "fact_ids": [], "artifact_ids": [],
+                "assumptions": [], "status": "unverified",
+            }
+        payload = {"answer": answer, "analysis": {
+            "schema_version": 1, "claims": [claim],
+            "open_gaps": ["缺少关键期间的可核验数据"] if partial else [],
+            "summary": "离线浏览器验收结构化综合。",
+        }}
+        return {"content": json.dumps(payload, ensure_ascii=False)}
 
 
 class _FakeRagQA:
@@ -507,11 +561,28 @@ def build_app():
     server.ExecutionPlanner = _FallbackExecutionPlanner
     server._mcp_tool_defs = lambda: None
     server._mcp_tool_defs_cache = None
+    server._analyze_chat_intent = lambda question, context="": ChatIntentAnalysis(
+        "financial_knowledge", "none", "", "", "research", "", False, "",
+    ) if "研究计划" in str(question) else ChatIntentAnalysis(
+        "financial_knowledge", "none", "", "", "explain", "", False, "",
+    )
     server.rag_store = _FakeRagStore()              # 固定本地报告身份
     server.rag_qa = _FakeRagQA()                    # 可控 answer_stream
     server.stock_index = _FakeStockIndex()          # 固定公司名
     server.stock_mcp = _FakeStockMcp()              # 固定行业分类
-    server.ai_client.api_key = "browser-acceptance"  # _require_ai 通过；fake 不真正调模型
+    server.ai_client.api_key = "browser-acceptance"  # _require_ai 通过；保留意图分析夹具行为
+    original_chat = server.ai_client.chat
+    fake_synthesis = _FakeSynthesisAI()
+    def fixture_chat(**kwargs):
+        messages = kwargs.get("messages") or []
+        try:
+            user_payload = json.loads(messages[-1].get("content", "")) if messages else {}
+        except (TypeError, json.JSONDecodeError):
+            user_payload = {}
+        if isinstance(user_payload, dict) and "completed_steps" in user_payload:
+            return fake_synthesis.chat(**kwargs)
+        return original_chat(**kwargs)
+    server.ai_client.chat = fixture_chat  # synthesis is offline; preserve existing intent fixture routing
     server.datasource = _SupplementDatasource(request_log)
     server.downloader = _SupplementDownloader(request_log)
     server.rag_service = _SupplementIngestion(request_log)

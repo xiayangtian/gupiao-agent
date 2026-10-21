@@ -26,6 +26,32 @@ def _wait_for_chat_text(browser_session, needle, timeout=12.0):
     return _chat_text(browser_session)
 
 
+def _wait_for_saved_question(browser_session, session_id, question, timeout=12.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = _eval(browser_session, f"""(async () => {{
+          const response = await fetch('/api/chat/sessions/' + encodeURIComponent({json.dumps(session_id)}));
+          const data = await response.json();
+          const messages = Array.isArray(data.messages) ? data.messages : [];
+          return JSON.stringify({{saved:messages.some(m => m.role === 'user' && String(m.content || '').includes({json.dumps(question)}))}});
+        }})()""")
+        if result.get("saved"):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def _wait_for_stopped_run_count(browser_session, expected, timeout=12.0):
+    deadline = time.monotonic() + timeout
+    count = 0
+    while time.monotonic() < deadline:
+        count = _eval(browser_session, "JSON.stringify({count:document.querySelectorAll('.chat-run-status-stopped').length})")["count"]
+        if count >= expected:
+            return count
+        time.sleep(0.25)
+    return count
+
+
 def _wait_for_resume_button_count(browser_session, expected, timeout=12.0):
     """轮询「继续研究」按钮数量：完成/不可恢复的运行不得留下死按钮。"""
     deadline = time.monotonic() + timeout
@@ -57,15 +83,38 @@ def test_complex_question_shows_plan_and_completed_steps(browser_session, actual
     assert rendered["resume"] == 0
 
 
+def test_partial_research_run_renders_partial_status(browser_session, actual_app_url):
+    session_id, events = _chat_stream(actual_app_url, {
+        "question": "请制定农业银行研究计划（部分验收）", "scope_mode": "company_only",
+        "focus_report": {"code": "601288", "period": "2026-06-30"},
+    })
+    done = next(event["data"] for event in events if event["event"] == "done")
+    assert done["run"]["status"] == "partial"
+    assert done["run"]["verification_report"]["status"] == "partial"
+
+    _run_browser(browser_session, "open", actual_app_url + "/#/chat")
+    rendered = _eval(browser_session, f"""(async () => {{
+      await openChatSession({json.dumps(session_id)});
+      await new Promise(r=>setTimeout(r,200));
+      const status = document.querySelector('.chat-run-status-partial');
+      return JSON.stringify({{status:status && status.textContent, text:document.querySelector('#chat-history').textContent}});
+    }})()""")
+    assert "部分完成" in rendered["status"]
+    assert "未解决的数据缺口" in rendered["text"]
+
+
 def test_stop_marks_research_stopped_and_reopen_preserves_steps(browser_session, actual_app_url):
     """真实停止点击：运行未完成前停止，历史重开仍保留计划、步骤与恢复入口。"""
     time.sleep(0.5)
+    previous_stopped = _eval(browser_session, "JSON.stringify({count:document.querySelectorAll('.chat-run-status-stopped').length})")["count"]
     _eval(browser_session, "submitQuestion('请制定农业银行研究计划（停止验收）', chatStreamKey()); JSON.stringify({started:true})")
     assert "检索已授权披露：进行中" in _wait_for_chat_text(browser_session, "检索已授权披露：进行中")
     _eval(browser_session, "stopChatStream(); JSON.stringify({stopped:true})")
-    text = _wait_for_chat_text(browser_session, "已停止")
-    assert "已停止" in text
+    assert _wait_for_stopped_run_count(browser_session, previous_stopped + 1) == previous_stopped + 1
+    text = _chat_text(browser_session)
+    assert "停止验收" in text and "已停止" in text
     sid = _eval(browser_session, "JSON.stringify({sid:chatSessionId})")["sid"]
+    assert _wait_for_saved_question(browser_session, sid, "停止验收")
     _eval(browser_session, f"(async () => {{ await openChatSession({json.dumps(sid)}); return JSON.stringify({{ok:true}}); }})()")
     reopened = _wait_for_chat_text(browser_session, "检索已授权披露")
     assert "研究计划" in reopened

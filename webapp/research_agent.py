@@ -4,11 +4,44 @@ from __future__ import annotations
 from threading import Event
 from typing import Any, Callable
 
-from webapp.chat_models import AnswerRun, EvidenceArtifact, Fact, FactConflict, IntentDecision, Scope, ToolPolicy
+from webapp.chat_models import (
+    AnswerRun, EvidenceArtifact, Fact, FactConflict, IntentDecision, Scope, ToolPolicy,
+    VerificationIssue, VerificationReport,
+)
 from webapp.chat_verifier import ClaimVerifier
 from webapp.research_executor import ResearchExecutor
 from webapp.research_models import ResearchRun
+from webapp.research_synthesis import validate_research_claims
 from webapp.research_planner import ResearchPlanner
+
+
+def research_run_public_summary(run: ResearchRun) -> dict[str, Any]:
+    """Expose progress metadata without full evidence, claims, analysis or failure details."""
+    labels = {step.id: step.label for step in run.plan.steps}
+    kinds = {step.id: step.kind for step in run.plan.steps}
+    return {
+        "id": run.id,
+        "status": run.status,
+        "resume_from_step_id": run.resume_from_step_id,
+        "plan": {"steps": [
+            {"id": step.id, "kind": step.kind, "label": step.label}
+            for step in run.plan.steps
+        ]},
+        "step_runs": [
+            {
+                "step_id": step.step_id,
+                "status": step.status,
+                "label": labels.get(step.step_id, "研究步骤"),
+                "evidence_count": len(step.artifacts) + len(step.facts),
+                "result_summary": (
+                    step.result_summary[:500]
+                    if run.status == "completed" and kinds.get(step.step_id) == "answer" and step.analysis is not None
+                    else ""
+                ),
+            }
+            for step in run.step_runs
+        ],
+    }
 
 
 class ResearchAgent:
@@ -67,6 +100,11 @@ class ResearchAgent:
         artifacts, facts, conflicts = self._evidence(executed)
         # 计划步骤 id 由模型定义，结论必须按 kind 取，不能硬编码 "answer"。
         content = executed.result_of_kind("answer")
+        answer_step = next((
+            step_run for step in executed.plan.steps if step.kind == "answer"
+            for step_run in executed.step_runs if step_run.step_id == step.id and step_run.status == "completed"
+        ), None)
+        analysis = answer_step.analysis if answer_step else None
         verification = None
         if executed.status == "verifying" and not (artifacts or facts):
             executed = executed.transition("partial")
@@ -77,25 +115,62 @@ class ResearchAgent:
                 executed = executed.transition("partial")
                 content = "已取得部分来源，但未形成可核验的研究结论。"
                 emit({"type": "research_blocked", "reason": "未形成可核验的研究结论。"})
+            elif analysis is None:
+                verification = VerificationReport("blocked", issues=(VerificationIssue(
+                    "research_analysis_missing", "error", "研究综合缺少结构化主张与证据引用。",
+                ),))
+                executed = executed.transition("partial")
+                content = "已取得部分来源，但研究综合缺少可核验的结构化主张，不能确认结论。"
+                emit({"type": "research_blocked", "reason": "研究综合缺少结构化主张与证据引用。"})
             else:
-                verification = self.verifier.verify(content, scope, facts, artifacts, conflicts)
-                executed = executed.transition("partial" if verification.status != "passed" else "completed")
+                claim_validation = validate_research_claims(
+                    analysis.claims, scope=scope, facts=facts, artifacts=artifacts,
+                )
+                if claim_validation.status == "blocked":
+                    verification = VerificationReport("blocked", issues=(VerificationIssue(
+                        "research_claims_blocked", "error", "研究主张未通过证据引用与范围校验。",
+                    ),))
+                    executed = executed.transition("partial")
+                    content = "已取得部分来源，但研究主张未通过证据引用与范围校验，不能确认结论。"
+                    emit({"type": "research_blocked", "reason": "研究主张未通过证据引用与范围校验。"})
+                else:
+                    verification = self.verifier.verify(content, scope, facts, artifacts, conflicts)
+                    incomplete = (
+                        verification.status != "passed"
+                        or claim_validation.status != "passed"
+                        or bool(analysis.open_gaps)
+                    )
+                    if incomplete and verification.status == "passed":
+                        verification = VerificationReport("partial", issues=(VerificationIssue(
+                            "research_analysis_incomplete", "warning", "研究分析保留未解决项或未完全支持的主张。",
+                        ),), supported_fact_ids=verification.supported_fact_ids)
+                    executed = executed.transition("partial" if incomplete else "completed")
+                    if verification.status == "blocked":
+                        content = "未找到可核验的披露，不能确认该结论。"
         if not content:
             content = "研究未完成；请根据步骤状态补充来源或重试。"
-        if executed.status == "failed" and not blocked:
+        failed_answer_step = next((
+            step_run for step in executed.plan.steps if step.kind == "answer"
+            for step_run in executed.step_runs if step_run.step_id == step.id and step_run.status == "failed"
+        ), None)
+        synthesis_blocked = bool(failed_answer_step and (artifacts or facts))
+        if synthesis_blocked:
+            content = "已取得范围内来源，但结构化综合未通过校验，当前不能给出最终结论。"
+            emit({"type": "research_blocked", "reason": "结构化综合未通过校验，来源已保留，可安全重试。"})
+        if executed.status == "failed" and not blocked and not synthesis_blocked:
             # 失败步骤已经写入可恢复的持久化产物，这里把业务阻塞原因送入公开流。
             emit({"type": "research_blocked", "reason": "有研究步骤未完成，可继续研究或重新生成。"})
         self.last_run = executed
         if self.persist:
             self.persist(executed)
-        status = {"completed": "completed", "partial": "partial", "stopped": "stopped", "failed": "failed"}.get(executed.status, "partial")
-        if verification is not None and verification.status == "blocked":
-            content = "未找到可核验的披露，不能确认该结论。"
+        status = "partial" if synthesis_blocked else {
+            "completed": "completed", "partial": "partial", "stopped": "stopped", "failed": "failed",
+        }.get(executed.status, "partial")
         answer = AnswerRun(content=content, status=status, scope=scope, facts=facts, conflicts=conflicts,
                            artifacts=artifacts, intent_decision=intent, tool_policy=policy,
                            verification_report=verification, research_run_id=executed.id,
                            research_summary={"status": executed.status, "resume_from_step_id": executed.resume_from_step_id})
-        emit({"type": "research_done", "run": executed.to_dict(), "status": status})
+        emit({"type": "research_done", "run": research_run_public_summary(executed), "status": status})
         return answer
 
     @staticmethod

@@ -5,8 +5,9 @@ reasoning, prompts, vector distances and raw tool arguments are never accepted.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+import re
 from typing import Any, Literal, Mapping
 from uuid import uuid4
 
@@ -20,6 +21,15 @@ _STEP_KINDS = frozenset(("retrieve", "normalize", "compare", "tool", "verify", "
 _RUN_STATUSES = frozenset(("planned", "running", "verifying", "completed", "awaiting_input", "partial", "stopped", "failed"))
 _STEP_STATUSES = frozenset(("pending", "running", "completed", "stopped", "failed", "skipped"))
 _TERMINAL_RESUMABLE = frozenset(("partial", "stopped", "failed"))
+_RESEARCH_CLAIM_KINDS = frozenset((
+    "verified_fact", "deterministic_calculation", "evidence_based_inference",
+    "scenario_assumption", "unknown_or_unverified",
+))
+_RESEARCH_CLAIM_STATUSES = frozenset(("supported", "partial", "unsupported", "unverified"))
+_CLAIM_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,255}\Z")
+_FORBIDDEN_INTERNAL_KEYS = frozenset((
+    "reasoning", "chain_of_thought", "prompt", "raw_arguments", "vector_distance",
+))
 
 
 def _now() -> str:
@@ -36,6 +46,39 @@ def _texts(value: object, name: str) -> tuple[str, ...]:
     if not isinstance(value, (tuple, list)):
         raise ValueError(f"{name} must be an array")
     return tuple(_text(item, f"{name}[]") for item in value)
+
+
+def _identifier(value: object, name: str) -> str:
+    if not isinstance(value, str) or _CLAIM_ID_RE.fullmatch(value) is None:
+        raise ValueError(f"{name} must be a valid identifier")
+    return value
+
+
+def _identifiers(value: object, name: str) -> tuple[str, ...]:
+    if not isinstance(value, (tuple, list)):
+        raise ValueError(f"{name} must be an array")
+    identifiers = tuple(_identifier(item, f"{name}[]") for item in value)
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError(f"{name} must contain unique identifiers")
+    return identifiers
+
+
+def _reject_private_fields(value: object, name: str) -> None:
+    if isinstance(value, Mapping):
+        if any(not isinstance(key, str) for key in value):
+            raise ValueError(f"{name} object keys must be strings")
+        if _FORBIDDEN_INTERNAL_KEYS.intersection(key.lower() for key in value):
+            raise ValueError(f"{name} contains non-persistable internal data")
+        for nested in value.values():
+            _reject_private_fields(nested, name)
+    elif isinstance(value, (list, tuple)):
+        for nested in value:
+            _reject_private_fields(nested, name)
+
+
+def _reject_unknown_fields(data: Mapping[str, Any], allowed: frozenset[str], name: str) -> None:
+    if set(data) - allowed:
+        raise ValueError(f"{name} contains unknown fields")
 
 
 def _safe_json(value: object, name: str) -> dict[str, Any]:
@@ -123,6 +166,102 @@ class ResearchPlan:
 
 
 @dataclass(frozen=True)
+class ResearchClaim:
+    id: str
+    text: str
+    kind: str
+    fact_ids: tuple[str, ...] = ()
+    artifact_ids: tuple[str, ...] = ()
+    assumptions: tuple[str, ...] = ()
+    status: str = "unverified"
+
+    def __post_init__(self) -> None:
+        _identifier(self.id, "claim id")
+        _text(self.text, "claim text")
+        if self.kind not in _RESEARCH_CLAIM_KINDS:
+            raise ValueError("unsupported research claim kind")
+        if self.status not in _RESEARCH_CLAIM_STATUSES:
+            raise ValueError("unsupported research claim status")
+        for name in ("fact_ids", "artifact_ids"):
+            identifiers = getattr(self, name)
+            if not isinstance(identifiers, tuple):
+                raise ValueError(f"{name} must be a tuple")
+            _identifiers(identifiers, name)
+        if not isinstance(self.assumptions, tuple):
+            raise ValueError("assumptions must be a tuple")
+        _texts(self.assumptions, "assumptions")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id, "text": self.text, "kind": self.kind,
+            "fact_ids": list(self.fact_ids), "artifact_ids": list(self.artifact_ids),
+            "assumptions": list(self.assumptions), "status": self.status,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ResearchClaim":
+        if not isinstance(data, Mapping):
+            raise ValueError("research claim must be an object")
+        _reject_private_fields(data, "research claim")
+        _reject_unknown_fields(data, frozenset({
+            "id", "text", "kind", "fact_ids", "artifact_ids", "assumptions", "status",
+        }), "research claim")
+        return cls(
+            _identifier(data.get("id"), "claim id"),
+            _text(data.get("text"), "claim text"),
+            _text(data.get("kind"), "claim kind"),
+            _identifiers(data.get("fact_ids", []), "fact_ids"),
+            _identifiers(data.get("artifact_ids", []), "artifact_ids"),
+            _texts(data.get("assumptions", []), "assumptions"),
+            _text(data.get("status"), "claim status"),
+        )
+
+
+@dataclass(frozen=True)
+class ResearchAnalysis:
+    claims: tuple[ResearchClaim, ...]
+    open_gaps: tuple[str, ...]
+    summary: str
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        if isinstance(self.schema_version, bool) or not isinstance(self.schema_version, int) or self.schema_version != 1:
+            raise ValueError("unsupported research analysis schema_version")
+        if not isinstance(self.claims, tuple) or not all(isinstance(item, ResearchClaim) for item in self.claims):
+            raise ValueError("claims must be a tuple of ResearchClaim records")
+        if len({claim.id for claim in self.claims}) != len(self.claims):
+            raise ValueError("research claim ids must be unique")
+        if not isinstance(self.open_gaps, tuple):
+            raise ValueError("open_gaps must be a tuple")
+        _texts(self.open_gaps, "open_gaps")
+        _text(self.summary, "summary", empty=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "claims": [claim.to_dict() for claim in self.claims],
+            "open_gaps": list(self.open_gaps),
+            "summary": self.summary,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ResearchAnalysis":
+        if not isinstance(data, Mapping):
+            raise ValueError("research analysis must be an object")
+        _reject_private_fields(data, "research analysis")
+        _reject_unknown_fields(data, frozenset({"schema_version", "claims", "open_gaps", "summary"}), "research analysis")
+        claims = data.get("claims", [])
+        if not isinstance(claims, (tuple, list)):
+            raise ValueError("claims must be an array")
+        return cls(
+            tuple(ResearchClaim.from_dict(item) for item in claims),
+            _texts(data.get("open_gaps", []), "open_gaps"),
+            _text(data.get("summary", ""), "summary", empty=True),
+            data.get("schema_version", 1),
+        )
+
+
+@dataclass(frozen=True)
 class ResearchStepRun:
     step_id: str
     status: ResearchStepStatus = "pending"
@@ -135,6 +274,7 @@ class ResearchStepRun:
     error: str = ""
     started_at: str = ""
     finished_at: str = ""
+    analysis: ResearchAnalysis | None = None
 
     def __post_init__(self) -> None:
         _text(self.step_id, "step_id")
@@ -149,6 +289,8 @@ class ResearchStepRun:
             object.__setattr__(self, name, tuple(_safe_json(item, name) for item in values))
         if self.verification is not None:
             object.__setattr__(self, "verification", _safe_json(self.verification, "verification"))
+        if self.analysis is not None and not isinstance(self.analysis, ResearchAnalysis):
+            raise ValueError("analysis must be a ResearchAnalysis record")
         if self.status == "completed" and not self.finished_at:
             object.__setattr__(self, "finished_at", _now())
 
@@ -164,13 +306,17 @@ class ResearchStepRun:
         return {"step_id": self.step_id, "status": self.status, "input_summary": self.input_summary,
                 "result_summary": self.result_summary, "artifacts": list(self.artifacts), "facts": list(self.facts), "conflicts": list(self.conflicts),
                 "verification": self.verification, "error": self.error, "started_at": self.started_at,
-                "finished_at": self.finished_at}
+                "finished_at": self.finished_at,
+                "analysis": self.analysis.to_dict() if self.analysis is not None else None}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "ResearchStepRun":
         if not isinstance(data, Mapping):
             raise ValueError("research step run must be an object")
         verification = data.get("verification")
+        analysis = data.get("analysis")
+        if analysis is not None and not isinstance(analysis, Mapping):
+            raise ValueError("analysis must be an object")
         return cls(_text(data.get("step_id"), "step_id"), _text(data.get("status", "pending"), "step status"),
                    _text(data.get("input_summary", ""), "input_summary", empty=True),
                    _text(data.get("result_summary", ""), "result_summary", empty=True),
@@ -179,7 +325,8 @@ class ResearchStepRun:
                    tuple(_safe_json(item, "conflicts") for item in data.get("conflicts", [])),
                    _safe_json(verification, "verification") if verification is not None else None,
                    _text(data.get("error", ""), "error", empty=True), _text(data.get("started_at", ""), "started_at", empty=True),
-                   _text(data.get("finished_at", ""), "finished_at", empty=True))
+                   _text(data.get("finished_at", ""), "finished_at", empty=True),
+                   ResearchAnalysis.from_dict(analysis) if analysis is not None else None)
 
 
 @dataclass(frozen=True)

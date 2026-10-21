@@ -3,7 +3,7 @@ import time
 
 from webapp.chat_models import Scope
 from webapp.research_executor import ResearchExecutor
-from webapp.research_models import ResearchPlan, ResearchRun, ResearchStep, ResearchStepRun
+from webapp.research_models import ResearchAnalysis, ResearchClaim, ResearchPlan, ResearchRun, ResearchStep, ResearchStepRun
 
 
 def _plan():
@@ -13,6 +13,28 @@ def _plan():
         ResearchStep("r2", "retrieve", "检索二"),
         ResearchStep("n1", "normalize", "整理", ("r1", "r2")),
     ), ("核对",))
+
+
+def test_executor_persists_structured_analysis_with_completed_answer_step():
+    scope = Scope.company_only("601288", "农业银行", ["601288:2024-12-31:annual"])
+    plan = ResearchPlan("研究", scope, (
+        ResearchStep("get", "retrieve", "取证"),
+        ResearchStep("answer", "answer", "综合", ("get",)),
+    ), ("核对",))
+    analysis = ResearchAnalysis((ResearchClaim(
+        "claim-1", "收入披露仍需核对。", "unknown_or_unverified", status="unverified",
+    ),), ("未取得更多期间数据",), "当前证据有限。")
+    executor = ResearchExecutor({
+        "retrieve": lambda *_: {"artifacts": [{"id": "evidence"}]},
+        "answer": lambda *_: {"answer": "收入披露仍需核对。", "analysis": analysis.to_dict()},
+    })
+
+    result = executor.execute(ResearchRun.new(plan), stop_event=Event(), emit=lambda _: None)
+
+    answer_run = next(item for item in result.step_runs if item.step_id == "answer")
+    assert answer_run.status == "completed"
+    assert answer_run.analysis == analysis
+    assert result.status == "verifying"
 
 
 def test_independent_retrieve_steps_run_before_normalize_dependency():

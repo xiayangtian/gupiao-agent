@@ -94,7 +94,7 @@ from .source_runtime import AnswerContext, SourceCall, SourceCoverage, SourceRes
 from .search_usage_store import SearchUsageStore
 from .chat_facts import FactNormalizer, derive_available_facts, detect_conflicts
 from .chat_models import (
-    SUPPLEMENT_MAX_CANDIDATES, AnswerRun, Fact, IndustryRef, IntentDecision,
+    SUPPLEMENT_MAX_CANDIDATES, AnswerRun, EvidenceArtifact, Fact, IndustryRef, IntentDecision,
     Scope, ToolPolicy, VerificationIssue, VerificationReport,
 )
 from .market_answer_evidence import parse_market_answer_draft, validate_market_answer_claims
@@ -112,9 +112,10 @@ from .chat_store import ChatStore
 from .chat_evaluation import FAILURE_CODES
 from .research_export import ExportValidationError, ResearchExporter
 from .research_workspace import ResearchWorkspaceQuery, ResearchWorkspaceStore
-from .research_agent import ResearchAgent
+from .research_agent import ResearchAgent, research_run_public_summary
 from .research_executor import ResearchExecutor
 from .research_models import ResearchRun
+from .research_synthesis import build_synthesis_input, synthesize_research_answer
 from .chat_supplement import (
     SupplementCandidate,
     SupplementCandidateResolver,
@@ -2653,9 +2654,9 @@ def _research_step_handlers(
 ) -> Dict[str, Callable[[Any, ResearchRun], Dict[str, Any]]]:
     """首次研究与恢复共用的受控步骤 handler。
 
-    两组流程必须走同一组 handler：检索桥把既有 RagQA 的引用、工具产物与归一事实写成
-    步骤产物，normalize/compare 再从这些产物算出事实与冲突。恢复路径若另用空 handler，
-    就会得到与首次运行不同的 conflicts/verification。
+    两组流程必须走同一组 handler：检索桥只把既有 RagQA 的来源与归一事实写成持久化
+    步骤产物；normalize/compare 再从已完成产物计算事实与冲突；answer 最后只消费这些
+    已完成记录执行后置综合。恢复路径不得重跑成功检索或读取早期临时回答。
     """
     normalizer = EvidenceNormalizer()
     # 恢复与首次运行共用同一个检索桥：并行 retrieve 步骤只允许发生一次外部调用，
@@ -2683,10 +2684,15 @@ def _research_step_handlers(
                 if state.empty or not (state.evidence_artifacts or state.facts):
                     raise ValueError("未取得可核验的范围内来源")
                 cached = {
+                    "input_summary": "在冻结范围与既定来源策略内完成证据获取",
                     "artifacts": [item.to_dict() for item in state.evidence_artifacts],
                     "facts": [item.to_dict() for item in state.facts],
-                    "result_summary": (state.done_payload or {}).get("answer") or "".join(state.answer_parts).strip(),
+                    "conflicts": [item.to_dict() for item in state.conflicts],
                 }
+                # RagQA's terminal text belongs to its ordinary answer path; the
+                # research retrieve step persists only evidence, never early prose.
+                state.answer_parts.clear()
+                state.done_payload = None
             return cached
 
     def merged_facts(current_run: ResearchRun) -> List[Fact]:
@@ -2725,11 +2731,16 @@ def _research_step_handlers(
         return {}
 
     def answer_research(_step: Any, current_run: ResearchRun) -> Dict[str, Any]:
-        answer = ((state.done_payload or {}).get("answer") or "".join(state.answer_parts).strip()
-                  or current_run.result_of_kind("retrieve"))
-        if not answer:
-            raise ValueError("未形成可核验的研究结论")
-        return {"answer": answer}
+        synthesis_input = build_synthesis_input(current_run, question=question)
+        if not any(step.artifacts or step.facts for step in synthesis_input.steps):
+            raise ValueError("未取得已完成步骤的可核验证据")
+        result = synthesize_research_answer(ai_client, synthesis_input)
+        return {
+            "answer": result.answer,
+            "analysis": result.analysis.to_dict(),
+            "verification": result.verification_report.to_dict(),
+            "input_summary": "基于已完成并持久化的研究证据后置综合",
+        }
 
     return {"retrieve": retrieve_research, "normalize": normalize_research, "compare": compare_research,
             "verify": verify_research, "answer": answer_research}
@@ -3947,7 +3958,8 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 yield _sse("stopped" if run.status == "stopped" else "done", {
                     "answer": run.content, "citations": [], "session_id": sid,
                     "tools_used": [], "web_sources": [], "retrieval_degraded": False,
-                    "run": run.to_dict(), "research_run": agent.last_run.to_dict() if agent.last_run else None,
+                    "run": run.to_dict(),
+                    "research_run": research_run_public_summary(agent.last_run) if agent.last_run else None,
                     "elapsed_seconds": round(time.perf_counter() - started_at, 3),
                 })
                 return

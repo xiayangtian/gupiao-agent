@@ -145,6 +145,53 @@ def _disconnect_after_first_delta(client, monkeypatch, payload, deltas):
     return _read_sse(client.post("/api/chat/stream", json=payload))
 
 
+def _fixture_synthesize_research_answer(_ai_client, synthesis_input):
+    """离线结构化综合替身：只读取冻结输入并引用其中的事实/来源 id。"""
+    from webapp.chat_models import EvidenceArtifact, Fact, VerificationReport
+    from webapp.research_models import ResearchAnalysis, ResearchClaim
+    from webapp.research_synthesis import ResearchSynthesisResult, validate_research_claims
+
+    facts = tuple(fact for step in synthesis_input.steps for fact in step.facts)
+    artifacts = tuple(artifact.artifact for step in synthesis_input.steps for artifact in step.artifacts)
+    conflicts = tuple(conflict for step in synthesis_input.steps for conflict in step.conflicts)
+    hits = []
+    for step in synthesis_input.steps:
+        for item in step.artifacts:
+            evidence = item.artifact
+            hits.append({"evidence_id": item.id, "report_id": evidence.report_id,
+                         "source": evidence.source, "section": evidence.title or "研究证据",
+                         "page": evidence.page, "text": evidence.snippet})
+        for fact in step.facts:
+            hits.append({"evidence_id": fact.id, "report_id": "", "source": fact.source_category,
+                         "section": fact.metric, "page": None,
+                         "text": json.dumps(fact.to_dict(), ensure_ascii=False)})
+    answer = "已基于已完成并持久化的研究证据后置综合。"
+    answer_from_context = getattr(server.rag_qa, "answer_from_context", None)
+    if callable(answer_from_context) and hits:
+        for event in answer_from_context(synthesis_input.objective,
+                                         context=server.AnswerContext(retrieval_hits=tuple(hits)),
+                                         history=[], scope=synthesis_input.scope, run_id="fixture",
+                                         allow_supplement=False, answer_depth="research", brief_requested=False):
+            if event.get("type") == "done" and isinstance(event.get("answer"), str):
+                answer = event["answer"]
+                break
+    if facts:
+        claim = ResearchClaim("fixture-facts", "依据已保存事实完成受控综合。", "evidence_based_inference",
+                              fact_ids=tuple(dict.fromkeys(fact.id for fact in facts)), status="supported")
+    elif artifacts:
+        claim = ResearchClaim("fixture-artifacts", "依据已授权来源完成受控综合。", "verified_fact",
+                              artifact_ids=tuple(dict.fromkeys(
+                                  item.id for step in synthesis_input.steps for item in step.artifacts
+                              )), status="supported")
+    else:
+        claim = ResearchClaim("fixture-unknown", "当前证据不足以形成可确认结论。",
+                              "unknown_or_unverified", status="unverified")
+    analysis = ResearchAnalysis((claim,), (), "离线固定替身结构化综合。")
+    claim_validation = validate_research_claims(analysis.claims, scope=synthesis_input.scope,
+                                                facts=facts, artifacts=artifacts)
+    return ResearchSynthesisResult(answer, analysis, claim_validation, VerificationReport("passed"))
+
+
 def _configure_scoped_rag_answer(env, citations=None, *, report_ids=None):
     """配置 fake rag_store + rag_qa，让 /api/chat/stream 解析公司范围并产出引用。
 
@@ -185,8 +232,13 @@ def _configure_scoped_rag_answer(env, citations=None, *, report_ids=None):
                 "retrieval_degraded": False,
             }
 
+        def answer_from_context(self, question, *, context, **_kwargs):
+            assert context.retrieval_hits
+            yield {"type": "done", "answer": "经营现金流为", "citations": [], "model": "m"}
+
     monkeypatch.setattr(server, "rag_store", FakeRagStore())
     monkeypatch.setattr(server, "rag_qa", ScopedRagQA())
+    monkeypatch.setattr(server, "synthesize_research_answer", _fixture_synthesize_research_answer)
 
 
 def _meta(code, rt, period, name="测试公司"):
@@ -379,6 +431,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "datasource", fake_ds)
     monkeypatch.setattr(server, "stock_index", FakeIndex())
     monkeypatch.setattr(server, "ai_client", fake_ai)
+    monkeypatch.setattr(server, "synthesize_research_answer", _fixture_synthesize_research_answer)
     monkeypatch.setattr(server, "_analyze_chat_intent", _legacy_test_intent_analyzer)
     monkeypatch.setattr(server, "analyzer", fake_analyzer)
     monkeypatch.setattr(server, "downloader", fake_dl)
@@ -4926,10 +4979,75 @@ def test_research_task_uses_policy_gated_rag_evidence_and_public_step_events(cli
     assert run["research_run_id"]
     assert run["artifacts"]
     assert run["content"] == "经营现金流为"
+    public_research_run = _event(events, "done")["research_run"]
+    public_research_json = json.dumps(public_research_run, ensure_ascii=False)
+    assert "analysis" not in public_research_json
+    assert "artifacts" not in public_research_json
+    assert "PRIVATE_EVIDENCE" not in public_research_json
     stored = client.get(f"/api/chat/research/{run['research_run_id']}",
                         params={"session_id": _event(events, "session")["session_id"]}).json()["run"]
     assert [step["status"] for step in stored["step_runs"]] == ["completed"] * len(stored["step_runs"])
     assert stored["step_runs"][0]["artifacts"]
+    answer_step = next(step for step in stored["step_runs"] if step["step_id"] == "answer")
+    assert answer_step["analysis"]["schema_version"] == 1
+    assert answer_step["analysis"]["claims"]
+    assert answer_step["verification"]["status"] == "passed"
+
+
+def test_research_retrieve_persists_evidence_and_answer_step_synthesizes(client, env, monkeypatch):
+    from webapp.chat_models import Scope, ToolPolicy
+    from webapp.research_models import ResearchPlan, ResearchRun, ResearchStep, ResearchStepRun
+
+    citations = [{
+        "source": "pdf", "report_id": "601288:2026-06-30:semi_annual",
+        "page": 1, "snippet": "经营现金流同比改善。",
+    }]
+    _configure_scoped_rag_answer(env, citations=citations)
+
+    class EarlyAnswerQA:
+        synthesis_contexts = []
+
+        def answer_stream(self, **_kwargs):
+            yield {"type": "done", "answer": "EARLY_ANSWER_MUST_NOT_SURFACE",
+                   "citations": citations, "model": "fixture", "usage": {}}
+
+        def answer_from_context(self, question, *, context, **kwargs):
+            self.synthesis_contexts.append((question, context, kwargs.get("scope")))
+            yield {"type": "done", "answer": "FINAL_SYNTHESIS_FROM_PERSISTED_EVIDENCE",
+                   "citations": [], "model": "fixture", "usage": {}}
+
+    qa = EarlyAnswerQA()
+    monkeypatch.setattr(server, "rag_qa", qa)
+    scope = Scope.company_only("601288", "农业银行", ["601288:2026-06-30:semi_annual"])
+    policy = ToolPolicy("research_task")
+    state = server._RagRunState(scope=scope, tool_policy=policy)
+    plan = ResearchPlan("研究农业银行", scope, (
+        ResearchStep("gather", "retrieve", "检索已授权披露"),
+        ResearchStep("final", "answer", "后置综合", ("gather",)),
+    ), ("仅基于已完成证据综合",))
+    handlers = server._research_step_handlers(
+        state, question=plan.objective, history=[], filters={}, tools=None,
+        priority_report_id=None, scope=scope, policy=policy, run_id="run-evidence-only",
+    )
+
+    retrieved = handlers["retrieve"](plan.steps[0], ResearchRun.new(plan))
+
+    assert retrieved["artifacts"]
+    assert "result_summary" not in retrieved
+    completed_retrieval = ResearchStepRun(
+        "gather", "completed", artifacts=tuple(retrieved["artifacts"]),
+        facts=tuple(retrieved["facts"]),
+    )
+    current_run = ResearchRun("run-evidence-only", plan, "running", (completed_retrieval,))
+    synthesized = handlers["answer"](plan.steps[1], current_run)
+
+    assert synthesized["answer"] == "FINAL_SYNTHESIS_FROM_PERSISTED_EVIDENCE"
+    assert synthesized["analysis"]["schema_version"] == 1
+    assert synthesized["analysis"]["claims"][0]["artifact_ids"]
+    assert qa.synthesis_contexts[0][0] == plan.objective
+    assert qa.synthesis_contexts[0][2] == scope
+    assert any("经营现金流同比改善" in hit["text"] for hit in qa.synthesis_contexts[0][1].retrieval_hits)
+    assert "EARLY_ANSWER_MUST_NOT_SURFACE" not in synthesized["answer"]
 
 
 def test_resume_does_not_repeat_a_completed_retrieve_step(client, env, monkeypatch, tmp_path):
@@ -4948,6 +5066,10 @@ def test_resume_does_not_repeat_a_completed_retrieve_step(client, env, monkeypat
             calls.append(question)
             yield {"type": "done", "answer": "重新检索得到的结论", "citations": [], "model": "m", "usage": {},
                    "tools_used": [], "web_sources": [], "retrieval_report_ids": [], "retrieval_degraded": False}
+
+        def answer_from_context(self, question, *, context, **_kwargs):
+            assert any("已核验披露" in hit["text"] for hit in context.retrieval_hits)
+            yield {"type": "done", "answer": "基于已保存研究证据的后置综合。", "citations": [], "model": "m"}
 
     monkeypatch.setattr(server, "rag_qa", CountingRag())
     scope = Scope.company_only("601288", "农业银行", ["601288:2026-06-30:semi_annual"])
@@ -4979,7 +5101,7 @@ def test_resume_does_not_repeat_a_completed_retrieve_step(client, env, monkeypat
     assert calls == []
     assert _event(events, "done")["run"]["status"] == "completed"
     assert _event(events, "done")["run"]["artifacts"]
-    assert _event(events, "done")["run"]["content"] == "经营现金流情况见已核验披露。"
+    assert _event(events, "done")["run"]["content"] == "基于已保存研究证据的后置综合。"
 
 
 _RESEARCH_RESUME_CITATION = {
@@ -5048,6 +5170,10 @@ def test_repeated_resume_keeps_the_frozen_tool_policy(client, env, monkeypatch, 
                    "usage": {}, "tools_used": [], "web_sources": [], "retrieval_report_ids": [],
                    "retrieval_degraded": False}
 
+        def answer_from_context(self, question, *, context, **_kwargs):
+            assert context.retrieval_hits
+            yield {"type": "done", "answer": "第二次恢复基于持久化证据完成综合。", "citations": [], "model": "m"}
+
     _configure_scoped_rag_answer(env, citations=[_RESEARCH_RESUME_CITATION])
     monkeypatch.setattr(server, "rag_qa", FlakyRag())
     plan = _stopped_research_plan()
@@ -5080,6 +5206,10 @@ def test_resume_replays_the_question_asked_before_the_run_not_the_latest_one(cli
             yield {"type": "done", "answer": "已基于范围内披露恢复研究。", "citations": [_RESEARCH_RESUME_CITATION], "model": "m",
                    "usage": {}, "tools_used": [], "web_sources": [], "retrieval_report_ids": [],
                    "retrieval_degraded": False}
+
+        def answer_from_context(self, question, *, context, **_kwargs):
+            assert context.retrieval_hits
+            yield {"type": "done", "answer": "已基于已保存证据完成后置综合。", "citations": [], "model": "m"}
 
     _configure_scoped_rag_answer(env, citations=[_RESEARCH_RESUME_CITATION])
     monkeypatch.setattr(server, "rag_qa", RecordingRag())
@@ -5152,6 +5282,11 @@ def test_resume_uses_the_same_controlled_handlers_as_the_first_run(client, env, 
                    "usage": {}, "tools_used": [], "web_sources": [], "retrieval_report_ids": [],
                    "retrieval_degraded": False}
 
+        def answer_from_context(self, question, *, context, **_kwargs):
+            assert context.retrieval_hits
+            yield {"type": "done", "answer": "关键指标存在来源冲突，需保留分歧并继续核验。",
+                   "citations": [], "model": "m"}
+
     monkeypatch.setattr(server, "rag_qa", ConflictingRag())
     plan = _stopped_research_plan()
     sid, _policy, _intent = _save_resumable_research(store, question="比较农业银行盈利质量", plan=plan)
@@ -5181,6 +5316,11 @@ class _ConflictingRevenueRag:
         yield {"type": "done", "answer": "营业收入为 100 亿元。", "citations": [], "model": "m",
                "usage": {}, "tools_used": [], "web_sources": [], "retrieval_report_ids": [],
                "retrieval_degraded": False}
+
+    def answer_from_context(self, question, *, context, **_kwargs):
+        assert context.retrieval_hits
+        yield {"type": "done", "answer": "营业收入为 100 亿元。",
+               "citations": [], "model": "m"}
 
 
 def test_resume_from_normalize_detects_conflicts_from_completed_retrieve(client, env, monkeypatch, tmp_path):

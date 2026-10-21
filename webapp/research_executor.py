@@ -6,7 +6,7 @@ from dataclasses import replace
 from threading import Event
 from typing import Any, Callable, Mapping
 
-from webapp.research_models import ResearchRun, ResearchStep, ResearchStepRun
+from webapp.research_models import ResearchAnalysis, ResearchRun, ResearchStep, ResearchStepRun
 
 StepHandler = Callable[[ResearchStep, ResearchRun], Mapping[str, Any] | None]
 
@@ -134,6 +134,15 @@ class ResearchExecutor:
         result = handler(step, run) or {}
         if not isinstance(result, Mapping):
             raise ValueError("research step handler must return an object")
+        if "analysis" in result:
+            raw_analysis = result["analysis"]
+            if isinstance(raw_analysis, ResearchAnalysis):
+                analysis = raw_analysis
+            elif isinstance(raw_analysis, Mapping):
+                analysis = ResearchAnalysis.from_dict(raw_analysis)
+            else:
+                raise ValueError("research analysis output must be an object")
+            return {**result, "analysis": analysis}
         return result
 
     def _complete(self, run: ResearchRun, step: ResearchStep, result: Mapping[str, Any], emit: Callable[[dict[str, Any]], None]) -> ResearchRun:
@@ -142,6 +151,7 @@ class ResearchExecutor:
             result_summary=str(result.get("answer", result.get("result_summary", ""))),
             artifacts=tuple(result.get("artifacts", ())), facts=tuple(result.get("facts", ())),
             conflicts=tuple(result.get("conflicts", ())), verification=result.get("verification"),
+            analysis=result.get("analysis"),
         )
         run = self._save(run.with_step_run(completed))
         self._event(emit, step, "completed", evidence_count=len(completed.artifacts) + len(completed.facts))
