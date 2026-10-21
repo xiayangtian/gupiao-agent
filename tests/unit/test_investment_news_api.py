@@ -122,6 +122,19 @@ def test_watchlist_api_enforces_a_share_code_and_twenty_item_cap(news_client):
     assert client.delete("/api/investment-news/watchlist/600000").status_code == 204
 
 
+def test_digest_api_does_not_expose_input_change_as_digest_expiration(news_client):
+    client, service, store = news_client
+    store.save_digest("2026-10-14", {"market_themes": []}, store.daily_input_hash("2026-10-14"), "test")
+    store.upsert_items([make_item(2, day="2026-10-14")])
+
+    response = client.get("/api/investment-news/digest", params={"day": "2026-10-14"})
+
+    assert response.status_code == 200
+    assert response.json()["digest"] is not None
+    assert "stale" not in response.json()
+    assert "current_input_hash" not in response.json()
+
+
 def test_digest_days_api_only_returns_existing_dates_in_descending_order(news_client):
     client, service, store = news_client
     store.save_digest("2026-10-17", {"market_themes": []}, "hash-a", "test")

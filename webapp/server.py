@@ -1276,12 +1276,9 @@ def get_investment_news_digest(day: Optional[str] = None):
     day_value = _investment_news_day(day)
     service.store.cleanup_expired()
     digest = service.store.get_digest(day_value)
-    current_hash = service.store.daily_input_hash(day_value)
     return {
         "day": day_value,
         "digest": digest,
-        "current_input_hash": current_hash,
-        "stale": bool(digest and digest["input_hash"] != current_hash),
     }
 
 

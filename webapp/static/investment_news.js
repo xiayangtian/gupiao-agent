@@ -400,7 +400,7 @@
       var digest = response.digest;
       if (!digest) {
         if (digestTitle) digestTitle.textContent = state.digestDay === shanghaiToday() ? '今日 AI 综述' : state.digestDay + ' AI 综述';
-        if (badge) { badge.textContent = '尚未生成'; badge.className = 'badge badge-info'; }
+        if (badge) { badge.textContent = state.digestDay === shanghaiToday() ? '今日待生成' : '尚未生成'; badge.className = 'badge badge-info'; }
         if (state.digestDay !== shanghaiToday()) appendDigestFailureNotice(content, shanghaiToday(), null);
         if (appendDigestFailureNotice(content, state.digestDay, null)) return;
         content.appendChild(node('p', 'news-empty', state.digestDay + ' 的综述尚未生成。手动生成只读取已入库资讯，不会触发采集。'));
@@ -409,8 +409,8 @@
       if (state.digestDay !== shanghaiToday()) appendDigestFailureNotice(content, shanghaiToday(), digest.generated_at);
       clearRecoveredDigestFailureStatus(digest.generated_at);
       if (badge) {
-        badge.textContent = response.stale ? '输入已变化' : '已生成';
-        badge.className = 'badge ' + (response.stale ? 'badge-warn' : 'badge-ok');
+        badge.textContent = '已生成';
+        badge.className = 'badge badge-ok';
       }
       var payload = digest.payload || {};
       var todayTitle = state.digestDay === shanghaiToday() ? '今日 AI 综述' : state.digestDay + ' AI 综述';

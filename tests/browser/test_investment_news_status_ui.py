@@ -77,7 +77,7 @@ def test_digest_selector_lists_dates_and_hides_legacy_multiday_summary(app_url):
         assert state["tag"] == "SELECT"
         assert state["options"] == available["data"]["result"]["days"]
         assert state["title"] == "今日 AI 综述"
-        assert state["badge"] == "输入已变化"
+        assert state["badge"] == "已生成"
         assert "该综述覆盖多日资讯" in state["summary"]
         assert "记录仍保留" in state["summary"]
         assert "旧版跨日输入范围" not in state["meta"]
