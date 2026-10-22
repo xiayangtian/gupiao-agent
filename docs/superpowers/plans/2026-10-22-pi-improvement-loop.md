@@ -67,12 +67,12 @@
 - `RoundReport(status: Literal["improved", "no_issue", "blocked"], title: str, hypothesis: str, acceptance: tuple[str, ...], summary: str, test_paths: tuple[str, ...], usage: UsageRecord)`
 - `ValidationResult(passed: bool, command: tuple[str, ...], exit_code: int, output: str)`
 - `RunReport(run_id: str, branch: str, worktree: Path, rounds: tuple[RoundReport, ...], stop_reason: str, commits: tuple[str, ...], report_path: Path)`
-- `build_parser() -> argparse.ArgumentParser` 与 `main(argv: Sequence[str] | None = None) -> int`。
+- `build_parser() -> argparse.ArgumentParser`、`parse_cli_args(argv: Sequence[str] | None) -> argparse.Namespace` 与 `main(argv: Sequence[str] | None = None) -> int`；参数解析/目标条件校验在 Task 1 完成，预检查和运行分派在 Task 7 接线，避免中间阶段触发实际运行。
 
 - `FakeLoopDependencies` 按 `LoopDependencies` 接口实现 `pi_reports`、`validation_results`、`pi_invocations` 与 `commit_count`，队列式返回预设结果，并为每次测试使用临时 Git 仓库；这些 helper 不启动真实 Pi 或访问真实 Provider。
 - helper 行为与签名：`make_git_repo(tmp_path: Path) -> Path` 初始化 `main` 临时仓库并设置测试作者；`commit_all(repo: Path) -> str` 仅提交该临时仓库变更；`resolve_with_node(root: Path, requested: str, operation: str) -> CompletedProcess[str]` 使用 `node --input-type=module -e` 调用 `.mjs` 路径解析函数；`make_fake_pi(tmp_path: Path, events: list[dict], exit_code: int = 0, sleep_seconds: float = 0) -> Path` 写入可记录 argv、按给定顺序打印 JSONL、可控退出码/延迟的 Python 可执行 stub；`fake_extension(tmp_path: Path) -> Path` 创建空 fixture 文件；`fake_pi_recorded_args(tmp_path: Path) -> list[str]` 读取 stub 记录的 argv；`valid_submit_round_report() -> list[dict]` 返回包含 `message_end` 中结构化 `toolCall` 与对应成功 `tool_execution_end` 的两条 JSONL event；`make_fake_dependencies(tmp_path: Path, pi_reports: list[RoundReport], validation_results: list[ValidationResult]) -> tuple[Path, FakeLoopDependencies]`；`config(**overrides) -> RunConfig`、`improved_report(index: int) -> RoundReport`、`passed() -> ValidationResult`、`success_report() -> RunReport` 构造确定性 dataclass 值。
 
-- [ ] **Step 1: 写参数边界失败测试**
+- [x] **Step 1: 写参数边界失败测试**
 
 ```python
 def test_max_rounds_is_clamped_to_one_through_five():
@@ -82,21 +82,21 @@ def test_max_rounds_is_clamped_to_one_through_five():
     assert parser.parse_args(["--goal", "目标"]).max_rounds == 5
 ```
 
-- [ ] **Step 2: 运行该测试确认失败**
+- [x] **Step 2: 运行该测试确认失败**
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_cli.py::test_max_rounds_is_clamped_to_one_through_five -q`
 Expected: FAIL，因为 CLI/parser 尚不存在。
 
-- [ ] **Step 3: 添加模型和参数解析**
+- [x] **Step 3: 添加模型和参数解析**
 
-在 `models.py` 中用 `dataclass(frozen=True)` 定义上述类型；在 `tests/unit/pi_improvement_testkit.py` 实现前述 helper，fake Pi 仅输出给定 JSONL 并记录 argv；`cli.py` 使用标准库 `argparse`，提供必填 `--goal` 或 `--goal-file`（二选一）、零个或多个 `--context-file`、`--base-ref`（默认 `main`）、`--max-rounds`（1 至 5，默认 5）、`--round-timeout-seconds`（正整数，默认 1200）、可选 `--run-id` 及只读 `--preflight`。真实可执行文件固定通过 `shutil.which("pi")` 解析，不提供自定义命令入口。goal/context 文件必须位于启动 CLI 的仓库目录内、通过同一受保护路径校验，且不能经符号链接逃逸。正常运行拒绝空目标和同时提供两种目标输入；`--preflight` 可不提供目标，但不能同时带目标文本/文件。拒绝超出轮数上限和非正超时。`--run-id` 只接受 `[a-z0-9][a-z0-9-]{0,50}`，冲突时 fail closed。预检查只核对基线/工具/沙箱前置条件，不创建 worktree 或调用模型。
+在 `models.py` 中用 `dataclass(frozen=True)` 定义上述类型；在 `tests/unit/pi_improvement_testkit.py` 实现前述 helper，fake Pi 仅输出给定 JSONL 并记录 argv；`cli.py` 使用标准库 `argparse`，提供必填 `--goal` 或 `--goal-file`（二选一）、零个或多个 `--context-file`、`--base-ref`（默认 `main`）、`--max-rounds`（1 至 5，默认 5）、`--round-timeout-seconds`（正整数，默认 1200）、可选 `--run-id` 及只读 `--preflight`。真实可执行文件固定通过 `shutil.which("pi")` 解析，不提供自定义命令入口。goal/context 文件必须位于启动 CLI 的仓库目录内、通过同一受保护路径校验，且不能经符号链接逃逸。正常运行拒绝空目标和同时提供两种目标输入；`--preflight` 可不提供目标，但不能同时带目标文本/文件。Task 1 完成 parser 与目标条件校验，预检查和控制器分派在 Task 7 实现。拒绝超出轮数上限和非正超时。`--run-id` 只接受 `[a-z0-9][a-z0-9-]{0,50}`，冲突时 fail closed。预检查只核对基线/工具/沙箱前置条件，不创建 worktree 或调用模型。
 
-- [ ] **Step 4: 运行 CLI 单测**
+- [x] **Step 4: 运行 CLI 单测**
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_cli.py -q`
 Expected: PASS；参数边界、默认值和错误输入均覆盖。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add scripts/pi_improvement/__init__.py scripts/pi_improvement/models.py scripts/pi_improvement/cli.py tests/unit/test_pi_improvement_cli.py
@@ -116,7 +116,7 @@ git commit -m "feat: define bounded improvement loop CLI"
 - `commit_round(worktree: Path, round_number: int, summary: str) -> str`
 - `assert_worktree_isolated(worktree: Path, expected_branch: str) -> None`
 
-- [ ] **Step 1: 写冲突和基线隔离失败测试**
+- [x] **Step 1: 写冲突和基线隔离失败测试**
 
 ```python
 def test_worktree_is_created_from_committed_base_without_copying_untracked(tmp_path):
@@ -132,23 +132,23 @@ def test_worktree_is_created_from_committed_base_without_copying_untracked(tmp_p
     assert (repo / "tracked.txt").read_text(encoding="utf-8") == "uncommitted user edit"
 ```
 
-- [ ] **Step 2: 确认失败**
+- [x] **Step 2: 确认失败**
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_worktree.py::test_worktree_is_created_from_committed_base_without_copying_untracked -q`
 Expected: FAIL，因为 worktree helper 尚不存在。
 
-- [ ] **Step 3: 实现固定参数 Git 操作**
+- [x] **Step 3: 实现固定参数 Git 操作**
 
-用 `subprocess.run([...], cwd=repo_root, shell=False, check=False)` 执行固定 Git 子命令；每次调用均禁用 hooks。通过 `git rev-parse --git-common-dir` 读取 common dir：相对值按 `repo_root` 解析、绝对值直接规范化，再取其父目录作为主仓库根目录。目标 worktree 一律放在该根目录 `.worktrees/` 下，不嵌套到当前 linked worktree；若 `.worktrees` 是符号链接、解析到仓库外或权限不可写，则拒绝启动。确认 base ref 可解析并基于其已提交 HEAD 创建 worktree；即使 main worktree 有 tracked/untracked/ignored 本地改动，也绝不暂存、复制、重置或覆盖这些改动；新 worktree 仅包含 committed base 内容。预检查使用 `git config --get-regexp '^filter\.'` 拒绝任一 scope 中会在 `git add` 时执行的自定义 filter 配置；worktree add 和 commit 等所有 Git 调用均设置 `core.hooksPath=/dev/null`，commit 额外禁用签名。分支名固定为 `f"agent/pi-improvement-{run_id}"`；worktree 路径固定为 `common_git_root(repo_root) / ".worktrees" / f"pi-improvement-{run_id}"`；已存在的分支/路径直接失败，不覆盖。提交前检查所有 tracked/untracked 变更路径，拒绝任何受保护路径，只 stage 已逐项验证的文件路径。提交执行 `git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit`，避免运行用户 hooks；并验证 `git diff --check` 成功。commit message 使用轮次号和经长度限制的摘要。
+用 `subprocess.run([...], cwd=repo_root, shell=False, check=False)` 执行固定 Git 子命令；每次调用均禁用 hooks。通过 `git rev-parse --git-common-dir` 读取 common dir：相对值按 `repo_root` 解析、绝对值直接规范化，再取其父目录作为主仓库根目录。目标 worktree 一律放在该根目录 `.worktrees/` 下，不嵌套到当前 linked worktree；若 `.worktrees` 是符号链接、解析到仓库外或权限不可写，则拒绝启动。确认 base ref 可解析并基于其已提交 HEAD 创建 worktree；即使 main worktree 有 tracked/untracked/ignored 本地改动，也绝不暂存、复制、重置或覆盖这些改动；新 worktree 仅包含 committed base 内容。预检查使用 `git config --get-regexp '^filter\.'` 拒绝任一 scope 中会在 `git add` 时执行的自定义 filter 配置；所有 Git 调用均设置 `core.hooksPath=/dev/null`、`core.fsmonitor=false` 并禁用自动 GC/maintenance，避免 hooks/fsmonitor 外部命令；diff 检查禁用 external diff/textconv，commit 额外禁用签名。分支名固定为 `f"agent/pi-improvement-{run_id}"`；worktree 路径固定为 `common_git_root(repo_root) / ".worktrees" / f"pi-improvement-{run_id}"`；已存在的分支/路径直接失败，不覆盖。提交前检查所有 tracked/untracked 变更路径，拒绝任何受保护路径，只 stage 已逐项验证的文件路径。提交执行 `git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit`，避免运行用户 hooks；并验证 `git diff --check` 成功。commit message 使用轮次号和经长度限制的摘要。
 
-- [ ] **Step 4: 覆盖失败边界并运行**
+- [x] **Step 4: 覆盖失败边界并运行**
 
 增加分支/目录冲突、无效 ref、Git 命令失败、commit 失败、tracked/untracked 本地修改保留且不被复制、worktree branch 不匹配测试。
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_worktree.py -q`
 Expected: PASS，所有 Git 操作只落在临时测试仓库或新 worktree。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add scripts/pi_improvement/worktree.py tests/unit/test_pi_improvement_worktree.py
