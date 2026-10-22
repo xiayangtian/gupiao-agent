@@ -775,9 +775,15 @@
       var body = items.map(function (row, index) {
         var absoluteIndex = offset + index;
         var previous = absoluteIndex > 0 ? group.rows[absoluteIndex - 1].value : null;
+        var direction = previous == null || previous === 0 ? 0 : row.value - previous;
+        var directionLabel = direction > 0 ? '上涨' : (direction < 0 ? '下跌' : '持平');
+        var directionClass = direction > 0 ? 'chat-market-direction-up'
+          : (direction < 0 ? 'chat-market-direction-down' : 'chat-market-direction-neutral');
+        var changeText = previous == null || previous === 0 ? '—' : percent(row.value, previous);
+        var changeHtml = '<span class="' + directionClass + '">' + directionLabel + ' ' + escapeHtml(changeText) + '</span>';
         return '<tr><td>' + escapeHtml(row.period) + '</td><td class="chat-inline-market-value">'
           + escapeHtml(formatFactValue(row.value)) + (group.unit ? ' ' + escapeHtml(group.unit) : '')
-          + '</td><td>' + (previous == null ? '—' : escapeHtml(percent(row.value, previous))) + '</td></tr>';
+          + '</td><td>' + changeHtml + '</td></tr>';
       }).join('');
       var closeLabel = group.metric === 'index_close' ? '收盘点位' : '收盘价';
       return '<div class="chat-inline-market-table-wrap"><table class="chat-inline-market-table" aria-label="'

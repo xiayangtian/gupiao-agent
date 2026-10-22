@@ -1280,6 +1280,13 @@ function renderMarkdown(text) {
   return mdRenderer.render(String(text));
 }
 
+function renderChatAnswerMarkdown(text) {
+  if (window.ChatAnswerPresentation && typeof window.ChatAnswerPresentation.render === 'function') {
+    return window.ChatAnswerPresentation.render(text);
+  }
+  return renderMarkdown(text);
+}
+
 // ── 问答入口：统一跳转智能问答并聚焦当前报告 ──
 
 var analysisQaGotoBtn = $('#analysis-qa-goto-btn');
@@ -2662,7 +2669,7 @@ async function openChatSession(sid) {
     if (st.answerText) {
       var partial = document.createElement('div');
       partial.className = 'chat-msg assistant';
-      partial.innerHTML = renderMarkdown(st.answerText);
+      partial.innerHTML = renderChatAnswerMarkdown(st.answerText);
       box.appendChild(partial);
     }
   }
@@ -3226,9 +3233,10 @@ async function submitQuestion(q, key) {
             assistantEl.textContent = '';
             $('#chat-history').appendChild(assistantEl);
           }
-          assistantEl.textContent = window.ChatRendering
+          var streamingAnswer = window.ChatRendering
             ? window.ChatRendering.normalizeAssistantMarkdown(st.answerText)
             : st.answerText;
+          assistantEl.innerHTML = renderChatAnswerMarkdown(streamingAnswer);
           scrollChatToBottom();
         }
       } else if (parsed.event === 'reasoning_stage') {
@@ -3547,7 +3555,7 @@ function appendChatMsg(sel, role, content, createdAt) {
   var displayed = window.ChatRendering
     ? window.ChatRendering.normalizeAssistantMarkdown(content)
     : content;
-  div.innerHTML = role === 'user' ? escapeHtml(content) : renderMarkdown(displayed);
+  div.innerHTML = role === 'user' ? escapeHtml(content) : renderChatAnswerMarkdown(displayed);
   box.appendChild(div);
   appendMessageTimestamp(box, createdAt);
   box.scrollTop = box.scrollHeight;
@@ -3631,7 +3639,7 @@ function appendAssistantRun(sel, message) {
     ? '<time class="chat-msg-time" datetime="' + escapeHtml(message.created_at) + '">' + escapeHtml(timestampText) + '</time>'
     : '';
   if (displayed || inlineMarketHtml) {
-    parts.push('<div class="chat-msg assistant">' + renderMarkdown(displayed) + inlineMarketHtml + '</div>');
+    parts.push('<div class="chat-msg assistant">' + renderChatAnswerMarkdown(displayed) + inlineMarketHtml + '</div>');
   }
   if (timestampHtml) parts.push(timestampHtml);
   if (rendering) {

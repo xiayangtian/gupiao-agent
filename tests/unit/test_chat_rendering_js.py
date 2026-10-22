@@ -806,6 +806,7 @@ def test_assistant_timestamp_is_rendered_after_the_answer_bubble():
             renderFactsAndConflicts:empty, renderRunArtifacts:empty, renderVerification:empty,
             renderRunStatus:empty, renderResearchRecovery:empty, renderRunReuseActions:empty}}}},
           $:() => box, renderMarkdown:value => '<p>' + value + '</p>',
+          renderChatAnswerMarkdown:value => '<rich>' + value + '</rich>',
           formatChatTimestamp:() => '10/16 16:20', escapeHtml:value => String(value),
           document:{{createElement:() => wrapper}}, appendSupplementSummary:empty,
           researchRunOwners:{{}}, chatSessionId:'fixture-session'
@@ -818,6 +819,35 @@ def test_assistant_timestamp_is_rendered_after_the_answer_bubble():
     )
 
     assert '</div><time class="chat-msg-time" datetime="2026-10-16T08:20:00Z">10/16 16:20</time>' in result["html"]
+
+
+def test_answer_presentation_renderer_is_used_only_for_chat_assistant_output():
+    source = APP_JS.read_text(encoding="utf-8")
+    assert "function renderChatAnswerMarkdown(text)" in source
+    assert "ChatAnswerPresentation.render(text)" in source
+    assert "renderChatAnswerMarkdown(displayed)" in source
+    assert "renderChatAnswerMarkdown(st.answerText)" in source
+    assert "role === 'user' ? escapeHtml(content) : renderChatAnswerMarkdown(displayed)" in source
+    assert "appendQa" in source
+    assert "div.innerHTML = role === 'user' ? escapeHtml(content) : renderMarkdown(content);" in source
+
+
+def test_market_direction_labels_require_computable_structured_facts():
+    result = _run_node(
+        f"""
+        const r=require({json.dumps(str(CHAT_RENDERING_JS))});
+        const run={{execution_plan:{{source_mode:'external_market'}},facts:[
+          {{source_category:'market',metric:'price',value:10,unit:'元',period:'2026-10-01',company_code:'600000'}},
+          {{source_category:'market',metric:'price',value:12,unit:'元',period:'2026-10-02',company_code:'600000'}},
+          {{source_category:'market',metric:'price',value:8,unit:'元',period:'2026-10-03',company_code:'600000'}}]}};
+        const html=r.renderInlineMarketFacts(run);
+        console.log(JSON.stringify({{html}}));
+        """
+    )
+    html = result["html"]
+    assert "chat-market-direction-up" in html and "上涨" in html
+    assert "chat-market-direction-down" in html and "下跌" in html
+    assert 'class="chat-market-direction-neutral">持平 —' in html
 
 
 def test_research_workspace_document_has_no_memory_surface():
@@ -1129,6 +1159,7 @@ def test_append_assistant_run_places_market_table_inside_answer_bubble():
             renderRunStatus:empty, renderResearchRecovery:empty, renderRunReuseActions:empty
           }}}},
           $:() => box, renderMarkdown:value => '<p>' + value + '</p>',
+          renderChatAnswerMarkdown:value => '<rich>' + value + '</rich>',
           formatChatTimestamp:() => '', escapeHtml:value => String(value),
           document:{{createElement:() => wrapper}}, appendSupplementSummary:empty,
           researchRunOwners:{{}}, chatSessionId:'fixture-session'
@@ -1138,7 +1169,7 @@ def test_append_assistant_run_places_market_table_inside_answer_bubble():
         console.log(JSON.stringify({{html:wrapper.innerHTML, events}}));
         """
     )
-    assert '<p>短期结论</p><section class="chat-inline-market">逐日行情</section>' in result['html']
+    assert '<rich>短期结论</rich><section class="chat-inline-market">逐日行情</section>' in result['html']
     assert result['events'] == ['append', 'mount-after-append']
 
 
