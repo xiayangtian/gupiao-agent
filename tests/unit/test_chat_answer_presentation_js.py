@@ -70,6 +70,7 @@ def test_semantic_answer_styles_cover_responsive_sections_and_direction_labels()
         ".chat-market-direction-down",
         ".chat-market-direction-neutral",
         ".chat-msg.assistant a:focus-visible",
+        ".chat-answer-section--risk a",
         '.chat-answer-table--comparison td::before',
     ):
         assert selector in css

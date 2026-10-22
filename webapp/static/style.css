@@ -2377,6 +2377,7 @@ input, select, button { font-family: inherit; font-size: inherit; }
 .chat-answer-section--risk h1,
 .chat-answer-section--risk h2,
 .chat-answer-section--risk h3 { color: #713600; }
+.chat-answer-section--risk a { color: var(--accent-hover); }
 .chat-answer-section--comparison { background: transparent; padding-inline: 0; }
 .chat-answer-table { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }
 .chat-answer-table th,
