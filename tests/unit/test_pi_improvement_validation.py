@@ -36,9 +36,18 @@ def test_validation_accepts_only_existing_regular_unit_test_files(tmp_path):
 
 
 def test_sandbox_profile_denies_network_and_limits_file_access(tmp_path):
-    worktree = tmp_path / "worktree"
-    home = tmp_path / "sandbox-home"
-    worktree.mkdir()
+    worktree = make_git_repo(tmp_path)
+    protected_data = worktree / "data"
+    protected_data.mkdir()
+    (protected_data / "portfolio.json").write_text("private fixture", encoding="utf-8")
+    controller = worktree / "scripts" / "pi_improvement"
+    controller.mkdir(parents=True)
+    (controller / "controller.py").write_text("trusted controller fixture", encoding="utf-8")
+    (worktree / ".env.local").write_text("OPENAI_API_KEY=fake-fixture-secret", encoding="utf-8")
+    commit_all(worktree)
+    temporary_root = tmp_path / "validation-temp"
+    temporary_root.mkdir()
+    home = temporary_root / "sandbox-home"
     home.mkdir()
 
     profile = validation.build_sandbox_profile(worktree, home, Path(sys.executable).resolve())
@@ -47,6 +56,8 @@ def test_sandbox_profile_denies_network_and_limits_file_access(tmp_path):
     assert "(deny network-outbound)" in profile
     assert "(deny network-inbound)" in profile
     assert f"(subpath \"{worktree.resolve()}\")" in profile
+    assert f"(subpath \"{(worktree / 'data').resolve()}\")" in profile
+    assert f"(subpath \"{(worktree / 'scripts' / 'pi_improvement').resolve()}\")" in profile
     assert f"(subpath \"{home.resolve()}\")" in profile
     assert f"(subpath \"{Path.home().resolve()}\")" in profile
     assert "(require-not (require-any" in profile
@@ -63,6 +74,17 @@ def test_run_allowed_validation_executes_in_offline_restricted_sandbox(tmp_path,
     outside_read = (tmp_path / "outside-secret.txt").resolve()
     outside_read.write_text("not available to sandboxed tests", encoding="utf-8")
     outside_write = (tmp_path / "outside-write.txt").resolve()
+    protected_data = worktree / "data" / "portfolio.json"
+    protected_data.parent.mkdir(parents=True)
+    protected_data.write_text("private fixture", encoding="utf-8")
+    protected_controller = worktree / "scripts" / "pi_improvement" / "controller.py"
+    protected_controller.parent.mkdir(parents=True)
+    protected_controller.write_text("trusted controller fixture", encoding="utf-8")
+    protected_secret = worktree / ".env.local"
+    protected_secret.write_text("OPENAI_API_KEY=fake-fixture-secret", encoding="utf-8")
+    project_agents = worktree / "AGENTS.md"
+    project_agents.write_text("read-only project test instructions", encoding="utf-8")
+    protected_write = worktree / "data" / "generated.json"
     test_file = tests_dir / "test_sandbox_probe.py"
     test_file.write_text(
         "import os, socket, subprocess\n"
@@ -78,6 +100,25 @@ def test_run_allowed_validation_executes_in_offline_restricted_sandbox(tmp_path,
         f"    try: Path({str(outside_write)!r}).write_text('escape', encoding='utf-8')\n"
         "    except PermissionError: pass\n"
         "    else: raise AssertionError('sandbox wrote outside the worktree')\n"
+        f"    try: Path({str(protected_data)!r}).read_text(encoding='utf-8')\n"
+        "    except PermissionError: pass\n"
+        "    else: raise AssertionError('sandbox read protected repository data')\n"
+        f"    try: Path({str(protected_write)!r}).write_text('escape', encoding='utf-8')\n"
+        "    except PermissionError: pass\n"
+        "    else: raise AssertionError('sandbox wrote protected repository data')\n"
+        f"    try: Path({str(protected_controller)!r}).write_text('escape', encoding='utf-8')\n"
+        "    except PermissionError: pass\n"
+        "    else: raise AssertionError('sandbox modified protected controller code')\n"
+        f"    try: Path({str(protected_secret)!r}).read_text(encoding='utf-8')\n"
+        "    except PermissionError: pass\n"
+        "    else: raise AssertionError('sandbox read a protected credential file')\n"
+        f"    try: Path({str(protected_secret)!r}).write_text('escape', encoding='utf-8')\n"
+        "    except PermissionError: pass\n"
+        "    else: raise AssertionError('sandbox modified a protected credential file')\n"
+        f"    assert Path({str(project_agents)!r}).read_text(encoding='utf-8') == 'read-only project test instructions'\n"
+        f"    try: Path({str(project_agents)!r}).write_text('escape', encoding='utf-8')\n"
+        "    except PermissionError: pass\n"
+        "    else: raise AssertionError('sandbox modified project instructions')\n"
         f"    try: os.open({str(Path.home().resolve())!r}, os.O_RDONLY)\n"
         "    except PermissionError: pass\n"
         "    else: raise AssertionError('sandbox opened the host user directory')\n"
@@ -201,7 +242,7 @@ def test_validation_fails_closed_when_sandbox_profile_rejects_execution(tmp_path
 
 
 def test_validation_cli_emits_one_json_result(monkeypatch, capsys, tmp_path):
-    result = ValidationResult(passed=True, command=("sandbox-exec", "<restricted-profile>", "python", "-m", "pytest", "-q"), exit_code=0, output="1 passed")
+    result = ValidationResult(passed=True, command=("sandbox-exec", "<restricted-profile>", "python", "-m", "pytest", "-q", "-p", "no:cacheprovider"), exit_code=0, output="1 passed")
     monkeypatch.setattr(validation, "run_allowed_validation", lambda worktree, paths: result)
 
     code = validation.main(["--worktree", str(tmp_path), "--test-path", "tests/unit/test_safe.py"])
@@ -211,7 +252,7 @@ def test_validation_cli_emits_one_json_result(monkeypatch, capsys, tmp_path):
     assert captured.err == ""
     assert json.loads(captured.out) == {
         "passed": True,
-        "command": ["sandbox-exec", "<restricted-profile>", "python", "-m", "pytest", "-q"],
+        "command": ["sandbox-exec", "<restricted-profile>", "python", "-m", "pytest", "-q", "-p", "no:cacheprovider"],
         "exit_code": 0,
         "output": "1 passed",
     }

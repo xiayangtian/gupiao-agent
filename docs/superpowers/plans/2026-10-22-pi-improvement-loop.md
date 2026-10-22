@@ -66,7 +66,7 @@
 - `UsageRecord(input_tokens: int | None, output_tokens: int | None, cost_usd: float | None, status: Literal["reported", "unknown"])`。
 - `RoundReport(status: Literal["improved", "no_issue", "blocked"], title: str, hypothesis: str, acceptance: tuple[str, ...], summary: str, test_paths: tuple[str, ...], usage: UsageRecord)`
 - `ValidationResult(passed: bool, command: tuple[str, ...], exit_code: int, output: str)`
-- `RunReport(run_id: str, branch: str, worktree: Path, rounds: tuple[RoundReport, ...], stop_reason: str, commits: tuple[str, ...], report_path: Path)`
+- `RunReport(run_id: str, goal: str, branch: str, worktree: Path, rounds: tuple[RoundReport, ...], stop_reason: str, commits: tuple[str, ...], report_path: Path)`
 - `build_parser() -> argparse.ArgumentParser`、`parse_cli_args(argv: Sequence[str] | None) -> argparse.Namespace` 与 `main(argv: Sequence[str] | None = None) -> int`；参数解析/目标条件校验在 Task 1 完成，预检查和运行分派在 Task 7 接线，避免中间阶段触发实际运行。
 
 - `FakeLoopDependencies` 按 `LoopDependencies` 接口实现 `pi_reports`、`validation_results`、`pi_invocations` 与 `commit_count`，队列式返回预设结果，并为每次测试使用临时 Git 仓库；这些 helper 不启动真实 Pi 或访问真实 Provider。
@@ -283,11 +283,11 @@ Expected: FAIL，因为验证器尚不存在。
 
 - [x] **Step 3: 实现最小权限验证进程**
 
-验证器只构建 argv，不接受任意命令字符串。为进程生成临时 HOME、最小环境和 sandbox profile；清除所有未列入 allowlist 的环境变量（包括 Provider key），设置 `PYTHONNOUSERSITE=1`、`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`，cwd 为目标 worktree。沙箱拒绝网络、worktree 外用户数据读写及实际配置文件读取，仅允许读取 Python/toolchain/dependencies 与 worktree，写入 worktree 和隔离 temp；子进程只显式 allow Python、Git、Node 与 `/usr/bin/env`；为测试框架 fake-process stub，额外许可隔离 temp 内的执行文件；`/bin/sh` 不允许。通过最小环境中的固定 `git --exec-path` 查询加入 Git 后端可执行文件；profile 用无副作用的 `python -c pass` 先行预检，沙箱拒绝执行时立即返回 blocked，不进入 pytest。Pi tool 将其运行 Node 的可执行目录加入最小 PATH，供受限 Node 单测使用。没有可用 `/usr/bin/sandbox-exec` 或 profile 拒绝执行时直接返回 blocked，不回退到无沙箱 pytest。验证器 Python CLI 仅输出一个 schema 化 JSON 结果；Pi tool 只把此结构化摘要返回模型。
+验证器只构建 argv，不接受任意命令字符串。为进程生成临时 HOME、最小环境和 sandbox profile；清除所有未列入 allowlist 的环境变量（包括 Provider key），设置 `PYTHONNOUSERSITE=1`、`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`，cwd 为目标 worktree。沙箱拒绝网络及 worktree 外用户数据读写；先枚举已跟踪路径，再以 deny-by-exclusion 限制 worktree 内的 `data`、reports/caches、`.env*` 等保护路径内容读取与写入，同时禁止写入 `.git`、`AGENTS.md` 和 `scripts/pi_improvement`（项目单测仍可读取 AGENTS.md 来验证流程契约）；Pytest 仅获得保护目录的元数据以完成遍历，且关闭 cache provider、显式忽略保护路径。仅允许读取 Python/toolchain/dependencies 与未受保护的 worktree 内容，写入 worktree 中未受保护的代码及隔离 temp；子进程只显式 allow Python、Git、Node 与 `/usr/bin/env`；为测试框架 fake-process stub，额外许可隔离 temp 内的执行文件；`/bin/sh` 不允许。通过最小环境中的固定 `git --exec-path` 查询加入 Git 后端可执行文件；profile 用无副作用的 `python -c pass` 先行预检，沙箱拒绝执行时立即返回 blocked，不进入 pytest。Pi tool 将其运行 Node 的可执行目录加入最小 PATH，供受限 Node 单测使用。没有可用 `/usr/bin/sandbox-exec` 或 profile 拒绝执行时直接返回 blocked，不回退到无沙箱 pytest。验证器 Python CLI 仅输出一个 schema 化 JSON 结果；Pi tool 只把此结构化摘要返回模型。
 
 - [x] **Step 4: 运行验证器单测和安全 smoke test**
 
-测试 argv 不含 shell、环境中无 provider key、路径只在 allowlist 内、环境关闭 pytest 插件自动发现、profile 中拒绝网络且沙箱缺失/预检拒绝时 fail closed。另在宿主侧运行临时 Git fixture 做真实 sandbox smoke，确认网络、用户目录/外部文件读写和 shell 均被拒绝。由于 macOS 不允许从活动沙箱再嵌套启用 sandbox-exec，验证器通过 `PI_IMPROVEMENT_VALIDATION_SANDBOXED=1` 标记并跳过仅需嵌套沙箱的两项集成测试；这两项由宿主侧 smoke 单独验证。
+测试 argv 不含 shell、环境中无 provider key、路径只在 allowlist 内、环境关闭 pytest 插件自动发现/cache provider、profile 中拒绝网络且沙箱缺失/预检拒绝时 fail closed。另在宿主侧运行临时 Git fixture 做真实 sandbox smoke，确认网络、用户目录/外部文件读写、受保护 data 与 `.env` 文件读写、控制器代码写入和 shell 均被拒绝；项目 AGENTS.md 只允许只读，不影响该文档的受限契约测试。由于 macOS 不允许从活动沙箱再嵌套启用 sandbox-exec，验证器通过 `PI_IMPROVEMENT_VALIDATION_SANDBOXED=1` 标记并跳过仅需嵌套沙箱的两项集成测试；这两项由宿主侧 smoke 单独验证。
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_validation.py -q`
 Expected: PASS；测试 fixture 不启动 Web 服务、不访问 Provider 或线上服务。
@@ -305,6 +305,10 @@ git commit -m "feat: sandbox offline improvement validation"
 - Create: `scripts/pi_improvement/controller.py`
 - Create: `scripts/pi_improvement/reporting.py`
 - Modify: `scripts/pi_improvement/cli.py`
+- Modify: `scripts/pi_improvement/models.py` (include the user goal in the run report contract)
+- Modify: `scripts/pi_improvement/worktree.py` (expose pre-validation changed-path safety check)
+- Modify: `tests/unit/pi_improvement_testkit.py`
+- Modify: `tests/unit/test_pi_improvement_worktree.py`
 - Create: `tests/unit/test_pi_improvement_controller.py`
 
 **Interfaces:**
@@ -312,7 +316,7 @@ git commit -m "feat: sandbox offline improvement validation"
 - `LoopDependencies` 是冻结 dataclass：`resolve_pi_cli: Callable[[], Path]`、`create_worktree: Callable[[Path, str, str], tuple[str, Path]]`、`run_pi_round: Callable[[Path, Path, str, Sequence[Path], str, int, int, Path], RoundReport]`、`run_allowed_validation: Callable[[Path, Sequence[str]], ValidationResult]`、`commit_round: Callable[[Path, int, str], str]`、`make_run_id: Callable[[], str]`。控制器只从该依赖对象执行外部操作，便于全程 fake 测试。
 - `render_report(report: RunReport, validation_results: Sequence[ValidationResult]) -> str`：输出 Markdown，不含私有思维链、provider secret 或完整会话 transcript。
 
-- [ ] **Step 1: 写轮数、修复一次和无改进停止测试**
+- [x] **Step 1: 写轮数、修复一次和无改进停止测试**
 
 ```python
 def test_controller_commits_only_verified_rounds_and_stops_after_five(tmp_path):
@@ -327,26 +331,26 @@ def test_controller_commits_only_verified_rounds_and_stops_after_five(tmp_path):
     assert dependencies.pi_invocations == 5
 ```
 
-- [ ] **Step 2: 确认失败**
+- [x] **Step 2: 确认失败**
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_controller.py::test_controller_commits_only_verified_rounds_and_stops_after_five -q`
-Expected: FAIL，因为 controller 尚不存在。
+Expected: FAIL，因为 controller 尚不存在。另一个 pre-validation changed-path 检查测试在实现前因 helper 缺失失败。
 
 - [ ] **Step 3: 实现状态机**
 
-每轮首个 `run_pi_round` 必须提交问题、假设、验收和建议测试文件。`no_issue` 无新改进时停止。`improved` 必须有 worktree diff；验证通过才由 controller commit。验证失败时仅再调用一次 Pi，输入原验收标准、失败测试路径和安全摘要；第二次仍失败则停止，不提交、不 reset、不清理。`blocked`、空 diff、受保护路径变更、无效验收、JSON/工具异常和超时均停止。任何终态都写报告并保留 worktree。
+每轮首个 `run_pi_round` 必须提交问题、假设、验收和建议测试文件。`no_issue` 无新改进时停止。`improved` 必须有 worktree diff，先检查全部 tracked/untracked changed paths、保护路径和 symlink destination，再运行离线沙箱验证；验证通过才由 controller commit。验证失败时仅再调用一次 Pi，输入原验收标准、失败测试路径和脱敏摘要；修复不能改变原验收标准；第二次仍失败则停止，不提交、不 reset、不清理。`blocked`、空 diff、受保护路径变更、无效验收、JSON/工具异常和超时均停止。任何终态都写脱敏 Markdown 报告并保留 worktree；报告以 run-id 唯一文件写在 `.worktrees/` 下与 worktree 并列（不在 Pi/测试沙箱可写范围），且不包含原始 validation transcript。
 
 - [ ] **Step 4: 运行状态机矩阵**
 
-覆盖 max_rounds 1/5、no_issue、通过提交、首测失败/修复通过、两次失败停止、无 diff、diff 超出保护区、Pi 超时、报告写入、usage 缺失标 unknown 和禁止自动合并/重启。
+覆盖 max_rounds 1/5、no_issue、通过提交、首测失败/修复通过、两次失败停止、验收条件漂移停止、无 diff、diff 超出保护区、Pi 超时、验证环境 blocked、报告写入/凭据脱敏、usage 缺失标 unknown 和禁止自动合并/重启。
 
-Run: `python3 -m pytest tests/unit/test_pi_improvement_controller.py -q`
-Expected: PASS；所有外部调用均由 fake dependencies 截获。
+Run: `python3 -m pytest tests/unit/test_pi_improvement_controller.py tests/unit/test_pi_improvement_worktree.py -q`
+Expected: PASS；所有 Pi/Provider 调用均由 fake dependencies 截获。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add scripts/pi_improvement/controller.py scripts/pi_improvement/reporting.py scripts/pi_improvement/cli.py tests/unit/test_pi_improvement_controller.py
+git add docs/superpowers/plans/2026-10-22-pi-improvement-loop.md scripts/pi_improvement/controller.py scripts/pi_improvement/reporting.py scripts/pi_improvement/cli.py scripts/pi_improvement/models.py scripts/pi_improvement/worktree.py tests/unit/pi_improvement_testkit.py tests/unit/test_pi_improvement_worktree.py tests/unit/test_pi_improvement_controller.py
 git commit -m "feat: bound Pi improvement rounds and verify each change"
 ```
 

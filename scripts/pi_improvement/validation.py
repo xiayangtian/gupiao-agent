@@ -24,6 +24,21 @@ MAX_TEST_PATHS = 20
 MAX_OUTPUT_BYTES = 256 * 1024
 VALIDATION_TIMEOUT_SECONDS = 600
 _TEST_PATH = re.compile(r"^tests/unit/test_[A-Za-z0-9_.-]+\.py$")
+_SANDBOX_PROTECTED_COMPONENTS = {
+    ".git",
+    ".worktrees",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".cache",
+    "data",
+    "reports",
+    "cache",
+    "build",
+    "dist",
+    "node_modules",
+}
+_SANDBOX_PROTECTED_FILES = {".gitattributes", ".gitignore", ".gitmodules", "pi-improvement-report.md"}
 
 
 def validate_test_paths(worktree: Path, test_paths: Sequence[str]) -> tuple[Path, ...]:
@@ -76,7 +91,98 @@ def validate_test_paths(worktree: Path, test_paths: Sequence[str]) -> tuple[Path
 
 
 def _profile_path(path: Path) -> str:
-    return json.dumps(str(path.resolve(strict=True)), ensure_ascii=False)
+    return json.dumps(os.path.abspath(os.fspath(path)), ensure_ascii=False)
+
+
+def _tracked_worktree_paths(worktree: Path, sandbox_home: Path) -> tuple[str, ...]:
+    git_executable = shutil.which("git")
+    if not git_executable:
+        raise RuntimeError("Git is required to inspect protected worktree paths")
+    env = {
+        "PATH": os.pathsep.join((str(Path(git_executable).resolve().parent), "/usr/bin", "/bin")),
+        "HOME": str(sandbox_home),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_OPTIONAL_LOCKS": "0",
+    }
+    try:
+        result = subprocess.run(
+            (
+                git_executable,
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=false",
+                "ls-files",
+                "-z",
+                "--",
+            ),
+            cwd=worktree,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            shell=False,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("could not inspect tracked worktree paths") from exc
+    if result.returncode != 0:
+        raise RuntimeError("could not inspect tracked worktree paths")
+    decoded = result.stdout.decode("utf-8", errors="surrogateescape")
+    if any(0xDC80 <= ord(character) <= 0xDCFF for character in decoded):
+        raise RuntimeError("worktree contains paths that cannot be represented safely")
+    return tuple(path for path in decoded.split("\0") if path)
+
+
+def _pytest_ignore_paths(worktree: Path, sandbox_home: Path) -> tuple[str, ...]:
+    root = Path(worktree).resolve(strict=True)
+    ignored = {".git", *_SANDBOX_PROTECTED_COMPONENTS, "scripts/pi_improvement"}
+    for relative in _tracked_worktree_paths(root, sandbox_home):
+        parts = Path(relative).parts
+        lowered = tuple(part.lower() for part in parts)
+        for index, part in enumerate(lowered):
+            if (
+                part in _SANDBOX_PROTECTED_COMPONENTS
+                or part.startswith(".env")
+                or part == "agents.md"
+                or part in _SANDBOX_PROTECTED_FILES
+            ):
+                ignored.add(Path(*parts[: index + 1]).as_posix())
+    return tuple(sorted(ignored))
+
+
+def _protected_sandbox_paths(worktree: Path, sandbox_home: Path) -> tuple[set[Path], set[Path]]:
+    root = Path(worktree)
+    read_denied = {
+        root / component for component in _SANDBOX_PROTECTED_COMPONENTS if component != ".git"
+    }
+    write_denied = set(read_denied)
+    write_denied.update((root / ".git", root / "scripts" / "pi_improvement"))
+
+    for relative in _tracked_worktree_paths(root, sandbox_home):
+        parts = Path(relative).parts
+        lowered = tuple(part.lower() for part in parts)
+        for index, part in enumerate(lowered):
+            protected_path = root.joinpath(*parts[: index + 1])
+            if part == "agents.md":
+                write_denied.add(protected_path)
+                continue
+            if (
+                part in _SANDBOX_PROTECTED_COMPONENTS
+                or part.startswith(".env")
+                or part in _SANDBOX_PROTECTED_FILES
+            ):
+                read_denied.add(protected_path)
+                write_denied.add(protected_path)
+        if len(lowered) >= 2 and lowered[:2] == ("scripts", "pi_improvement"):
+            write_denied.add(root / "scripts" / "pi_improvement")
+    return read_denied, write_denied
 
 
 def _existing_executable_candidates(path: Path) -> set[Path]:
@@ -156,13 +262,38 @@ def build_sandbox_profile(worktree: Path, sandbox_home: Path, python_executable:
     temp_root = home.parent.resolve(strict=True)
     if not root.is_dir() or not home.is_dir() or not temp_root.is_dir():
         raise ValueError("sandbox paths must be existing directories")
+    if root == temp_root or root.is_relative_to(temp_root) or temp_root.is_relative_to(root):
+        raise ValueError("worktree and validation temp paths must be disjoint")
     read_roots, executable_paths = _runtime_paths(Path(python_executable), home)
     executable_paths.add(Path("/usr/bin/env"))
+    try:
+        host_home = Path.home().resolve(strict=True)
+    except (OSError, RuntimeError):
+        host_home = Path.home().absolute()
+    if any(path.resolve(strict=False) == host_home for path in read_roots):
+        raise ValueError("toolchain root overlaps the host user directory")
+    if any(root == path or root.is_relative_to(path) for path in read_roots):
+        raise ValueError("worktree overlaps a broad runtime read root")
 
-    read_paths = {root, temp_root, home, *read_roots}
+    read_denied_paths, write_denied_paths = _protected_sandbox_paths(root, home)
+    read_paths = {temp_root, home, *read_roots}
     read_filters = " ".join(f"(subpath {_profile_path(path)})" for path in sorted(read_paths, key=str))
-    write_paths = {root, temp_root}
+    read_denied_filters = " ".join(
+        f"(subpath {_profile_path(path)})" for path in sorted(read_denied_paths, key=str)
+    )
+    write_paths = {temp_root}
     write_filters = " ".join(f"(subpath {_profile_path(path)})" for path in sorted(write_paths, key=str))
+    write_denied_filters = " ".join(
+        f"(subpath {_profile_path(path)})" for path in sorted(write_denied_paths, key=str)
+    )
+    worktree_read_filter = (
+        f"(require-all (subpath {_profile_path(root)}) "
+        f"(require-not (require-any {read_denied_filters})))"
+    )
+    worktree_write_filter = (
+        f"(require-all (subpath {_profile_path(root)}) "
+        f"(require-not (require-any {write_denied_filters})))"
+    )
     exec_filters = " ".join(
         f"(literal {_profile_path(path)})" for path in sorted(executable_paths, key=str)
     )
@@ -182,10 +313,11 @@ def build_sandbox_profile(worktree: Path, sandbox_home: Path, python_executable:
         blocked_read_roots.add(str(Path.home().resolve(strict=True)))
     except (OSError, RuntimeError):
         pass
-    blocked_filters = " ".join(
+    system_blocked_filters = " ".join(
         f"(subpath {json.dumps(path, ensure_ascii=False)})"
         for path in sorted(blocked_read_roots)
     )
+    blocked_filters = f"{system_blocked_filters} {read_denied_filters}"
     metadata_paths = {
         parent
         for path in (root, temp_root, *read_roots)
@@ -194,17 +326,19 @@ def build_sandbox_profile(worktree: Path, sandbox_home: Path, python_executable:
     metadata_filters = " ".join(
         f"(literal {_profile_path(path)})" for path in sorted(metadata_paths, key=str)
     )
-    # Explicit subpaths above re-allow only the isolated worktree, toolchain, and
-    # this validation's disposable HOME/TMPDIR; all other user and temp paths
-    # remain outside the general system-read rule.
+    # The worktree grants explicitly exclude protected paths; the disposable
+    # validation temp root and toolchain are the only other broad read/write roots.
     return "\n".join(
         (
             "(version 1)",
             "(deny default)",
             f"(allow file-read* {read_filters})",
+            f"(allow file-read-metadata (subpath {_profile_path(root)}))",
+            f"(allow file-read* {worktree_read_filter})",
             "(allow file-read* (require-all (subpath \"/\") "
             f"(require-not (require-any {blocked_filters}))))",
             f"(allow file-write* {write_filters})",
+            f"(allow file-write* {worktree_write_filter})",
             f"(allow file-read-metadata {metadata_filters})",
             "(allow file-read* file-write-data (literal \"/dev/null\"))",
             f"(allow process-exec {exec_filters})",
@@ -327,7 +461,7 @@ def _validation_environment(home: Path, temp_dir: Path) -> dict[str, str]:
 
 
 def _blocked_result(paths: Sequence[str], message: str, exit_code: int = 126) -> ValidationResult:
-    command = ("sandbox-exec", "<restricted-profile>", "python", "-m", "pytest", "-q", *paths)
+    command = ("sandbox-exec", "<restricted-profile>", "python", "-m", "pytest", "-q", "-p", "no:cacheprovider", *paths)
     return ValidationResult(passed=False, command=command, exit_code=exit_code, output=message)
 
 
@@ -363,7 +497,17 @@ def run_allowed_validation(worktree: Path, test_paths: Sequence[str]) -> Validat
             )
 
         relative_paths = tuple(path.relative_to(root).as_posix() for path in resolved_paths)
-        command = ("sandbox-exec", "<restricted-profile>", "python", "-m", "pytest", "-q", *relative_paths)
+        ignored_paths = _pytest_ignore_paths(root, home)
+        pytest_args = ["-m", "pytest", "-q", "-p", "no:cacheprovider"]
+        for ignored_path in ignored_paths:
+            pytest_args.extend(("--ignore", ignored_path))
+        command = (
+            "sandbox-exec",
+            "<restricted-profile>",
+            "python",
+            *pytest_args,
+            *relative_paths,
+        )
         sandbox_prefix = (str(SANDBOX_EXECUTABLE), "-p", profile, str(python_executable))
         preflight_code, preflight_output = _run_bounded_process(
             (*sandbox_prefix, "-c", "pass"),
@@ -377,13 +521,7 @@ def run_allowed_validation(worktree: Path, test_paths: Sequence[str]) -> Validat
                 message += f"\n{preflight_output.strip()}"
             return _blocked_result(test_paths, message[:MAX_OUTPUT_BYTES], preflight_code)
 
-        sandbox_command = (
-            *sandbox_prefix,
-            "-m",
-            "pytest",
-            "-q",
-            *relative_paths,
-        )
+        sandbox_command = (*sandbox_prefix, *pytest_args, *relative_paths)
         test_code, test_output = _run_bounded_process(
             sandbox_command,
             cwd=root,
