@@ -167,9 +167,9 @@ git commit -m "feat: isolate improvement runs in git worktrees"
 **Interfaces:**
 - `resolveRepoPath(root: string, requested: string, operation: "read" | "write"): string`：规范化并返回 worktree 内绝对路径；越界/保护路径/不允许的符号链接一律抛 `PathPolicyError`。
 - `registerImprovementTools(pi: ExtensionAPI, context: RunToolContext, Type: TypeBox): void`：只注册列目录、搜索、读、精确文本编辑、写文件、固定验证和结构化轮次报告工具；实现位于 `.mjs` core，`.ts` wrapper 只导入 `Type` 并调用 core。
-- `RunToolContext(root: string, protectedPaths: readonly string[], roundNumber: number, pythonExecutable: string, validationScript: string)`。`run_validation` 只能以 `shell: false` 启动该固定 Python 脚本，传入 worktree 和经 allowlist 校验的测试路径；子进程使用新建的最小 env，不继承 Pi provider secrets。
+- `RunToolContext(root: string, protectedPaths: readonly string[], roundNumber: number, pythonExecutable: string, gitExecutable: string, validationScript: string)`。`gitExecutable` 是外层控制器解析的绝对可执行文件路径，Git 子命令只允许 `check-ignore`/`ls-files` 固定参数、`shell: false` 和剥离全局配置/用户 PATH 的最小环境。`run_validation` 只能以 `shell: false` 启动该固定 Python 脚本，传入 worktree 和经 allowlist 校验的测试路径；子进程 PATH 只包含控制器提供 Python/Git 目录和固定系统目录，不继承 Pi provider secrets。
 
-- [ ] **Step 1: 写路径越界与符号链接失败测试**
+- [x] **Step 1: 写路径越界与符号链接失败测试**
 
 ```python
 def test_guard_rejects_parent_absolute_protected_and_escaping_symlink(tmp_path):
@@ -182,23 +182,23 @@ def test_guard_rejects_parent_absolute_protected_and_escaping_symlink(tmp_path):
         assert resolve_with_node(root, path, "read").returncode != 0
 ```
 
-- [ ] **Step 2: 确认失败**
+- [x] **Step 2: 确认失败**
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_paths.py::test_guard_rejects_parent_absolute_protected_and_escaping_symlink -q`
 Expected: FAIL，因为路径 guard 尚不存在。
 
-- [ ] **Step 3: 实现纯 Node 路径策略与显式 Pi 扩展**
+- [x] **Step 3: 实现纯 Node 路径策略与显式 Pi 扩展**
 
-在 `.mjs` 中用 `path.resolve`/`realpath` 校验候选路径，拒绝绝对输入、`..`、worktree 外路径、`.git`、`.env*`、`data/`、`reports/`、`.worktrees/`、缓存/构建目录、`PI-IMPROVEMENT-REPORT.md`、`scripts/pi_improvement/` 控制器、所有 `AGENTS.md`、`.gitattributes`、`.gitignore`、`.gitmodules` 及任何最终路径解析到受保护目录的 symlink。新建文件须逐级 realpath 最近已存在父目录并确认其仍在 worktree 内。Pi 扩展只读取控制器提供的 `RunToolContext`，不能从用户参数替换 root 或 protected list；`repo_search` 通过 Node fs 遍历并跳过保护路径、超大文件及 ignored 路径，不运行外部命令；不注册 `bash`、MCP、通用子进程或动态扩展工具。精确替换要求 oldText 唯一；对读取/写入字节数、搜索命中数和目录枚举深度设上限；创建新文件时先用固定参数 `git check-ignore --no-index` 检查并拒绝被忽略路径；所有写入在检查父目录和最终目标后原子落盘。`submit_round_report` 只接受单次 schema 合法输入，并返回 Pi terminal tool result，使本轮立即结束。
+在 `.mjs` 中用 `path.resolve`/`realpath` 校验候选路径，拒绝绝对输入、`..`、worktree 外路径、`.git`、`.env*`、`data/`、`reports/`、`.worktrees/`、缓存/构建目录、`PI-IMPROVEMENT-REPORT.md`、`scripts/pi_improvement/` 控制器、所有 `AGENTS.md`、`.gitattributes`、`.gitignore`、`.gitmodules` 及任何最终路径解析到受保护目录的 symlink。新建文件须逐级 realpath 最近已存在父目录并确认其仍在 worktree 内。Pi 扩展只读取控制器提供的 `RunToolContext`，不能从用户参数替换 root 或 protected list；`repo_search` 通过 Node fs 遍历并跳过保护路径、超大文件及 ignored 路径，不运行外部命令；不注册 `bash`、MCP、通用子进程或动态扩展工具。精确替换要求 oldText 唯一；对读取/写入字节数、搜索命中数和目录枚举深度设上限，并将工具输出限制在 Pi 可接受大小；创建新文件时先用控制器提供的绝对 Git 可执行文件运行固定参数 `check-ignore --no-index` 检查并拒绝被忽略路径；所有写入在检查父目录和最终目标后原子落盘。`submit_round_report` 只接受单次 schema 合法输入，并返回 Pi terminal tool result，使本轮立即结束。
 
-- [ ] **Step 4: 验证工具表与路径策略**
+- [x] **Step 4: 验证工具表与路径策略**
 
 增加 root 注入、重复 oldText、只读保护文件、写保护文件、合法嵌套路径、创建新文件、编码错误与工具列表测试。`test_pi_improvement_tools.py` 以 Node fake `ExtensionAPI` 和 fake `Type` 导入 `.mjs` core，断言只注册七个允许工具且 `setActiveTools` 集合完全相同；路径测试通过 Node 子进程对 `.mjs` 导出执行，不加载 Pi 或调用 Provider。
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_paths.py -q`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add scripts/pi_improvement/repo_path_guard.mjs scripts/pi_improvement/pi_tools_core.mjs scripts/pi_improvement/pi_tools.ts tests/unit/test_pi_improvement_paths.py tests/unit/test_pi_improvement_tools.py
