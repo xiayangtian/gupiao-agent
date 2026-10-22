@@ -1,0 +1,1 @@
+superpowers/specs/2026-10-22-pi-improvement-loop-and-chat-memory-design.md
