@@ -111,6 +111,11 @@ def _verify_ref(repo_root: Path, base_ref: str) -> str:
     return result.stdout.strip()
 
 
+def verify_base_ref(repo_root: Path, base_ref: str) -> str:
+    """Read-only verification that a base ref resolves to a committed object."""
+    return _verify_ref(Path(repo_root).resolve(strict=True), base_ref)
+
+
 def create_worktree(repo_root: Path, base_ref: str, run_id: str) -> tuple[str, Path]:
     repo = Path(repo_root).resolve(strict=True)
     if not isinstance(run_id, str) or _RUN_ID_RE.fullmatch(run_id) is None:

@@ -1,4 +1,6 @@
+import json
 from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -148,3 +150,175 @@ def test_prompt_file_resolution_rejects_parent_and_symlink_escape(tmp_path):
         resolve_prompt_file(root, "agents.md")
     with pytest.raises(ValueError):
         resolve_prompt_file(root, "scripts/pi_improvement/controller.py")
+
+
+def test_cli_help_and_invalid_arguments_exit_before_dependency_creation(monkeypatch):
+    from scripts.pi_improvement import cli
+
+    monkeypatch.setattr(cli, "create_default_dependencies", lambda: pytest.fail("parser created runtime dependencies"))
+    with pytest.raises(SystemExit) as help_result:
+        cli.main(["--help"])
+    assert help_result.value.code == 0
+    with pytest.raises(SystemExit) as invalid_result:
+        cli.main(["--goal", "goal", "--max-rounds", "6"])
+    assert invalid_result.value.code == 2
+
+
+def test_cli_passes_goal_and_limit_to_controller_without_live_provider(monkeypatch, tmp_path, capsys):
+    from scripts.pi_improvement import cli
+    from tests.unit.pi_improvement_testkit import success_report
+
+    captured = {}
+    monkeypatch.setattr(
+        cli,
+        "run_improvement_loop",
+        lambda config, repo_root, dependencies: captured.update(goal=config.goal, rounds=config.max_rounds)
+        or success_report(),
+    )
+    monkeypatch.setattr(cli, "create_default_dependencies", lambda: object())
+
+    assert cli.main(["--goal", "修复CLI参数校验", "--max-rounds", "5"], repo_root=tmp_path) == 0
+    assert captured == {"goal": "修复CLI参数校验", "rounds": 5}
+    assert '"run_id": "test-run-1"' in capsys.readouterr().out
+
+
+def test_cli_resolves_goal_and_context_files_before_dispatch(monkeypatch, tmp_path):
+    from scripts.pi_improvement import cli
+    from tests.unit.pi_improvement_testkit import success_report
+
+    (tmp_path / "goal.md").write_text("Review the CLI boundary", encoding="utf-8")
+    (tmp_path / "context.md").write_text("Approved context", encoding="utf-8")
+    captured = {}
+
+    def fake_controller(config, repo_root, dependencies):
+        captured["goal"] = config.goal
+        captured["context_files"] = config.context_files
+        captured["repo_root"] = repo_root
+        return success_report()
+
+    monkeypatch.setattr(cli, "run_improvement_loop", fake_controller)
+    monkeypatch.setattr(cli, "create_default_dependencies", lambda: object())
+
+    assert cli.main(
+        ["--goal-file", "goal.md", "--context-file", "context.md", "--context-file", "context.md"],
+        repo_root=tmp_path,
+    ) == 0
+    assert captured["goal"] == "Review the CLI boundary"
+    assert captured["context_files"] == (tmp_path / "context.md", tmp_path / "context.md")
+    assert captured["repo_root"] == tmp_path
+
+
+def test_cli_preflight_is_read_only_and_never_dispatches_controller(monkeypatch, tmp_path, capsys):
+    import sys
+
+    from scripts.pi_improvement import cli, validation
+    from tests.unit.pi_improvement_testkit import make_git_repo
+
+    repo = make_git_repo(tmp_path)
+    extension = repo / "scripts" / "pi_improvement" / "pi_tools.ts"
+    extension.parent.mkdir(parents=True)
+    extension.write_text("// trusted fixture\n", encoding="utf-8")
+    fake_sandbox = tmp_path / "sandbox-exec"
+    fake_sandbox.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_sandbox.chmod(0o755)
+    monkeypatch.setattr(validation, "SANDBOX_EXECUTABLE", fake_sandbox)
+    before = subprocess.run(("git", "status", "--porcelain"), cwd=repo, text=True, capture_output=True, check=True).stdout
+
+    class Dependencies:
+        def resolve_pi_cli(self):
+            return Path(sys.executable)
+
+    dependencies = Dependencies()
+    monkeypatch.setattr(cli, "create_default_dependencies", lambda: dependencies)
+    monkeypatch.setattr(cli, "run_improvement_loop", lambda *args: pytest.fail("preflight invoked controller"))
+
+    assert cli.main(["--preflight", "--base-ref", "main"], repo_root=repo) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["preflight"] is True
+    assert output["ok"] is True
+    assert {item["name"] for item in output["checks"]} == {
+        "git", "git_repository", "base_ref", "python", "node", "sandbox_exec", "trusted_extension", "pi_cli_version"
+    }
+    assert all(item["ok"] for item in output["checks"])
+    assert not (repo / ".worktrees").exists()
+    after = subprocess.run(("git", "status", "--porcelain"), cwd=repo, text=True, capture_output=True, check=True).stdout
+    assert after == before
+
+
+def test_cli_preflight_fails_closed_when_pi_cli_is_unavailable(monkeypatch, tmp_path, capsys):
+    from scripts.pi_improvement import cli, validation
+    from tests.unit.pi_improvement_testkit import make_git_repo
+
+    repo = make_git_repo(tmp_path)
+    extension = repo / "scripts" / "pi_improvement" / "pi_tools.ts"
+    extension.parent.mkdir(parents=True)
+    extension.write_text("// trusted fixture\n", encoding="utf-8")
+    fake_sandbox = tmp_path / "sandbox-exec"
+    fake_sandbox.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_sandbox.chmod(0o755)
+    monkeypatch.setattr(validation, "SANDBOX_EXECUTABLE", fake_sandbox)
+
+    class Dependencies:
+        def resolve_pi_cli(self):
+            raise RuntimeError("not installed")
+
+    monkeypatch.setattr(cli, "create_default_dependencies", lambda: Dependencies())
+    monkeypatch.setattr(cli, "run_improvement_loop", lambda *args: pytest.fail("failed preflight invoked controller"))
+
+    assert cli.main(["--preflight"], repo_root=repo) == 1
+    output = json.loads(capsys.readouterr().out)
+    assert output["ok"] is False
+    assert next(item for item in output["checks"] if item["name"] == "pi_cli_version")["ok"] is False
+    assert not (repo / ".worktrees").exists()
+
+
+def test_cli_preflight_fails_closed_when_sandbox_executable_is_missing(monkeypatch, tmp_path, capsys):
+    import sys
+
+    from scripts.pi_improvement import cli, validation
+    from tests.unit.pi_improvement_testkit import make_git_repo
+
+    repo = make_git_repo(tmp_path)
+    extension = repo / "scripts" / "pi_improvement" / "pi_tools.ts"
+    extension.parent.mkdir(parents=True)
+    extension.write_text("// trusted fixture\n", encoding="utf-8")
+    monkeypatch.setattr(validation, "SANDBOX_EXECUTABLE", tmp_path / "missing-sandbox-exec")
+
+    class Dependencies:
+        def resolve_pi_cli(self):
+            return Path(sys.executable)
+
+    monkeypatch.setattr(cli, "create_default_dependencies", lambda: Dependencies())
+    monkeypatch.setattr(cli, "run_improvement_loop", lambda *args: pytest.fail("failed preflight invoked controller"))
+
+    assert cli.main(["--preflight"], repo_root=repo) == 1
+    output = json.loads(capsys.readouterr().out)
+    assert next(item for item in output["checks"] if item["name"] == "sandbox_exec")["ok"] is False
+    assert next(item for item in output["checks"] if item["name"] == "pi_cli_version")["ok"] is True
+    assert not (repo / ".worktrees").exists()
+
+
+def test_cli_runs_bounded_controller_end_to_end_with_fake_pi_dependencies(tmp_path, capsys):
+    from scripts.pi_improvement import cli
+    from tests.unit.pi_improvement_testkit import FakeLoopDependencies, commit_all, improved_report, make_git_repo, passed
+
+    repo = make_git_repo(tmp_path)
+    extension = repo / "scripts" / "pi_improvement" / "pi_tools.ts"
+    extension.parent.mkdir(parents=True)
+    extension.write_text("// test-only extension fixture\n", encoding="utf-8")
+    commit_all(repo)
+    dependencies = FakeLoopDependencies(repo, [improved_report(1)], [passed()])
+
+    assert cli.main(
+        ["--goal", "Review a CLI boundary safely", "--max-rounds", "1", "--run-id", "cli-e2e"],
+        repo_root=repo,
+        dependencies=dependencies,
+    ) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["run_id"] == "cli-e2e"
+    assert output["branch"] == "agent/pi-improvement-cli-e2e"
+    assert output["stop_reason"] == "max_rounds"
+    assert len(output["commits"]) == 1
+    assert Path(output["report_path"]).is_file()
+    assert dependencies.pi_invocations == 1
+    assert dependencies.validation_invocations == 1

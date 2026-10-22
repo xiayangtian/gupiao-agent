@@ -1,13 +1,17 @@
-"""Argument parser and trusted prompt-file validation for the CLI."""
+"""Bounded Pi improvement CLI, argument parser, and trusted prompt-file validation."""
 
 import argparse
 from datetime import datetime, timezone
+import json
+import os
 from pathlib import Path, PureWindowsPath
 import re
 import secrets
+import shutil
+import sys
 from typing import Sequence
 
-from .models import DEFAULT_ROUND_TIMEOUT_SECONDS, MAX_ROUNDS, RUN_ID_PATTERN
+from .models import DEFAULT_ROUND_TIMEOUT_SECONDS, MAX_GOAL_CHARS, MAX_ROUNDS, RUN_ID_PATTERN, RunConfig
 
 _PROTECTED_COMPONENTS = {
     ".git",
@@ -26,6 +30,9 @@ _PROTECTED_COMPONENTS = {
 _PROTECTED_FILES = {".gitattributes", ".gitignore", ".gitmodules", "PI-IMPROVEMENT-REPORT.md"}
 _PROTECTED_COMPONENTS_LOWER = frozenset(value.lower() for value in _PROTECTED_COMPONENTS)
 _PROTECTED_FILES_LOWER = frozenset(value.lower() for value in _PROTECTED_FILES)
+
+# A module-level seam allows tests to inject a controller without importing Pi.
+run_improvement_loop = None
 
 
 def _positive_int(value: str) -> int:
@@ -149,3 +156,150 @@ def resolve_prompt_file(repo_root: Path, requested: str) -> Path:
     if not resolved.is_file():
         raise ValueError("prompt file must be a regular file")
     return resolved
+
+
+def _emit_json(payload: dict, stream) -> None:
+    print(json.dumps(payload, ensure_ascii=False, sort_keys=True), file=stream)
+
+
+def _preflight(repo_root: Path, base_ref: str, dependencies) -> list[dict[str, str | bool]]:
+    checks: list[dict[str, str | bool]] = []
+
+    def check(name: str, operation) -> object | None:
+        try:
+            value = operation()
+        except Exception as exc:
+            checks.append({"name": name, "ok": False, "error": type(exc).__name__})
+            return None
+        checks.append({"name": name, "ok": True})
+        return value
+
+    git_executable = check("git", lambda: shutil.which("git"))
+    if not git_executable:
+        if checks[-1]["ok"]:
+            checks[-1] = {"name": "git", "ok": False, "error": "not_found"}
+        common_root = None
+    else:
+        from .worktree import common_git_root
+
+        common_root = check("git_repository", lambda: common_git_root(repo_root))
+    if common_root is None:
+        checks.append({"name": "base_ref", "ok": False, "error": "repository_unavailable"})
+    else:
+        from .worktree import verify_base_ref
+
+        check("base_ref", lambda: verify_base_ref(repo_root, base_ref))
+
+    python_path = Path(sys.executable)
+    check("python", lambda: python_path if python_path.is_file() and os.access(python_path, os.X_OK) else _raise("not_executable"))
+    node_executable = check("node", lambda: shutil.which("node"))
+    if not node_executable and checks[-1]["ok"]:
+        checks[-1] = {"name": "node", "ok": False, "error": "not_found"}
+
+    from .validation import SANDBOX_EXECUTABLE
+
+    check(
+        "sandbox_exec",
+        lambda: SANDBOX_EXECUTABLE
+        if SANDBOX_EXECUTABLE.is_file() and os.access(SANDBOX_EXECUTABLE, os.X_OK)
+        else _raise("not_executable"),
+    )
+
+    extension = repo_root / "scripts" / "pi_improvement" / "pi_tools.ts"
+
+    def trusted_extension():
+        root = repo_root.resolve(strict=True)
+        if any((root / part).is_symlink() for part in ("scripts", "scripts/pi_improvement", "scripts/pi_improvement/pi_tools.ts")):
+            raise ValueError("trusted extension path contains a symlink")
+        resolved = extension.resolve(strict=True)
+        if not resolved.is_file() or not resolved.is_relative_to(root):
+            raise ValueError("trusted extension is unavailable")
+        return resolved
+
+    check("trusted_extension", trusted_extension)
+
+    def pi_cli():
+        resolved = Path(dependencies.resolve_pi_cli()).resolve(strict=True)
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
+            raise RuntimeError("Pi CLI is not executable")
+        return resolved
+
+    check("pi_cli_version", pi_cli)
+    return checks
+
+
+def _raise(message: str):
+    raise RuntimeError(message)
+
+
+def _error_detail(exc: Exception) -> str:
+    from .reporting import redact_sensitive_text
+
+    return redact_sensitive_text(str(exc))[:1_000]
+
+
+def main(argv: Sequence[str] | None = None, *, repo_root: Path | None = None, dependencies=None) -> int:
+    """Run one bounded loop or perform a no-model local prerequisite check."""
+    args = parse_cli_args(argv)
+    try:
+        root = Path(repo_root if repo_root is not None else Path.cwd()).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError("repository root must be a directory")
+    except (OSError, RuntimeError, ValueError) as exc:
+        _emit_json({"error": "repository_root_invalid", "detail": _error_detail(exc)}, sys.stderr)
+        return 2
+
+    try:
+        active_dependencies = dependencies if dependencies is not None else create_default_dependencies()
+        if args.preflight:
+            checks = _preflight(root, args.base_ref, active_dependencies)
+            ok = all(check["ok"] is True for check in checks)
+            _emit_json({"preflight": True, "ok": ok, "checks": checks}, sys.stdout)
+            return 0 if ok else 1
+
+        if args.goal_file is not None:
+            goal_path = resolve_prompt_file(root, args.goal_file)
+            if goal_path.stat().st_size > MAX_GOAL_CHARS * 4:
+                raise ValueError(f"goal file exceeds {MAX_GOAL_CHARS} characters")
+            goal = goal_path.read_text(encoding="utf-8")
+        else:
+            goal = args.goal
+        context_files = tuple(resolve_prompt_file(root, path) for path in args.context_file)
+        config = RunConfig(
+            goal=goal,
+            base_ref=args.base_ref,
+            context_files=context_files,
+            max_rounds=args.max_rounds,
+            round_timeout_seconds=args.round_timeout_seconds,
+            run_id=args.run_id,
+        )
+    except (OSError, UnicodeError, ValueError) as exc:
+        _emit_json({"error": "invalid_request", "detail": _error_detail(exc)}, sys.stderr)
+        return 2
+
+    try:
+        runner = run_improvement_loop
+        if runner is None:
+            from .controller import run_improvement_loop as runner
+        report = runner(config, root, active_dependencies)
+    except Exception as exc:
+        _emit_json({"error": "improvement_loop_failed", "detail": _error_detail(exc)}, sys.stderr)
+        return 1
+
+    _emit_json(
+        {
+            "run_id": report.run_id,
+            "branch": report.branch,
+            "worktree": str(report.worktree),
+            "report_path": str(report.report_path),
+            "stop_reason": report.stop_reason,
+            "rounds": len(report.rounds),
+            "commits": list(report.commits),
+        },
+        sys.stdout,
+    )
+    return 0 if report.stop_reason in {"no_issue", "max_rounds"} else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

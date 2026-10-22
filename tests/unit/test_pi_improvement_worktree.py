@@ -51,6 +51,16 @@ def test_create_worktree_rejects_invalid_run_ids_and_refs(tmp_path):
         _api().create_worktree(repo, "missing-base-ref", "invalid-ref")
 
 
+def test_verify_base_ref_is_read_only_and_rejects_unknown_refs(tmp_path):
+    repo = make_git_repo(tmp_path)
+    before = _run_git(repo, "status", "--porcelain")
+    commit = _api().verify_base_ref(repo, "main")
+    assert len(commit) == 40
+    assert _run_git(repo, "status", "--porcelain") == before
+    with pytest.raises(RuntimeError):
+        _api().verify_base_ref(repo, "missing-ref")
+
+
 def test_create_worktree_fails_closed_on_existing_branch_or_path(tmp_path):
     repo = make_git_repo(tmp_path)
     _run_git(repo, "branch", "agent/pi-improvement-branch-conflict")

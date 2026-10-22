@@ -360,17 +360,19 @@ git commit -m "feat: bound Pi improvement rounds and verify each change"
 
 **Files:**
 - Modify: `scripts/pi_improvement/cli.py`
+- Modify: `scripts/pi_improvement/worktree.py` (read-only base-ref preflight helper)
 - Create: `docs/pi-improvement-loop.md`
 - Modify: `docs/superpowers/DESIGN-REGISTRY.md`
 - Modify: `tests/unit/test_design_registry.py`
 - Test: `tests/unit/test_pi_improvement_cli.py`
+- Test: `tests/unit/test_pi_improvement_worktree.py`
 - Test: `tests/unit/test_pi_improvement_controller.py`
 
 **Interfaces:**
 - CLI 支持 `python3 -m scripts.pi_improvement.cli --goal "优化智能问答记忆" --context-file docs/superpowers/specs/2026-10-22-pi-improvement-loop-design.md --base-ref main --max-rounds 5`，输出 run id、分支、worktree、报告路径和停止原因；`--preflight` 只读检查启动条件，不创建 worktree 或调用模型。可选 `--run-id` 让调用方确定性指定唯一 run id。真实 Pi 可执行文件固定解析为 `pi`，不提供任意命令覆盖。
 - 测试入口提供 `--help`、无效参数错误码和依赖注入入口；用户常规运行不会启用 mock Pi。
 
-- [ ] **Step 1: 写端到端 fake CLI 测试**
+- [x] **Step 1: 写端到端 fake CLI 测试**
 
 ```python
 def test_cli_passes_goal_and_limit_to_controller_without_live_provider(monkeypatch, tmp_path):
@@ -380,25 +382,25 @@ def test_cli_passes_goal_and_limit_to_controller_without_live_provider(monkeypat
     assert captured == {"goal": "优化记忆", "rounds": 5}
 ```
 
-- [ ] **Step 2: 确认失败**
+- [x] **Step 2: 确认失败**
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_cli.py::test_cli_passes_goal_and_limit_to_controller_without_live_provider -q`
 Expected: FAIL，当前 CLI 集成尚未完成。
 
-- [ ] **Step 3: 完成入口和用户说明**
+- [x] **Step 3: 完成入口和用户说明**
 
 实现 `--goal-file`、repeatable `--context-file`、`--base-ref`、`--max-rounds`、`--round-timeout-seconds`、可选 `--run-id` 和只读 `--preflight`。在 `docs/pi-improvement-loop.md` 记录显式命令、安全限制、模型 API 成本、运行分支/worktree 与 `.worktrees/<worktree-name>-REPORT.md` 侧车报告位置和人工审查步骤；不得声称沙箱能完全抵御恶意代码。未合入前不修改 README 的功能说明或 FEATURE-CATALOG。更新设计台账阶段 1 计划链接；阶段 2 状态保持待实现。
 
-- [ ] **Step 4: 执行聚焦完整回归**
+- [x] **Step 4: 执行聚焦完整回归**
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_cli.py tests/unit/test_pi_improvement_worktree.py tests/unit/test_pi_improvement_paths.py tests/unit/test_pi_improvement_tools.py tests/unit/test_pi_improvement_runner.py tests/unit/test_pi_improvement_validation.py tests/unit/test_pi_improvement_controller.py tests/unit/test_design_registry.py -q`
 Expected: PASS。另运行 `python3 -m compileall -q scripts/pi_improvement`、`node --check scripts/pi_improvement/repo_path_guard.mjs`、`node --check scripts/pi_improvement/pi_tools_core.mjs`、`git diff --check`。不得调用真实 `pi` 或 Provider。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
-git add scripts/pi_improvement docs/pi-improvement-loop.md docs/superpowers/DESIGN-REGISTRY.md tests/unit/test_pi_improvement_*.py tests/unit/test_design_registry.py
-git commit -m "docs: expose bounded Pi improvement workflow"
+git add scripts/pi_improvement docs/pi-improvement-loop.md docs/superpowers/DESIGN-REGISTRY.md docs/superpowers/plans/2026-10-22-pi-improvement-loop.md tests/unit/test_pi_improvement_*.py tests/unit/test_design_registry.py
+git commit -m "feat: add bounded Pi improvement CLI and guide"
 ```
 
 ## 执行停止条件

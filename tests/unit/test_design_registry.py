@@ -157,6 +157,24 @@ def test_project_workflow_defines_registry_updates_and_direct_execution():
         assert requirement in policy
 
 
+def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented():
+    records = {record["title"]: record for record in _main_records()}
+    stage_one = records["Pi CLI 有界代码改进闭环（阶段 1）"]
+    stage_two = records["智能问答个人记忆首次迭代（阶段 2）"]
+
+    assert stage_one["status"] == "实施中"
+    assert stage_one["executability"] == "—"
+    assert "plans/2026-10-22-pi-improvement-loop.md" in stage_one["plan"]
+    assert stage_two["status"] == "待实现"
+    assert stage_two["executability"] == "可直接执行"
+    assert "plans/2026-10-22-personal-chat-memory-first-run.md" in stage_two["plan"]
+
+    guide = (ROOT / "docs/pi-improvement-loop.md").read_text(encoding="utf-8")
+    for requirement in ("--preflight", "模型 API 调用与费用", "不会自动合并", "恶意代码", "阶段 2"):
+        assert requirement in guide
+    assert "personal-chat-memory-first-run.md" not in guide
+
+
 def _catalog_backtick_paths(text: str):
     """提取目录中形如 `a/b.py` 的可验证仓库路径。"""
     candidates = re.findall(r"`([A-Za-z0-9_./-]+\.(?:py|js|css|md))`", text)
