@@ -60,6 +60,26 @@ def test_renderer_rejects_unsafe_link_schemes_and_keeps_http_links():
     assert 'href="https://example.com"' in result
 
 
+def test_semantic_answer_styles_cover_responsive_sections_and_direction_labels():
+    css = (ROOT / "webapp/static/style.css").read_text()
+    for selector in (
+        ".chat-answer-section--conclusion",
+        ".chat-answer-section--risk",
+        ".chat-answer-table--comparison",
+        ".chat-market-direction-up",
+        ".chat-market-direction-down",
+        ".chat-market-direction-neutral",
+        ".chat-msg.assistant a:focus-visible",
+        '.chat-answer-table--comparison td::before',
+    ):
+        assert selector in css
+    result = render("## 对比\n\n| 指标 | 甲公司 | 乙公司 |\n| --- | --- | --- |\n| 毛利率 | 40% | 35% |\n\n## 风险与限制\n\n样本有限。\n\n[来源](https://example.com)")
+    assert 'chat-answer-section--comparison' in result
+    assert 'chat-answer-section--risk' in result
+    assert 'data-label="甲公司"' in result and 'data-label="乙公司"' in result
+    assert 'href="https://example.com"' in result
+
+
 def test_renderer_does_not_style_unknown_headings_or_false_positive_tables():
     result = render("## 用户自定义风险判断\n\n说明。\n\n| 名称 |\n| --- |\n| 项目 |")
     assert 'chat-answer-section--risk' not in result
