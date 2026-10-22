@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path, PureWindowsPath
 import re
+from typing import Sequence
 
 from .models import DEFAULT_ROUND_TIMEOUT_SECONDS, MAX_ROUNDS, RUN_ID_PATTERN
 
@@ -76,6 +77,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="check local prerequisites without creating a worktree or invoking a model",
     )
     return parser
+
+
+def parse_cli_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.preflight:
+        if args.goal is not None or args.goal_file is not None:
+            parser.error("--preflight cannot be combined with --goal or --goal-file")
+    elif args.goal is None and args.goal_file is None:
+        parser.error("a non-empty --goal or --goal-file is required")
+    elif args.goal is not None and not args.goal.strip():
+        parser.error("--goal must not be empty")
+    elif args.goal_file is not None and not args.goal_file.strip():
+        parser.error("--goal-file must not be empty")
+    return args
 
 
 def resolve_prompt_file(repo_root: Path, requested: str) -> Path:

@@ -11,6 +11,14 @@ def _build_parser():
     return build_parser()
 
 
+def _parse_cli_args(argv):
+    try:
+        from scripts.pi_improvement.cli import parse_cli_args
+    except (ImportError, ModuleNotFoundError) as exc:
+        pytest.fail(f"CLI input validation is not implemented: {exc}")
+    return parse_cli_args(argv)
+
+
 def test_max_rounds_is_clamped_to_one_through_five():
     parser = _build_parser()
     with pytest.raises(SystemExit) as exc_info:
@@ -44,6 +52,22 @@ def test_goal_text_and_goal_file_are_mutually_exclusive():
     parser = _build_parser()
     with pytest.raises(SystemExit):
         parser.parse_args(["--goal", "目标", "--goal-file", "design.md"])
+
+
+def test_normal_runs_require_nonempty_goal_or_goal_file():
+    with pytest.raises(SystemExit):
+        _parse_cli_args([])
+    with pytest.raises(SystemExit):
+        _parse_cli_args(["--goal", "   "])
+    assert _parse_cli_args(["--goal-file", "docs/goal.md"]).goal_file == "docs/goal.md"
+
+
+def test_preflight_rejects_goal_inputs_but_allows_no_goal():
+    assert _parse_cli_args(["--preflight"]).preflight is True
+    with pytest.raises(SystemExit):
+        _parse_cli_args(["--preflight", "--goal", "goal"])
+    with pytest.raises(SystemExit):
+        _parse_cli_args(["--preflight", "--goal-file", "docs/goal.md"])
 
 
 def test_context_files_are_repeatable():
