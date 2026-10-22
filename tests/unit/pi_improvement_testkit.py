@@ -55,17 +55,21 @@ def make_fake_pi(
 ) -> Path:
     tmp_path.mkdir(parents=True, exist_ok=True)
     args_path = tmp_path / "fake-pi-argv.json"
+    env_path = tmp_path / "fake-pi-env.json"
     event_json = json.dumps(events, ensure_ascii=False)
     script = tmp_path / "fake-pi"
     script.write_text(
         "#!/usr/bin/env python3\n"
-        "import json, sys, time\n"
+        "import json, os, sys, time\n"
         f"events = json.loads({event_json!r})\n"
         f"args_path = {str(args_path)!r}\n"
+        f"env_path = {str(env_path)!r}\n"
         f"sleep_seconds = {sleep_seconds!r}\n"
         f"exit_code = {exit_code!r}\n"
         "with open(args_path, 'w', encoding='utf-8') as stream:\n"
         "    json.dump(sys.argv[1:], stream)\n"
+        "with open(env_path, 'w', encoding='utf-8') as stream:\n"
+        "    json.dump({key: os.environ.get(key) for key in ('PI_IMPROVEMENT_ROOT', 'PI_IMPROVEMENT_ROUND', 'PI_IMPROVEMENT_PYTHON', 'PI_IMPROVEMENT_GIT', 'PI_IMPROVEMENT_VALIDATION_SCRIPT', 'PI_SKIP_VERSION_CHECK', 'NODE_OPTIONS', 'NODE_PATH', 'OPENAI_API_KEY')}, stream)\n"
         "for event in events:\n"
         "    print(json.dumps(event, ensure_ascii=False, separators=(',', ':')), flush=True)\n"
         "if sleep_seconds:\n"
@@ -78,14 +82,18 @@ def make_fake_pi(
 
 
 def fake_extension(tmp_path: Path) -> Path:
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    extension = tmp_path / "fake-extension.ts"
+    extension = tmp_path / "scripts" / "pi_improvement" / "pi_tools.ts"
+    extension.parent.mkdir(parents=True, exist_ok=True)
     extension.write_text("// test fixture\n", encoding="utf-8")
     return extension
 
 
 def fake_pi_recorded_args(tmp_path: Path) -> list[str]:
     return json.loads((tmp_path / "fake-pi-argv.json").read_text(encoding="utf-8"))
+
+
+def fake_pi_recorded_environment(tmp_path: Path) -> dict[str, str | None]:
+    return json.loads((tmp_path / "fake-pi-env.json").read_text(encoding="utf-8"))
 
 
 def valid_submit_round_report() -> list[dict]:

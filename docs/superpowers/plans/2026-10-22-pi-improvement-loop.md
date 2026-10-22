@@ -70,7 +70,7 @@
 - `build_parser() -> argparse.ArgumentParser`、`parse_cli_args(argv: Sequence[str] | None) -> argparse.Namespace` 与 `main(argv: Sequence[str] | None = None) -> int`；参数解析/目标条件校验在 Task 1 完成，预检查和运行分派在 Task 7 接线，避免中间阶段触发实际运行。
 
 - `FakeLoopDependencies` 按 `LoopDependencies` 接口实现 `pi_reports`、`validation_results`、`pi_invocations` 与 `commit_count`，队列式返回预设结果，并为每次测试使用临时 Git 仓库；这些 helper 不启动真实 Pi 或访问真实 Provider。
-- helper 行为与签名：`make_git_repo(tmp_path: Path) -> Path` 初始化 `main` 临时仓库并设置测试作者；`commit_all(repo: Path) -> str` 仅提交该临时仓库变更；`resolve_with_node(root: Path, requested: str, operation: str) -> CompletedProcess[str]` 使用 `node --input-type=module -e` 调用 `.mjs` 路径解析函数；`make_fake_pi(tmp_path: Path, events: list[dict], exit_code: int = 0, sleep_seconds: float = 0) -> Path` 写入可记录 argv、按给定顺序打印 JSONL、可控退出码/延迟的 Python 可执行 stub；`fake_extension(tmp_path: Path) -> Path` 创建空 fixture 文件；`fake_pi_recorded_args(tmp_path: Path) -> list[str]` 读取 stub 记录的 argv；`valid_submit_round_report() -> list[dict]` 返回包含 `message_end` 中结构化 `toolCall` 与对应成功 `tool_execution_end` 的两条 JSONL event；`make_fake_dependencies(tmp_path: Path, pi_reports: list[RoundReport], validation_results: list[ValidationResult]) -> tuple[Path, FakeLoopDependencies]`；`config(**overrides) -> RunConfig`、`improved_report(index: int) -> RoundReport`、`passed() -> ValidationResult`、`success_report() -> RunReport` 构造确定性 dataclass 值。
+- helper 行为与签名：`make_git_repo(tmp_path: Path) -> Path` 初始化 `main` 临时仓库并设置测试作者；`commit_all(repo: Path) -> str` 仅提交该临时仓库变更；`resolve_with_node(root: Path, requested: str, operation: str) -> CompletedProcess[str]` 使用 `node --input-type=module -e` 调用 `.mjs` 路径解析函数；`make_fake_pi(tmp_path: Path, events: list[dict], exit_code: int = 0, sleep_seconds: float = 0) -> Path` 写入可记录 argv、按给定顺序打印 JSONL、可控退出码/延迟的 Python 可执行 stub；`fake_extension(tmp_path: Path) -> Path` 在固定路径 `scripts/pi_improvement/pi_tools.ts` 创建 fixture；`fake_pi_recorded_args(tmp_path: Path) -> list[str]` 读取 stub 记录的 argv；`valid_submit_round_report() -> list[dict]` 返回包含 `message_end` 中结构化 `toolCall` 与对应成功 `tool_execution_end` 的两条 JSONL event；`make_fake_dependencies(tmp_path: Path, pi_reports: list[RoundReport], validation_results: list[ValidationResult]) -> tuple[Path, FakeLoopDependencies]`；`config(**overrides) -> RunConfig`、`improved_report(index: int) -> RoundReport`、`passed() -> ValidationResult`、`success_report() -> RunReport` 构造确定性 dataclass 值。
 
 - [x] **Step 1: 写参数边界失败测试**
 
@@ -213,15 +213,15 @@ git commit -m "feat: scope Pi repository tools to worktree paths"
 
 **Interfaces:**
 - `resolve_pi_cli() -> Path`：只解析 PATH 中名为 `pi` 的可执行文件并执行无模型请求的版本检查。
-- `run_pi_round(worktree: Path, extension: Path, goal: str, context_files: Sequence[Path], previous_result: str, timeout_seconds: int, pi_executable: Path) -> RoundReport`
+- `run_pi_round(worktree: Path, extension: Path, goal: str, context_files: Sequence[Path], previous_result: str, round_number: int, timeout_seconds: int, pi_executable: Path) -> RoundReport`
 - `RoundReport` 必须从 `submit_round_report` 工具的 JSON 输入及可用 usage 元数据构建；不将 assistant 私有思维链、完整 stdout/stderr 或原始会话 transcript 写入日志或报告。
 
-- [ ] **Step 1: 写 fake Pi JSON 成功/失败/超时测试**
+- [x] **Step 1: 写 fake Pi JSON 成功/失败/超时测试**
 
 ```python
 def test_runner_uses_json_one_shot_and_parses_structured_round_report(tmp_path):
     fake_pi = make_fake_pi(tmp_path, events=valid_submit_round_report())
-    result = run_pi_round(tmp_path, fake_extension(tmp_path), "目标", (), "", 30, fake_pi)
+    result = run_pi_round(tmp_path, fake_extension(tmp_path), "目标", (), "", 1, 30, fake_pi)
     assert result.status == "improved"
     assert result.title == "可验证的修复"
     args = fake_pi_recorded_args(tmp_path)
@@ -230,26 +230,26 @@ def test_runner_uses_json_one_shot_and_parses_structured_round_report(tmp_path):
     assert tools[-1] == "submit_round_report"
 ```
 
-- [ ] **Step 2: 确认失败**
+- [x] **Step 2: 确认失败**
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_runner.py::test_runner_uses_json_one_shot_and_parses_structured_round_report -q`
 Expected: FAIL，因为 runner 尚不存在。
 
-- [ ] **Step 3: 实现显式 CLI 命令与 JSONL 解析**
+- [x] **Step 3: 实现显式 CLI 命令与 JSONL 解析**
 
-定义 `TOOL_NAMES = ("repo_list", "repo_search", "repo_read", "repo_edit", "repo_write", "run_validation", "submit_round_report")`。调用 `resolve_pi_cli()` 得到 `pi_executable`，以参数数组启动：`argv = [str(pi_executable), "--mode", "json", "--print", "--no-session", "--no-mcp", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--extension", str(extension), "--tools", ",".join(TOOL_NAMES), "--append-system-prompt", fixed_policy, prompt]`。`fixed_policy` 包含已审阅的安全契约及从 `base_ref:AGENTS.md` 读取的可信仓库规则；`prompt` 合并目标、被限制在仓库内的 context file 内容、轮次号和前轮结果。不得用 shell 拼接。扩展以 `pi.setActiveTools(TOOL_NAMES)` 再次限制模型可见工具；普通 built-in tools 不启用。从 `message_end.message.content` 中提取唯一 `submit_round_report` toolCall，并按 `toolCall.id` 关联确认 `tool_execution_end.isError == false`；普通 assistant 文本不能作为成功证据。保留用户 Pi provider/model 配置，但不加载其他扩展/工具；cwd 固定为 worktree。超时则 terminate 后 kill 子进程并返回明确失败。解析 JSONL 时只接受恰好一个 schema 合法的 `submit_round_report`；缺失、重复、错误 JSON、非零退出、拒绝 tool protocol 或被超时打断均报错停止。
+定义 `TOOL_NAMES = ("repo_list", "repo_search", "repo_read", "repo_edit", "repo_write", "run_validation", "submit_round_report")`。调用 `resolve_pi_cli()` 得到 `pi_executable`，以参数数组启动：`argv = [str(pi_executable), "--mode", "json", "--print", "--no-session", "--no-mcp", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--extension", str(extension), "--tools", ",".join(TOOL_NAMES), "--append-system-prompt", fixed_policy, prompt]`。`fixed_policy` 包含已审阅的安全契约及从 `base_ref:AGENTS.md` 读取的可信仓库规则；`prompt` 合并目标、被限制在仓库内的 context file 内容、轮次号和前轮结果。不得用 shell 拼接。扩展以 `pi.setActiveTools(TOOL_NAMES)` 再次限制模型可见工具；普通 built-in tools 不启用。从 `message_end.message.content` 中提取唯一 `submit_round_report` toolCall，并按 `toolCall.id` 关联确认 `tool_execution_end.isError == false`；普通 assistant 文本不能作为成功证据。保留用户 Pi provider/model 配置，但不加载其他扩展/工具；cwd 固定为 worktree。超时则 terminate 后 kill 子进程组并返回明确失败。收到唯一且 schema 合法的 `submit_round_report` 成功 tool result 后，runner 立即终止 Pi 进程组，防止同一轮再触发模型 follow-up。解析 JSONL 时只接受恰好一个 schema 合法的 `submit_round_report`；缺失、重复、错误 JSON、非终结结果后的非零退出、拒绝 tool protocol 或被超时打断均报错停止。
 
-- [ ] **Step 4: 运行 fake process 回归**
+- [x] **Step 4: 运行 fake process 回归**
 
 覆盖 JSON event chunks、assistant 普通文本不作为成功依据、错误结构、多个提交、异常退出、超时与命令参数固定性。
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_runner.py -q`
 Expected: PASS，测试通过 fake Pi，不访问真实 provider。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
-git add scripts/pi_improvement/pi_runner.py tests/unit/test_pi_improvement_runner.py
+git add docs/superpowers/plans/2026-10-22-pi-improvement-loop.md scripts/pi_improvement/pi_runner.py tests/unit/pi_improvement_testkit.py tests/unit/test_pi_improvement_runner.py
 git commit -m "feat: run Pi rounds through structured JSON CLI"
 ```
 
@@ -307,7 +307,7 @@ git commit -m "feat: sandbox offline improvement validation"
 
 **Interfaces:**
 - `run_improvement_loop(config: RunConfig, repo_root: Path, dependencies: LoopDependencies) -> RunReport`
-- `LoopDependencies` 是冻结 dataclass：`resolve_pi_cli: Callable[[], Path]`、`create_worktree: Callable[[Path, str, str], tuple[str, Path]]`、`run_pi_round: Callable[[Path, Path, str, Sequence[Path], str, int, Path], RoundReport]`、`run_allowed_validation: Callable[[Path, Sequence[str]], ValidationResult]`、`commit_round: Callable[[Path, int, str], str]`、`make_run_id: Callable[[], str]`。控制器只从该依赖对象执行外部操作，便于全程 fake 测试。
+- `LoopDependencies` 是冻结 dataclass：`resolve_pi_cli: Callable[[], Path]`、`create_worktree: Callable[[Path, str, str], tuple[str, Path]]`、`run_pi_round: Callable[[Path, Path, str, Sequence[Path], str, int, int, Path], RoundReport]`、`run_allowed_validation: Callable[[Path, Sequence[str]], ValidationResult]`、`commit_round: Callable[[Path, int, str], str]`、`make_run_id: Callable[[], str]`。控制器只从该依赖对象执行外部操作，便于全程 fake 测试。
 - `render_report(report: RunReport, validation_results: Sequence[ValidationResult]) -> str`：输出 Markdown，不含私有思维链、provider secret 或完整会话 transcript。
 
 - [ ] **Step 1: 写轮数、修复一次和无改进停止测试**
