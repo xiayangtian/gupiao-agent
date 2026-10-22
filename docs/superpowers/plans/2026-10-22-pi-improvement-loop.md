@@ -62,11 +62,11 @@
 - Test: `tests/unit/test_pi_improvement_cli.py`
 
 **Interfaces:**
-- `RunConfig(goal: str, base_ref: str, context_files: tuple[Path, ...] = (), max_rounds: int = 5, round_timeout_seconds: int = 1200, run_id: str | None = None)`；`models.py` 显式导入 `Path`、`Literal`、`Sequence` 与 dataclass 工具。
+- `RunConfig(goal: str, base_ref: str, context_files: tuple[Path, ...] = (), max_rounds: int = 5, round_timeout_seconds: int = 1200, run_id: str | None = None)`；goal 上限共享 `MAX_GOAL_CHARS = 6000`，避免创建 worktree 后才因目标过长失败；`models.py` 显式导入 `Path`、`Literal`、`Sequence` 与 dataclass 工具。
 - `UsageRecord(input_tokens: int | None, output_tokens: int | None, cost_usd: float | None, status: Literal["reported", "unknown"])`。
 - `RoundReport(status: Literal["improved", "no_issue", "blocked"], title: str, hypothesis: str, acceptance: tuple[str, ...], summary: str, test_paths: tuple[str, ...], usage: UsageRecord)`
 - `ValidationResult(passed: bool, command: tuple[str, ...], exit_code: int, output: str)`
-- `RunReport(run_id: str, goal: str, branch: str, worktree: Path, rounds: tuple[RoundReport, ...], stop_reason: str, commits: tuple[str, ...], report_path: Path)`
+- `RunReport(run_id: str, goal: str, branch: str, worktree: Path, rounds: tuple[RoundReport, ...], stop_reason: str, commits: tuple[str, ...], report_path: Path, round_changes: tuple[tuple[str, ...], ...] = (), pi_usage: tuple[UsageRecord, ...] = (), uncommitted_paths: tuple[str, ...] | None = None)`
 - `build_parser() -> argparse.ArgumentParser`、`parse_cli_args(argv: Sequence[str] | None) -> argparse.Namespace` 与 `main(argv: Sequence[str] | None = None) -> int`；参数解析/目标条件校验在 Task 1 完成，预检查和运行分派在 Task 7 接线，避免中间阶段触发实际运行。
 
 - `FakeLoopDependencies` 按 `LoopDependencies` 接口实现 `pi_reports`、`validation_results`、`pi_invocations` 与 `commit_count`，队列式返回预设结果，并为每次测试使用临时 Git 仓库；这些 helper 不启动真实 Pi 或访问真实 Provider。
@@ -305,10 +305,12 @@ git commit -m "feat: sandbox offline improvement validation"
 - Create: `scripts/pi_improvement/controller.py`
 - Create: `scripts/pi_improvement/reporting.py`
 - Modify: `scripts/pi_improvement/cli.py`
-- Modify: `scripts/pi_improvement/models.py` (include the user goal in the run report contract)
+- Modify: `scripts/pi_improvement/models.py` (include the user goal, per-round changed paths and per-call usage in the run report contract)
+- Modify: `scripts/pi_improvement/pi_runner.py` (reuse the shared goal-length limit)
 - Modify: `scripts/pi_improvement/worktree.py` (expose pre-validation changed-path safety check)
 - Modify: `tests/unit/pi_improvement_testkit.py`
 - Modify: `tests/unit/test_pi_improvement_worktree.py`
+- Modify: `tests/unit/test_pi_improvement_cli.py` (assert the shared goal boundary)
 - Create: `tests/unit/test_pi_improvement_controller.py`
 
 **Interfaces:**
@@ -336,21 +338,21 @@ def test_controller_commits_only_verified_rounds_and_stops_after_five(tmp_path):
 Run: `python3 -m pytest tests/unit/test_pi_improvement_controller.py::test_controller_commits_only_verified_rounds_and_stops_after_five -q`
 Expected: FAIL，因为 controller 尚不存在。另一个 pre-validation changed-path 检查测试在实现前因 helper 缺失失败。
 
-- [ ] **Step 3: 实现状态机**
+- [x] **Step 3: 实现状态机**
 
-每轮首个 `run_pi_round` 必须提交问题、假设、验收和建议测试文件。`no_issue` 无新改进时停止。`improved` 必须有 worktree diff，先检查全部 tracked/untracked changed paths、保护路径和 symlink destination，再运行离线沙箱验证；验证通过才由 controller commit。验证失败时仅再调用一次 Pi，输入原验收标准、失败测试路径和脱敏摘要；修复不能改变原验收标准；第二次仍失败则停止，不提交、不 reset、不清理。`blocked`、空 diff、受保护路径变更、无效验收、JSON/工具异常和超时均停止。任何终态都写脱敏 Markdown 报告并保留 worktree；报告以 run-id 唯一文件写在 `.worktrees/` 下与 worktree 并列（不在 Pi/测试沙箱可写范围），且不包含原始 validation transcript。
+每轮首个 `run_pi_round` 必须提交问题、假设、验收和建议测试文件。`no_issue` 无新改进时停止。`improved` 必须有 worktree diff，先检查全部 tracked/untracked changed paths、保护路径和 symlink destination，再运行离线沙箱验证；验证通过才由 controller commit。验证失败时仅再调用一次 Pi，输入原验收标准、失败测试路径和脱敏摘要；修复不能改变原验收标准；第二次仍失败则停止，不提交、不 reset、不清理。`blocked`、空 diff、受保护路径变更、无效验收、JSON/工具异常和超时均停止。任何终态都写脱敏 Markdown 报告并保留 worktree；报告记录目标、每轮假设/验收/摘要/变更路径、终态未提交路径、每次 Pi 调用的 usage（不可用则 unknown）、验证命令与结果、提交 SHA 和停止原因，不包含原始 validation transcript。报告以 run-id 唯一文件写在 `.worktrees/` 下与 worktree 并列（不在 Pi/测试沙箱可写范围）。
 
-- [ ] **Step 4: 运行状态机矩阵**
+- [x] **Step 4: 运行状态机矩阵**
 
-覆盖 max_rounds 1/5、no_issue、通过提交、首测失败/修复通过、两次失败停止、验收条件漂移停止、无 diff、diff 超出保护区、Pi 超时、验证环境 blocked、报告写入/凭据脱敏、usage 缺失标 unknown 和禁止自动合并/重启。
+覆盖 max_rounds 1/5、no_issue、通过提交、首测失败/修复通过与测试路径并集、两次失败停止、验收条件漂移停止、无 diff、diff 超出保护区、Pi blocked/协议异常/超时、无效报告、验证环境 blocked、验证阶段新增保护路径、侧车报告写入及既有文件不覆盖、凭据脱敏、usage 缺失标 unknown 和禁止自动合并/重启。
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_controller.py tests/unit/test_pi_improvement_worktree.py -q`
 Expected: PASS；所有 Pi/Provider 调用均由 fake dependencies 截获。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
-git add docs/superpowers/plans/2026-10-22-pi-improvement-loop.md scripts/pi_improvement/controller.py scripts/pi_improvement/reporting.py scripts/pi_improvement/cli.py scripts/pi_improvement/models.py scripts/pi_improvement/worktree.py tests/unit/pi_improvement_testkit.py tests/unit/test_pi_improvement_worktree.py tests/unit/test_pi_improvement_controller.py
+git add docs/superpowers/plans/2026-10-22-pi-improvement-loop.md scripts/pi_improvement/controller.py scripts/pi_improvement/reporting.py scripts/pi_improvement/cli.py scripts/pi_improvement/models.py scripts/pi_improvement/pi_runner.py scripts/pi_improvement/worktree.py tests/unit/pi_improvement_testkit.py tests/unit/test_pi_improvement_cli.py tests/unit/test_pi_improvement_worktree.py tests/unit/test_pi_improvement_controller.py
 git commit -m "feat: bound Pi improvement rounds and verify each change"
 ```
 
@@ -385,7 +387,7 @@ Expected: FAIL，当前 CLI 集成尚未完成。
 
 - [ ] **Step 3: 完成入口和用户说明**
 
-实现 `--goal-file`、repeatable `--context-file`、`--base-ref`、`--max-rounds`、`--round-timeout-seconds`、可选 `--run-id` 和只读 `--preflight`。在 `docs/pi-improvement-loop.md` 记录显式命令、安全限制、模型 API 成本、运行分支/报告位置和人工审查步骤；不得声称沙箱能完全抵御恶意代码。未合入前不修改 README 的功能说明或 FEATURE-CATALOG。更新设计台账阶段 1 计划链接；阶段 2 状态保持待实现。
+实现 `--goal-file`、repeatable `--context-file`、`--base-ref`、`--max-rounds`、`--round-timeout-seconds`、可选 `--run-id` 和只读 `--preflight`。在 `docs/pi-improvement-loop.md` 记录显式命令、安全限制、模型 API 成本、运行分支/worktree 与 `.worktrees/<worktree-name>-REPORT.md` 侧车报告位置和人工审查步骤；不得声称沙箱能完全抵御恶意代码。未合入前不修改 README 的功能说明或 FEATURE-CATALOG。更新设计台账阶段 1 计划链接；阶段 2 状态保持待实现。
 
 - [ ] **Step 4: 执行聚焦完整回归**
 

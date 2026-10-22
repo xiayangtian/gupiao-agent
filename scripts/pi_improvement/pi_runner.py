@@ -17,7 +17,7 @@ import time
 from typing import Any, Sequence
 
 from .cli import resolve_prompt_file
-from .models import RoundReport, UsageRecord
+from .models import MAX_GOAL_CHARS, RoundReport, UsageRecord
 
 TOOL_NAMES = (
     "repo_list",
@@ -29,7 +29,6 @@ TOOL_NAMES = (
     "submit_round_report",
 )
 
-MAX_GOAL_CHARS = 6_000
 MAX_PREVIOUS_RESULT_CHARS = 8_000
 MAX_CONTEXT_FILE_BYTES = 64 * 1024
 MAX_CONTEXT_TOTAL_BYTES = 64 * 1024

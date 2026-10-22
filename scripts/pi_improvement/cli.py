@@ -1,8 +1,10 @@
 """Argument parser and trusted prompt-file validation for the CLI."""
 
 import argparse
+from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 import re
+import secrets
 from typing import Sequence
 
 from .models import DEFAULT_ROUND_TIMEOUT_SECONDS, MAX_ROUNDS, RUN_ID_PATTERN
@@ -92,6 +94,27 @@ def parse_cli_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     elif args.goal_file is not None and not args.goal_file.strip():
         parser.error("--goal-file must not be empty")
     return args
+
+
+def create_default_dependencies():
+    """Assemble production dependencies without executing any of them."""
+    from .controller import LoopDependencies
+    from .pi_runner import resolve_pi_cli, run_pi_round
+    from .validation import run_allowed_validation
+    from .worktree import commit_round, create_worktree
+
+    def make_run_id() -> str:
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        return f"{timestamp}-{secrets.token_hex(4)}"
+
+    return LoopDependencies(
+        resolve_pi_cli=resolve_pi_cli,
+        create_worktree=create_worktree,
+        run_pi_round=run_pi_round,
+        run_allowed_validation=run_allowed_validation,
+        commit_round=commit_round,
+        make_run_id=make_run_id,
+    )
 
 
 def resolve_prompt_file(repo_root: Path, requested: str) -> Path:

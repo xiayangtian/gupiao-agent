@@ -178,6 +178,17 @@ def _assert_path_destination_safe(worktree: Path, relative_path: str) -> None:
         raise RuntimeError("changed path resolves to a protected path")
 
 
+def validate_changed_paths(worktree: Path) -> tuple[str, ...]:
+    """Return all pending paths only after checking their destination boundaries."""
+    root = Path(worktree).resolve(strict=True)
+    paths = changed_paths(root)
+    for path in paths:
+        if _is_protected_path(path):
+            raise RuntimeError(f"refusing to process a protected path: {path}")
+        _assert_path_destination_safe(root, path)
+    return paths
+
+
 def commit_round(worktree: Path, round_number: int, summary: str) -> str:
     root = Path(worktree).resolve(strict=True)
     branch = _git(root, "branch", "--show-current").stdout.strip()
@@ -185,13 +196,9 @@ def commit_round(worktree: Path, round_number: int, summary: str) -> str:
         raise RuntimeError("refusing to commit outside an improvement branch")
     if isinstance(round_number, bool) or not isinstance(round_number, int) or not 1 <= round_number <= 5:
         raise ValueError("round_number must be an integer between 1 and 5")
-    paths = changed_paths(root)
+    paths = validate_changed_paths(root)
     if not paths:
         raise RuntimeError("cannot commit a round without changed files")
-    for path in paths:
-        if _is_protected_path(path):
-            raise RuntimeError(f"refusing to commit a protected path: {path}")
-        _assert_path_destination_safe(root, path)
 
     _assert_no_git_filters(root)
     _git(root, "add", "--", *paths)

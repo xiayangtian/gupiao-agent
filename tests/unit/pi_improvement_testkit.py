@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import subprocess
 from typing import Sequence
 
@@ -179,6 +180,7 @@ def success_report():
 
     return RunReport(
         run_id="test-run-1",
+        goal="目标",
         branch="agent/pi-improvement-test-run-1",
         worktree=Path("/tmp/pi-improvement-test-run-1"),
         rounds=(improved_report(1),),
@@ -198,6 +200,9 @@ class FakeLoopDependencies:
         self.pi_invocations = 0
         self.validation_invocations = 0
         self.commit_count = 0
+        self.round_calls = []
+        self.validation_calls = []
+        self.events = []
         self.worktree = None
 
     def resolve_pi_cli(self) -> Path:
@@ -210,28 +215,52 @@ class FakeLoopDependencies:
         self.worktree = worktree
         return branch, worktree
 
-    def run_pi_round(self, worktree: Path, extension: Path, goal: str, context_files, previous_result: str, timeout_seconds: int, pi_executable: Path):
+    def run_pi_round(self, worktree: Path, extension: Path, goal: str, context_files, previous_result: str, round_number: int, timeout_seconds: int, pi_executable: Path):
         if not self.pi_reports:
             raise AssertionError("unexpected Pi round invocation")
+        self.round_calls.append({
+            "worktree": worktree,
+            "extension": extension,
+            "goal": goal,
+            "context_files": tuple(context_files),
+            "previous_result": previous_result,
+            "round_number": round_number,
+            "timeout_seconds": timeout_seconds,
+            "pi_executable": pi_executable,
+        })
+        self.events.append("pi")
         report = self.pi_reports.pop(0)
         self.pi_invocations += 1
         if report.status == "improved":
             changed = worktree / "fixture-change.txt"
             with changed.open("a", encoding="utf-8") as stream:
                 stream.write(f"round {self.pi_invocations}\n")
+            for test_path in report.test_paths:
+                if not isinstance(test_path, str) or re.fullmatch(r"tests/unit/test_[A-Za-z0-9_]+\.py", test_path) is None:
+                    continue
+                test_file = worktree / test_path
+                if not test_file.resolve(strict=False).is_relative_to(worktree.resolve()) or test_file.is_symlink():
+                    continue
+                test_file.parent.mkdir(parents=True, exist_ok=True)
+                if not test_file.exists():
+                    test_file.write_text("def test_fake_round():\n    assert True\n", encoding="utf-8")
         return report
 
     def run_allowed_validation(self, worktree: Path, test_paths):
         if not self.validation_results:
             raise AssertionError("unexpected validation invocation")
+        self.events.append("validate")
+        self.validation_calls.append(tuple(test_paths))
         self.validation_invocations += 1
         return self.validation_results.pop(0)
 
     def commit_round(self, worktree: Path, round_number: int, summary: str) -> str:
         from scripts.pi_improvement.worktree import commit_round
 
+        commit = commit_round(worktree, round_number, summary)
+        self.events.append("commit")
         self.commit_count += 1
-        return commit_round(worktree, round_number, summary)
+        return commit
 
     def make_run_id(self) -> str:
         return "test-run-1"

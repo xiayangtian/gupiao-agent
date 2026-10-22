@@ -7,6 +7,7 @@ import re
 from typing import Literal, Sequence
 
 MAX_ROUNDS = 5
+MAX_GOAL_CHARS = 6_000
 DEFAULT_ROUND_TIMEOUT_SECONDS = 1200
 RUN_ID_PATTERN = r"[a-z0-9][a-z0-9-]{0,50}"
 
@@ -22,8 +23,13 @@ class RunConfig:
 
     def __post_init__(self) -> None:
         files: Sequence[Path] = self.context_files
-        if not isinstance(self.goal, str) or not self.goal.strip():
-            raise ValueError("goal must not be empty")
+        if (
+            not isinstance(self.goal, str)
+            or not self.goal.strip()
+            or "\x00" in self.goal
+            or len(self.goal) > MAX_GOAL_CHARS
+        ):
+            raise ValueError(f"goal must be non-empty and at most {MAX_GOAL_CHARS} characters")
         if not isinstance(self.base_ref, str) or not self.base_ref.strip():
             raise ValueError("base_ref must not be empty")
         if isinstance(self.max_rounds, bool) or not isinstance(self.max_rounds, int) or not 1 <= self.max_rounds <= MAX_ROUNDS:
@@ -76,9 +82,13 @@ class ValidationResult:
 @dataclass(frozen=True)
 class RunReport:
     run_id: str
+    goal: str
     branch: str
     worktree: Path
     rounds: tuple[RoundReport, ...]
     stop_reason: str
     commits: tuple[str, ...]
     report_path: Path
+    round_changes: tuple[tuple[str, ...], ...] = ()
+    pi_usage: tuple[UsageRecord, ...] = ()
+    uncommitted_paths: tuple[str, ...] | None = None

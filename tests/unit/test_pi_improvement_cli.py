@@ -114,6 +114,10 @@ def test_run_config_rejects_invalid_round_limits_and_empty_goal():
         RunConfig(goal="目标", base_ref="main", round_timeout_seconds=0)
     with pytest.raises(ValueError):
         RunConfig(goal="目标", base_ref="main", run_id="../escape")
+    with pytest.raises(ValueError):
+        RunConfig(goal="x" * 6_001, base_ref="main")
+    with pytest.raises(ValueError):
+        RunConfig(goal="目标\x00extra", base_ref="main")
 
 
 def test_prompt_file_resolution_rejects_parent_and_symlink_escape(tmp_path):

@@ -108,6 +108,25 @@ def test_git_status_does_not_execute_configured_fsmonitor_hook(tmp_path):
     assert not marker.exists()
 
 
+def test_validate_changed_paths_rejects_protected_and_escaping_changes(tmp_path):
+    repo = make_git_repo(tmp_path)
+    _, worktree = _api().create_worktree(repo, "main", "validate-changed-paths")
+    (worktree / "feature.txt").write_text("safe change", encoding="utf-8")
+    assert _api().validate_changed_paths(worktree) == ("feature.txt",)
+
+    protected = worktree / ".env.local"
+    protected.write_text("secret", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="protected"):
+        _api().validate_changed_paths(worktree)
+    protected.unlink()
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+    (worktree / "escape.txt").symlink_to(outside)
+    with pytest.raises(RuntimeError, match="outside"):
+        _api().validate_changed_paths(worktree)
+
+
 def test_commit_round_stages_only_allowed_files_and_bypasses_user_hooks(tmp_path):
     repo = make_git_repo(tmp_path)
     _, worktree = _api().create_worktree(repo, "main", "commit-round")
