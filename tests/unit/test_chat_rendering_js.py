@@ -832,6 +832,26 @@ def test_answer_presentation_renderer_is_used_only_for_chat_assistant_output():
     assert "div.innerHTML = role === 'user' ? escapeHtml(content) : renderMarkdown(content);" in source
 
 
+def test_chat_answer_renderer_falls_back_when_markdown_it_did_not_load():
+    result = _run_node(
+        f"""
+        const fs = require('fs'), vm = require('vm');
+        const source = fs.readFileSync({json.dumps(str(APP_JS))}, 'utf8');
+        const start = source.indexOf('function renderChatAnswerMarkdown(text) {{');
+        const end = source.indexOf('\\n}}\\n', start) + 2;
+        let called = false;
+        const sandbox = {{
+          window: {{ChatAnswerPresentation: {{render() {{ called = true; throw new Error('markdown-it unavailable'); }}}}}},
+          renderMarkdown: text => '<safe-fallback>' + text + '</safe-fallback>'
+        }};
+        vm.createContext(sandbox);
+        vm.runInContext(source.slice(start, end), sandbox);
+        console.log(JSON.stringify({{html:sandbox.renderChatAnswerMarkdown("answer"), called}}));
+        """
+    )
+    assert result == {"html": "<safe-fallback>answer</safe-fallback>", "called": False}
+
+
 def test_market_direction_labels_require_computable_structured_facts():
     result = _run_node(
         f"""

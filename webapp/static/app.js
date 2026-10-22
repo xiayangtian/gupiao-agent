@@ -1281,7 +1281,7 @@ function renderMarkdown(text) {
 }
 
 function renderChatAnswerMarkdown(text) {
-  if (window.ChatAnswerPresentation && typeof window.ChatAnswerPresentation.render === 'function') {
+  if (window.markdownit && window.ChatAnswerPresentation && typeof window.ChatAnswerPresentation.render === 'function') {
     return window.ChatAnswerPresentation.render(text);
   }
   return renderMarkdown(text);
