@@ -73,8 +73,10 @@
         if (nextSection) nextHeadingLevel = 7;
       }
       var headingBoundary = token.type === 'heading_open' && headingLevel !== null && nextHeadingLevel <= headingLevel;
+      var recognizedSectionBoundary = token.type === 'heading_open' && nextSection
+        && section && nextSection !== section.type;
       var paragraphBoundary = nextSection && nextHeadingLevel === 7;
-      if (section && (headingBoundary || paragraphBoundary)) closeSection();
+      if (section && (headingBoundary || recognizedSectionBoundary || paragraphBoundary)) closeSection();
       if (nextSection && !section) {
         section = { type: nextSection };
         headingLevel = nextHeadingLevel;

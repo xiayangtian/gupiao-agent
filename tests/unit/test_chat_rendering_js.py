@@ -839,7 +839,11 @@ def test_market_direction_labels_require_computable_structured_facts():
         const run={{execution_plan:{{source_mode:'external_market'}},facts:[
           {{source_category:'market',metric:'price',value:10,unit:'元',period:'2026-10-01',company_code:'600000'}},
           {{source_category:'market',metric:'price',value:12,unit:'元',period:'2026-10-02',company_code:'600000'}},
-          {{source_category:'market',metric:'price',value:8,unit:'元',period:'2026-10-03',company_code:'600000'}}]}};
+          {{source_category:'market',metric:'price',value:8,unit:'元',period:'2026-10-03',company_code:'600000'}},
+          {{source_category:'market',metric:'price',value:0,unit:'元',period:'2026-10-01',company_code:'600001'}},
+          {{source_category:'market',metric:'price',value:5,unit:'元',period:'2026-10-02',company_code:'600001'}},
+          {{source_category:'market',metric:'price',value:4,unit:'元',period:'2026-10-01',company_code:'600002'}},
+          {{source_category:'market',metric:'price',value:4,unit:'元',period:'2026-10-02',company_code:'600002'}}]}};
         const html=r.renderInlineMarketFacts(run);
         console.log(JSON.stringify({{html}}));
         """
@@ -847,7 +851,9 @@ def test_market_direction_labels_require_computable_structured_facts():
     html = result["html"]
     assert "chat-market-direction-up" in html and "上涨" in html
     assert "chat-market-direction-down" in html and "下跌" in html
-    assert 'class="chat-market-direction-neutral">持平 —' in html
+    assert 'class="chat-market-direction-neutral">无法计算 —</span>' in html
+    assert 'class="chat-market-direction-neutral">持平 0.00%</span>' in html
+    assert 'class="chat-market-direction-neutral">持平 —' not in html
 
 
 def test_research_workspace_document_has_no_memory_surface():

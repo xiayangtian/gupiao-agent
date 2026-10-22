@@ -775,11 +775,14 @@
       var body = items.map(function (row, index) {
         var absoluteIndex = offset + index;
         var previous = absoluteIndex > 0 ? group.rows[absoluteIndex - 1].value : null;
-        var direction = previous == null || previous === 0 ? 0 : row.value - previous;
-        var directionLabel = direction > 0 ? '上涨' : (direction < 0 ? '下跌' : '持平');
-        var directionClass = direction > 0 ? 'chat-market-direction-up'
-          : (direction < 0 ? 'chat-market-direction-down' : 'chat-market-direction-neutral');
-        var changeText = previous == null || previous === 0 ? '—' : percent(row.value, previous);
+        var computable = previous != null && previous !== 0;
+        var direction = computable ? row.value - previous : null;
+        var directionLabel = !computable ? '无法计算'
+          : (direction > 0 ? '上涨' : (direction < 0 ? '下跌' : '持平'));
+        var directionClass = !computable ? 'chat-market-direction-neutral'
+          : (direction > 0 ? 'chat-market-direction-up'
+            : (direction < 0 ? 'chat-market-direction-down' : 'chat-market-direction-neutral'));
+        var changeText = computable ? percent(row.value, previous) : '—';
         var changeHtml = '<span class="' + directionClass + '">' + directionLabel + ' ' + escapeHtml(changeText) + '</span>';
         return '<tr><td>' + escapeHtml(row.period) + '</td><td class="chat-inline-market-value">'
           + escapeHtml(formatFactValue(row.value)) + (group.unit ? ' ' + escapeHtml(group.unit) : '')

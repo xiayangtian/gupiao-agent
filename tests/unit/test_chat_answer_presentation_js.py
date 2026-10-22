@@ -32,6 +32,16 @@ def test_renderer_wraps_conclusion_and_risk_sections():
     assert '风险与限制' in result and '披露样本不完整' in result
 
 
+def test_renderer_gives_nested_risk_heading_its_own_section():
+    result = render("## 核心判断\n\n结论仍需关注。\n\n### 风险与限制\n\n风险数据尚不完整。")
+    conclusion_start = result.index('<section class="chat-answer-section chat-answer-section--conclusion">')
+    risk_start = result.index('<section class="chat-answer-section chat-answer-section--risk">')
+    conclusion_end = result.index('</section>', conclusion_start)
+
+    assert conclusion_start < conclusion_end < risk_start
+    assert '结论仍需关注' in result and '风险数据尚不完整' in result
+
+
 def test_renderer_labels_table_cells_and_marks_comparison():
     result = render("## 对比\n\n| 指标 | 甲公司 | 乙公司 |\n| --- | --- | --- |\n| 毛利率 | 40% | 35% |")
     assert 'chat-answer-section--comparison' in result
