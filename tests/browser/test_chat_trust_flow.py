@@ -273,6 +273,8 @@ def _reopen_session_script(session_id: str) -> str:
     scopeText: scopeLine ? scopeLine.textContent : '',
     scopeNote: scopeNote ? scopeNote.textContent : '',
     pdfHref: pdfPage ? pdfPage.getAttribute('href') : '',
+    pdfUrlAttr: pdfPage ? pdfPage.getAttribute('data-chat-pdf-url') : '',
+    pdfTarget: pdfPage ? pdfPage.getAttribute('target') : '',
     pdfPageAttr: pdfPage ? pdfPage.getAttribute('data-chat-pdf-page') : '',
     pdfText: pdfPage ? pdfPage.textContent : '',
     webHref: webLink ? webLink.getAttribute('href') : '',
@@ -465,9 +467,10 @@ def test_chat_history_reopens_with_scope_and_pdf_page_link(browser_session, actu
     assert "601288" in rendered["scopeText"]
     assert "2026 半年报" in rendered["scopeText"]
     assert rendered["pdfPageAttr"] == "40"
-    assert "#page=40" in rendered["pdfHref"]
-    assert rendered["pdfHref"].startswith("/api/history-pdf/")
-    assert "javascript:" not in rendered["pdfHref"]
+    assert rendered["pdfHref"] == "#/history"
+    assert "#page=40" in rendered["pdfUrlAttr"]
+    assert rendered["pdfUrlAttr"].startswith("/api/history-pdf/")
+    assert rendered["pdfTarget"] is None
     assert rendered["pdfText"] == "PDF · 第 40 页"
     assert rendered["webHref"] == web["url"]
     assert "农业银行 2026 年半年度报告" in rendered["webText"]
@@ -479,6 +482,90 @@ def test_chat_history_reopens_with_scope_and_pdf_page_link(browser_session, actu
     assert _console_errors(browser_session) == []
     assert _page_errors(browser_session) == []
     assert _failed_requests(browser_session, actual_app_url) == []
+
+
+def test_chat_pdf_link_opens_history_iframe_at_the_cited_page(browser_session, actual_app_url):
+    """聊天中的同源 PDF 引用应进入历史页内嵌 viewer，并定位到引用页。"""
+    rendered = _eval(browser_session, """(async () => {
+      const link = document.createElement('a');
+      link.className = 'chat-pdf-page';
+      link.href = '#/history';
+      link.dataset.chatPdfUrl = '/api/history-pdf/'
+        + encodeURIComponent('农业银行_601288_半年报_2026.pdf') + '?jump=1#page=40';
+      link.dataset.chatPdfPage = '40';
+      link.textContent = 'PDF · 第 40 页';
+      document.querySelector('#chat-history').appendChild(link);
+      link.click();
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        const frame = document.querySelector('#history-pdf-frame');
+        if (window.location.hash === '#/history' && frame && frame.src.includes('#page=40')) break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      const frame = document.querySelector('#history-pdf-frame');
+      return JSON.stringify({
+        hash: window.location.hash,
+        historyVisible: !document.querySelector('#page-history').classList.contains('hidden'),
+        pdfPaneVisible: !document.querySelector('#history-pdf-pane').classList.contains('hidden'),
+        frameSrc: frame ? frame.getAttribute('src') : ''
+      });
+    })()""")
+    assert rendered['hash'] == '#/history'
+    assert rendered['historyVisible'] is True
+    assert rendered['pdfPaneVisible'] is True
+    assert '#page=40' in rendered['frameSrc']
+    assert '/api/history-pdf/' in rendered['frameSrc']
+    assert _console_errors(browser_session) == []
+    assert _page_errors(browser_session) == []
+    assert _failed_requests(browser_session, actual_app_url) == []
+
+
+def test_legacy_numeric_fallback_is_not_rendered_again(browser_session):
+    rendered = _eval(browser_session, """(() => {
+      const box = document.querySelector('#chat-history');
+      box.innerHTML = '';
+      appendAssistantRun('#chat-history', {
+        content: '没有找到可核实的公开披露，暂时无法确认这个数值。',
+        run: {status:'partial', tool_policy:{intent:'report_fact'}, verification_report:{status:'blocked', issues:[
+          {code:'unsupported_numeric_claim', severity:'blocked'}
+        ]}}
+      });
+      return JSON.stringify({
+        text: box.textContent,
+        assistantBubbles: box.querySelectorAll('.chat-msg.assistant').length,
+        policyBlocks: box.querySelectorAll('.chat-policy').length,
+        verification: box.querySelector('.chat-verification')
+          ? box.querySelector('.chat-verification').textContent : ''
+      });
+    })()""")
+    assert '没有找到可核实的公开披露' not in rendered['text']
+    assert rendered['assistantBubbles'] == 0
+    assert rendered['policyBlocks'] == 0
+    assert '本次分析依据' not in rendered['text']
+    assert '回答未通过核验，请查看来源和范围。' in rendered['verification']
+
+
+def test_missing_chat_pdf_link_stays_inside_history_page(browser_session, actual_app_url):
+    rendered = _eval(browser_session, """(async () => {
+      const link = document.createElement('a');
+      link.className = 'chat-pdf-page';
+      link.href = '#/history';
+      link.dataset.chatPdfUrl = '/api/history-pdf/missing.pdf?jump=1#page=9';
+      link.dataset.chatPdfPage = '9';
+      document.querySelector('#chat-history').appendChild(link);
+      link.click();
+      await new Promise(resolve => setTimeout(resolve, 200));
+      return JSON.stringify({
+        hash: window.location.hash,
+        message: document.querySelector('#history-detail').textContent,
+        frameSrc: document.querySelector('#history-pdf-frame').getAttribute('src')
+      });
+    })()""")
+    assert rendered['hash'] == '#/history'
+    assert '已不在本地历史记录中' in rendered['message']
+    assert rendered['frameSrc'] == 'about:blank'
+    assert _console_errors(browser_session) == []
+    assert _page_errors(browser_session) == []
 
 
 def test_chat_industry_scope_labels_local_indexed_sample(browser_session, actual_app_url):

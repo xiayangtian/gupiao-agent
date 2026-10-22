@@ -262,15 +262,15 @@
   function pdfEntryHtml(entry) {
     if (entry.home) {
       if (entry.url) {
-        return '<a class="chat-artifact-link chat-pdf-page" href="' + escapeHtml(entry.url) + '"'
-          + ' target="chat-pdf-viewer" rel="noopener noreferrer" data-chat-pdf-home="true">'
+        return '<a class="chat-artifact-link chat-pdf-page" href="#/history"'
+          + ' data-chat-pdf-url="' + escapeHtml(entry.url) + '" data-chat-pdf-page="1" data-chat-pdf-home="true">'
           + 'PDF · 打开首页</a>';
       }
       return '<span class="chat-artifact-unavailable">PDF（文件不可用）</span>';
     }
     if (entry.url && entry.page) {
-      return '<a class="chat-artifact-link chat-pdf-page" href="' + escapeHtml(entry.url) + '"'
-        + ' target="chat-pdf-viewer" rel="noopener noreferrer" data-chat-pdf-page="' + entry.page + '">'
+      return '<a class="chat-artifact-link chat-pdf-page" href="#/history"'
+        + ' data-chat-pdf-url="' + escapeHtml(entry.url) + '" data-chat-pdf-page="' + entry.page + '">'
         + 'PDF · 第 ' + entry.page + ' 页</a>';
     }
     return '<span class="chat-artifact-unavailable">PDF · 第 ' + (entry.page || '—') + ' 页（文件不可用）</span>';
@@ -885,15 +885,9 @@
       + '</div></details>';
   }
 
-  function renderPolicy(policy) {
-    if (!policy || typeof policy !== 'object') return '';
-    var label = {
-      report_fact: '本地财报资料', company_trend: '财报趋势对照',
-      industry_benchmark: '本地同业样本', realtime_market: '行情数据',
-      event_attribution: '公开信息参考', research_task: '分步研究与多来源核对'
-    }[String(policy.intent || '')];
-    return label ? '<details class="chat-policy"><summary>本次分析依据</summary><span>'
-      + escapeHtml(label) + '</span></details>' : '';
+  function renderPolicy() {
+    // 工具策略仍随 AnswerRun 持久化供诊断使用；低信息量的用户侧折叠区已移除。
+    return '';
   }
 
   function factSourceLabel(fact) {
@@ -919,11 +913,23 @@
     return parts.length ? '<div class="chat-facts-conflicts">' + parts.join('') + '</div>' : '';
   }
 
-  function renderVerification(report) {
+  function renderVerification(report, answerText) {
     if (!report || typeof report !== 'object' || report.status === 'passed') return '';
-    var label = report.status === 'blocked'
-      ? '没有找到可核实的公开披露，暂时无法确认这个数值。'
-      : '部分数据来自外部来源，或统计口径/时间不一致；请查看对应来源。';
+    if (report.status === 'blocked') {
+      var blockingIssues = (Array.isArray(report.issues) ? report.issues : []).filter(function (issue) {
+        return issue && (issue.severity === 'blocked' || issue.severity === 'error');
+      });
+      var numericOnly = blockingIssues.length > 0 && blockingIssues.every(function (issue) {
+        return issue.code === 'unsupported_numeric_claim';
+      });
+      var text = typeof answerText === 'string' ? answerText : '';
+      var hasAnswer = typeof answerText === 'string' ? !!text.trim() : answerText === true;
+      if (numericOnly && hasAnswer) return '';
+      if (text.indexOf('回答未通过核验') !== -1) return '';
+      return '<div class="chat-verification chat-verification-blocked" role="status">'
+        + '回答未通过核验，请查看来源和范围。</div>';
+    }
+    var label = '部分数据来自外部来源，或统计口径/时间不一致；请查看对应来源。';
     return '<div class="chat-verification chat-verification-' + escapeHtml(report.status) + '" role="status">' + escapeHtml(label) + '</div>';
   }
 

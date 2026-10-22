@@ -1,35 +1,44 @@
-"""M2 policy/source-boundary browser acceptance against the real fixture app."""
+"""回答核验观察模式的前端展示回归。"""
 import json
+
 import pytest
 
 from tests.browser.test_chat_trust_flow import (
     AGENT_BROWSER, _chat_stream, _console_errors, _eval, _page_errors,
-    _run_browser, actual_app_url, browser_session,
+    actual_app_url, browser_session,
 )
 
 pytestmark = pytest.mark.skipif(AGENT_BROWSER is None, reason="agent-browser CLI 不可用，无法执行真实应用浏览器回归")
 
 
-def test_m2_report_policy_and_safe_numeric_degradation(browser_session, actual_app_url):
-    session_id, events = _chat_stream(actual_app_url, {
-        "question": "农业银行半年报营收是多少？",
-        "focus_report": {"code": "601288", "period": "2026-06-30"},
-        "use_mcp": False,
-    })
-    assert next(event for event in events if event["event"] == "policy_resolved")["data"]["intent"] == "report_fact"
-    done = next(event for event in events if event["event"] == "done")["data"]["run"]
-    assert done["verification_report"]["status"] == "blocked"
-    _run_browser(browser_session, "open", actual_app_url + "/#/chat")
-    script = f"""(async () => {{
-      await openChatSession({json.dumps(session_id)});
-      await new Promise(resolve => setTimeout(resolve, 300));
-      return JSON.stringify({{text: document.querySelector('#chat-history').textContent,
-        policy: document.querySelector('.chat-policy') && document.querySelector('.chat-policy').textContent,
-        overflow: document.documentElement.scrollWidth > window.innerWidth}});
-    }})()"""
-    rendered = _eval(browser_session, script)
-    assert "本地财报资料" in rendered["policy"]
-    assert "没有找到可核实的公开披露" in rendered["text"]
+def test_numeric_observation_keeps_candidate_visible_without_policy_panel(browser_session):
+    rendered = _eval(browser_session, """(() => {
+      const box = document.querySelector('#chat-history');
+      box.innerHTML = '';
+      appendAssistantRun('#chat-history', {
+        content: '营收为 100 亿元。',
+        run: {
+          status: 'partial',
+          tool_policy: {intent: 'report_fact'},
+          verification_report: {status: 'blocked', issues:[
+            {code: 'unsupported_numeric_claim', severity: 'blocked'}
+          ]}
+        }
+      });
+      return JSON.stringify({
+        text: box.textContent,
+        candidate: box.querySelector('.chat-msg.assistant')
+          ? box.querySelector('.chat-msg.assistant').textContent : '',
+        policyBlocks: box.querySelectorAll('.chat-policy').length,
+        verificationBlocks: box.querySelectorAll('.chat-verification').length,
+        overflow: document.documentElement.scrollWidth > window.innerWidth
+      });
+    })()""")
+    assert "营收为 100 亿元。" in rendered["candidate"]
+    assert rendered["policyBlocks"] == 0
+    assert rendered["verificationBlocks"] == 0
+    assert "本次分析依据" not in rendered["text"]
+    assert "没有找到可核实的公开披露" not in rendered["text"]
     assert rendered["overflow"] is False
     assert _console_errors(browser_session) == []
     assert _page_errors(browser_session) == []

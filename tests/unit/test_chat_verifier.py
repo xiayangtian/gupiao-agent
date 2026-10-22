@@ -2,8 +2,8 @@ import pytest
 
 from webapp.chat_models import EvidenceArtifact, Fact, FactConflict, Scope, VerificationIssue, VerificationReport
 from webapp.chat_verifier import (
-    SAFE_UNSUPPORTED_CLAIM_TEXT, ClaimVerifier, has_authorized_retrieval_evidence,
-    should_enforce_answer_verification,
+    BLOCKED_ANSWER_NOTICE, UNSUPPORTED_NUMERIC_NOTICE, ClaimVerifier,
+    has_authorized_retrieval_evidence, should_enforce_answer_verification,
 )
 
 
@@ -44,14 +44,14 @@ def test_numeric_claim_without_supporting_fact_is_blocked():
     assert report.issues[0].code == "unsupported_numeric_claim"
 
 
-def test_numeric_verification_is_observation_only_by_default_but_requires_authorized_evidence(monkeypatch):
+def test_numeric_verification_is_observation_only_by_default_even_without_authorized_evidence(monkeypatch):
     monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
     report = VerificationReport("blocked", issues=(VerificationIssue(
         "unsupported_numeric_claim", "blocked", "回答中的数值没有可核验证据。",
     ),))
 
     assert not should_enforce_answer_verification(report, has_authorized_evidence=True)
-    assert should_enforce_answer_verification(report, has_authorized_evidence=False)
+    assert not should_enforce_answer_verification(report, has_authorized_evidence=False)
 
 
 def test_numeric_verification_can_be_reenabled_and_scope_blocks_are_never_disabled(monkeypatch):
@@ -183,7 +183,7 @@ def test_unsupported_thousands_separated_claim_is_still_blocked():
     assert report.status == "blocked"
     assert ClaimVerifier().degrade_blocked(
         "营业收入为 5,000.00 亿元。", _scope(), [_fact(value=4108.71)],
-    ) == SAFE_UNSUPPORTED_CLAIM_TEXT
+    ) == BLOCKED_ANSWER_NOTICE
 
 
 def test_metric_alias_makes_relevant_conflict_require_disclosure():
@@ -222,13 +222,14 @@ def test_blocked_degradation_keeps_supported_claims_and_drops_only_unsupported_o
 
     assert "100 亿元" in degraded
     assert "999" not in degraded
-    assert SAFE_UNSUPPORTED_CLAIM_TEXT in degraded
+    assert UNSUPPORTED_NUMERIC_NOTICE in degraded
+    assert "没有找到可核实的公开披露" not in degraded
 
 
 def test_blocked_degradation_without_supported_claims_replaces_the_whole_answer():
     answer = "经营活动现金流量净额为 -621.69 亿元，主要受客户贷款及垫款净增加影响。"
 
-    assert ClaimVerifier().degrade_blocked(answer, _scope(), ()) == SAFE_UNSUPPORTED_CLAIM_TEXT
+    assert ClaimVerifier().degrade_blocked(answer, _scope(), ()) == BLOCKED_ANSWER_NOTICE
 
 
 def test_blocked_degradation_keeps_the_scoped_company_name():
@@ -464,4 +465,4 @@ def test_market_trend_facts_must_match_requested_window_and_degradation_contract
     answer = "股价为 10.5 元/股"
     report = verifier.verify(answer, _scope(), [outside], (), (), window=window, answer_intent="market_trend")
     assert report.status == "blocked"
-    assert verifier.degrade_blocked(answer, _scope(), [outside], window=window, answer_intent="market_trend") == SAFE_UNSUPPORTED_CLAIM_TEXT
+    assert verifier.degrade_blocked(answer, _scope(), [outside], window=window, answer_intent="market_trend") == BLOCKED_ANSWER_NOTICE

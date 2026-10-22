@@ -104,7 +104,10 @@ from .execution_planner import ExecutionPlanner, PlanningCapabilities, PlanningR
 from .execution_executor import (
     ExecutionExecutor, include_previous_market_bar, market_kline_grain, market_kline_request_count,
 )
-from .chat_verifier import ClaimVerifier, has_authorized_retrieval_evidence, should_enforce_answer_verification
+from .chat_verifier import (
+    BLOCKED_ANSWER_NOTICE, ClaimVerifier, has_authorized_retrieval_evidence,
+    should_enforce_answer_verification,
+)
 from .chat_scope import ScopeRequest, ScopeResolution, ScopeResolver
 from .chat_time import MarketWindow, resolve_financial_period, resolve_financial_period_range, resolve_market_window, select_market_bars
 from .market_breadth import get_market_snapshot, load_a_share_index_kline
@@ -4232,11 +4235,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         if route.intent in {"market_quote", "market_trend", "market_recap"}:
                             answer = "已取得行情来源数据，但回答未通过数字证据核验，无法可靠生成行情结论。"
                         else:
-                            answer = verifier.degrade_blocked(
-                                answer, scope, state.facts, requested_period=verification_period,
-                                window=market_window,
-                                answer_intent="financial_knowledge" if knowledge_mode else route.intent,
-                            )
+                            answer = BLOCKED_ANSWER_NOTICE
                     elif state.verification_report.status == "partial":
                         answer = answer.rstrip() + "\n\n存在口径/时间差异或外部参考，请结合来源核对。"
                     yield _sse("verification", {"verification": state.verification_report.to_dict()})

@@ -14,8 +14,9 @@ _NUMBER_RE = re.compile(
 )
 _MONEY_SCALES = {"元": 1e-8, "万元": 1e-4, "亿元": 1.0}
 
-# blocked 回答的最小降级文案：只说「无法核验该数值」，不整段重写回答。
-SAFE_UNSUPPORTED_CLAIM_TEXT = "没有找到可核实的公开披露，暂时无法确认这个数值。"
+# 普通数值观察模式放行候选；只有显式/其他硬阻断时使用简短提示。
+BLOCKED_ANSWER_NOTICE = "回答未通过核验，请查看来源和范围。"
+UNSUPPORTED_NUMERIC_NOTICE = "（数值未通过核验）"
 
 
 def should_enforce_answer_verification(
@@ -24,10 +25,10 @@ def should_enforce_answer_verification(
 ) -> bool:
     """Keep scope/source failures blocking; numeric-claim blocking is opt-in.
 
-    The full report remains available for diagnostics. With the default
-    observation-only mode, unsupported numbers are not rewritten when this
-    turn has authorized evidence, while scope, artifact-integrity, and
-    unclassified failures remain fail-closed.
+    The full report remains available for diagnostics. In default observation
+    mode, unsupported numeric claims alone do not suppress the candidate, even
+    without authorized evidence. Scope, artifact-integrity, and unclassified
+    failures remain fail-closed.
     """
     if report.status != "blocked":
         return False
@@ -37,8 +38,6 @@ def should_enforce_answer_verification(
     if enforcement in {"1", "true", "yes", "on"}:
         return True
     if enforcement not in {"0", "false", "no", "off", ""}:
-        return True
-    if not has_authorized_evidence:
         return True
     blocking_issues = [issue for issue in report.issues if issue.severity in {"blocked", "error"}]
     if not blocking_issues:
@@ -407,8 +406,8 @@ class ClaimVerifier:
     def degrade_blocked(self, answer: str, scope: Scope, facts: Sequence[Fact], *, requested_period: str | None = None, window: object | None = None, answer_intent: str | None = None) -> str:
         """blocked 回答的确定性降级：只替换不受支持的数值论断。
 
-        受支持的论断、公司身份和上下文原样保留；当整篇回答没有任何可核验论断时，
-        直接用固定安全说明替代，避免输出不可核验的数字。
+        受支持的论断、公司身份和上下文原样保留；所有数值论断均不受支持时只返回
+        简短硬阻断提示，不输出旧版通用兜底句。
         """
         text = answer or ""
         unsupported = _unsupported_claims(text, facts, scope, requested_period=requested_period,
@@ -416,12 +415,12 @@ class ClaimVerifier:
         if not unsupported:
             return text
         if len(unsupported) == len(_claim_spans(text)):
-            return SAFE_UNSUPPORTED_CLAIM_TEXT
+            return BLOCKED_ANSWER_NOTICE
         parts: list[str] = []
         cursor = 0
         for start, end in unsupported:
             parts.append(text[cursor:start])
-            parts.append(SAFE_UNSUPPORTED_CLAIM_TEXT)
+            parts.append(UNSUPPORTED_NUMERIC_NOTICE)
             cursor = end
         parts.append(text[cursor:])
         return "".join(parts)

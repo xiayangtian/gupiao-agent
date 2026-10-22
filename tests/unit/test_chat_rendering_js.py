@@ -221,7 +221,9 @@ def test_pdf_artifact_renders_only_one_collapsed_page_link_or_unavailable_state(
     assert '<details class="chat-artifacts"' in result["available"]
     assert '<summary>证据与来源（1）</summary>' in result["available"]
     assert 'data-chat-pdf-page="12"' in result["available"]
-    assert "/api/history-pdf/x.pdf" in result["available"]
+    assert 'data-chat-pdf-url="/api/history-pdf/x.pdf?jump=12345#page=12"' in result["available"]
+    assert 'href="#/history"' in result["available"]
+    assert "target=\"chat-pdf-viewer\"" not in result["available"]
     assert "PDF · 第 12 页" in result["available"]
     assert "营业收入为 862 亿元" not in result["available"]
     assert "片段" not in result["available"]
@@ -257,7 +259,7 @@ def test_artifacts_deduplicate_same_pdf_page_and_collapse_many_pages_to_home_lin
     assert '<summary>证据与来源（4）</summary>' in html
     assert html.count('data-chat-pdf-home="true"') == 1
     assert '#page=1' in html
-    assert 'data-chat-pdf-page=' not in html
+    assert 'data-chat-pdf-page="1"' in html
     assert html.count('https://example.com/news') == 1
     assert html.count('行情数据 ·') == 2
     assert all(value not in html for value in ('duplicate', 'web detail', '参数摘要', '结果摘要'))
@@ -617,10 +619,31 @@ def test_m2_rendering_marks_reference_conflict_and_business_policy():
         }}));
         """
     )
-    assert '行情数据' in result['policy'] and 'get_quote' not in result['policy']
+    assert result['policy'] == ''
     assert '外部参考' not in result['facts']
     assert '数据口径或时间不一致' in result['facts'] and 'PDF 原文' in result['facts'] and '外部数据' in result['facts']
     assert 'role="status"' in result['verification']
+
+
+def test_blocked_verification_uses_short_prompt_only_when_answer_is_actually_hidden():
+    result = _run_node(
+        f"""
+        const r = require({json.dumps(str(CHAT_RENDERING_JS))});
+        const numeric = {{status:'blocked', issues:[{{code:'unsupported_numeric_claim', severity:'blocked'}}]}};
+        const scope = {{status:'blocked', issues:[{{code:'scope_violation', severity:'blocked'}}]}};
+        console.log(JSON.stringify({{
+          numericVisible:r.renderVerification(numeric, true),
+          numericHidden:r.renderVerification(numeric, false),
+          scope:r.renderVerification(scope, true),
+          policy:r.renderPolicy({{intent:'report_fact'}})
+        }}));
+        """
+    )
+    assert result['numericVisible'] == ''
+    assert '回答未通过核验' in result['numericHidden']
+    assert result['scope'] == result['numericHidden']
+    assert '没有找到可核实的公开披露' not in result['numericHidden']
+    assert result['policy'] == ''
 
 
 def test_research_rendering_shows_business_steps_acceptance_and_recovery_only_when_resumable():
@@ -1391,7 +1414,7 @@ def test_chat_user_facing_copy_avoids_internal_terms_and_names_actions_clearly()
         }}));
         """
     )
-    assert '分步研究与多来源核对' in result['policy'] and '受限' not in result['policy']
+    assert result['policy'] == ''
     assert '营业收入' in result['facts'] and 'revenue' not in result['facts']
     assert '数据口径或时间不一致' in result['facts'] and '外部数据' in result['facts']
     assert '部分数据来自外部来源' in result['verification']

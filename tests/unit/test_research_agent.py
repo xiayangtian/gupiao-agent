@@ -127,6 +127,25 @@ def test_numeric_verification_block_is_observation_only_when_authorized_artifact
     assert answer.content == "研究结论见范围内披露。"
 
 
+def test_strict_research_numeric_block_uses_short_non_generic_notice(monkeypatch):
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "1")
+
+    class NumericBlockedVerifier:
+        def verify(self, *args):
+            return VerificationReport("blocked", issues=(VerificationIssue(
+                "unsupported_numeric_claim", "blocked", "回答中的数值没有可核验证据。",
+            ),))
+
+    answer = ResearchAgent(
+        planner=ResearchPlanner(), executor=ResearchExecutor(_production_handlers()),
+        verifier=NumericBlockedVerifier(),
+    ).run("比较近三年盈利质量", _scope(), IntentDecision("research_task"), _policy(),
+          stop_event=Event(), emit=lambda _: None)
+
+    assert answer.verification_report.status == "blocked"
+    assert answer.content == "回答未通过核验，请查看来源和范围。"
+
+
 def test_simple_question_uses_normal_answer_without_plan():
     agent = ResearchAgent(normal_answer=lambda *args: "普通回答")
     answer = agent.run("营收是多少？", _scope(), IntentDecision("report_fact"), _policy(), stop_event=Event(), emit=lambda _: None)

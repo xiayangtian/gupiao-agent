@@ -18,9 +18,9 @@
 方案 | 状态 | 可执行性 | 方案入口
 --- | --- | --- | ---
 | A 股行情多来源降级与核验（阶段 A） | 实施中 | — | [主记录](#market-data-source-fallback) |
+| 智能问答回答展示与 PDF 页内跳转 | 实施中 | — | [主记录](#chat-answer-output-and-pdf-navigation) |
 | A 股日度全市场概览表 | 待核实 | — | [主记录](#a-share-market-summary-table) |
 | 投资资讯周一周末综述与可用日期筛选 | 待核实 | — | [主记录](#investment-news-monday-weekend) |
-| 智能问答回答展示与 PDF 页内跳转 | 实施中 | — | [主记录](#chat-answer-output-and-pdf-navigation) |
 
 ## 全部设计
 

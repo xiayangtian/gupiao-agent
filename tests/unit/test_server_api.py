@@ -4674,17 +4674,17 @@ def test_m2_policy_is_emitted_and_unsupported_numeric_is_observation_only(client
 
 
 @pytest.mark.parametrize(
-    ("retrieval_report_ids", "retrieval_degraded", "candidate_visible"),
+    ("retrieval_report_ids", "retrieval_degraded"),
     [
-        (["601288:2026-06-30:semi_annual"], False, True),
-        ([], False, False),
-        (["600660:2026-06-30:semi_annual"], False, False),
-        (["601288:2026-06-30:semi_annual", "600660:2026-06-30:semi_annual"], False, False),
-        (["601288:2026-06-30:semi_annual"], True, False),
+        (["601288:2026-06-30:semi_annual"], False),
+        ([], False),
+        (["600660:2026-06-30:semi_annual"], False),
+        (["601288:2026-06-30:semi_annual", "600660:2026-06-30:semi_annual"], False),
+        (["601288:2026-06-30:semi_annual"], True),
     ],
 )
-def test_observation_mode_uses_only_successful_in_scope_rag_hits_as_evidence(
-    client, env, monkeypatch, retrieval_report_ids, retrieval_degraded, candidate_visible,
+def test_observation_mode_preserves_numeric_candidate_without_retrieval_evidence(
+    client, env, monkeypatch, retrieval_report_ids, retrieval_degraded,
 ):
     monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
 
@@ -4720,12 +4720,50 @@ def test_observation_mode_uses_only_successful_in_scope_rag_hits_as_evidence(
     assert run["artifacts"] == []
     assert run["retrieval_report_ids"] == retrieval_report_ids
     assert run["verification_report"]["status"] == "blocked"
-    if candidate_visible:
-        assert run["content"] == "营业收入为 100 亿元"
-        assert run["status"] == "partial"
-    else:
-        assert run["content"] == "没有找到可核实的公开披露，暂时无法确认这个数值。"
-        assert run["status"] == "partial"
+    assert run["content"] == "营业收入为 100 亿元"
+    assert run["status"] == "partial"
+
+
+def test_non_numeric_hard_block_hides_candidate_and_uses_short_notice(client, env, monkeypatch):
+    from webapp.chat_models import VerificationIssue, VerificationReport
+
+    class HardBlockedVerifier:
+        def derive_facts(self, *_args, **_kwargs):
+            return ()
+
+        def verify(self, *_args, **_kwargs):
+            return VerificationReport("blocked", issues=(VerificationIssue(
+                "scope_violation", "blocked", "事实超出本次范围。",
+            ),))
+
+        def degrade_blocked(self, answer, *_args, **_kwargs):
+            return answer
+
+    class NoEvidenceNormalizer:
+        def normalize_rag_citations(self, *_args, **_kwargs):
+            return ()
+
+        def normalize_web_sources(self, *_args, **_kwargs):
+            return ()
+
+    class DraftRag:
+        def answer_stream(self, question, **kwargs):
+            yield {"type": "done", "answer": "不应展示的越界候选答案。", "citations": [],
+                   "model": "m", "usage": {}, "tools_used": [],
+                   "retrieval_report_ids": [], "retrieval_degraded": False}
+
+    monkeypatch.setattr(server, "ClaimVerifier", HardBlockedVerifier)
+    monkeypatch.setattr(server, "EvidenceNormalizer", NoEvidenceNormalizer)
+    monkeypatch.setattr(server, "rag_qa", DraftRag())
+    events = _read_sse(client.post("/api/chat/stream", json={
+        "question": "农业银行半年报经营情况如何？",
+        "focus_report": {"code": "601288", "name": "农业银行", "period": "2026-06-30"},
+    }))
+
+    run = _event(events, "done")["run"]
+    assert run["content"] == "回答未通过核验，请查看来源和范围。"
+    assert "不应展示的越界候选答案" not in run["content"]
+    assert run["verification_report"]["issues"][0]["code"] == "scope_violation"
 
 
 def test_retrieval_degradation_is_monotonic_across_relayed_rag_events():
@@ -4775,7 +4813,7 @@ def test_numeric_verification_can_be_reenabled_for_chat_answer(client, env, monk
         "focus_report": {"code": "601288", "name": "农业银行", "period": "2026-06-30"},
     }))
     run = _event(events, "done")["run"]
-    assert "没有找到可核实的公开披露" in run["content"]
+    assert run["content"] == "回答未通过核验，请查看来源和范围。"
     assert run["verification_report"]["status"] == "blocked"
 
 

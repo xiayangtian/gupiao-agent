@@ -734,6 +734,79 @@ function openHistoryEvidencePdfPage(page) {
   return true;
 }
 
+function parseChatPdfLink(link) {
+  if (!link || typeof URL !== 'function') return null;
+  var rawUrl = link.getAttribute('data-chat-pdf-url') || '';
+  var url;
+  try { url = new URL(rawUrl, window.location.origin); } catch (_) { return null; }
+  if (url.origin !== window.location.origin || !url.pathname.startsWith('/api/history-pdf/')) return null;
+  var encodedName = url.pathname.slice('/api/history-pdf/'.length);
+  if (!encodedName || encodedName.indexOf('/') !== -1) return null;
+  var filename;
+  try { filename = decodeURIComponent(encodedName); } catch (_) { return null; }
+  if (!filename || filename.indexOf('/') !== -1 || filename.indexOf('\\') !== -1
+      || filename !== filename.split(/[\\/]/).pop() || !/\.pdf$/i.test(filename)) return null;
+  var hashPage = new URLSearchParams(url.hash.replace(/^#/, '')).get('page');
+  var page = Number(link.dataset.chatPdfPage || hashPage || (link.dataset.chatPdfHome ? 1 : 0));
+  if (!Number.isInteger(page) || page < 1) return null;
+  return { filename: filename, page: page };
+}
+
+function showHistoryPdfUnavailable(message) {
+  STATE.historySelected = null;
+  var tabs = $('#history-view-tabs');
+  if (tabs) tabs.classList.add('hidden');
+  setHistoryView('analysis');
+  var frame = $('#history-pdf-frame');
+  if (frame) frame.src = 'about:blank';
+  var title = $('#history-detail-title');
+  if (title) title.textContent = 'PDF 暂不可用';
+  var detail = $('#history-detail');
+  if (detail) {
+    detail.textContent = message;
+    detail.setAttribute('role', 'status');
+  }
+  renderHistoryList(STATE.historyItems || []);
+}
+
+async function openChatPdfInHistory(link) {
+  var target = parseChatPdfLink(link);
+  if (!target) {
+    showHistoryPdfUnavailable('此 PDF 链接无效，无法在历史记录中定位。');
+    return false;
+  }
+  if (window.location.hash !== '#/history') {
+    await new Promise(function (resolve) {
+      window.addEventListener('hashchange', resolve, { once: true });
+      window.location.hash = '#/history';
+    });
+  }
+  await loadHistoryItems();
+  var item = (STATE.historyItems || []).find(function (entry) {
+    return entry && entry.pdf_filename === target.filename;
+  });
+  if (!item) {
+    showHistoryPdfUnavailable('此 PDF 已不在本地历史记录中，无法定位原文。');
+    return false;
+  }
+  await selectHistoryItem(item.code, item.period);
+  if (!openHistoryEvidencePdfPage(target.page)) {
+    showHistoryPdfUnavailable('此 PDF 页码无法定位，请从历史记录重新打开报告。');
+    return false;
+  }
+  return true;
+}
+
+document.addEventListener('click', function (event) {
+  var link = event.target && event.target.closest
+    ? event.target.closest('#chat-history .chat-pdf-page') : null;
+  if (!link) return;
+  event.preventDefault();
+  openChatPdfInHistory(link).catch(function () {
+    showHistoryPdfUnavailable('打开 PDF 原文失败，请从历史记录重新尝试。');
+  });
+});
+
 function clearAnalysisVisualizations() {
   var charts = STATE.charts.visualizations;
   if (!charts) return;
@@ -3549,26 +3622,28 @@ function appendAssistantRun(sel, message) {
     if (executionHtml) parts.push(executionHtml);
   }
   var displayed = rendering ? rendering.normalizeAssistantMarkdown(content) : content;
+  // 历史 AnswerRun 可能保存过旧版通用兜底句；兼容重开时也不再显示该句。
+  displayed = String(displayed || '').replace(/没有找到可核实的公开披露，暂时无法确认这个数值。/g, '').trim();
   var inlineMarketHtml = rendering && rendering.renderInlineMarketFacts
     ? rendering.renderInlineMarketFacts(run) : '';
   var timestampText = formatChatTimestamp(message && message.created_at);
   var timestampHtml = timestampText
     ? '<time class="chat-msg-time" datetime="' + escapeHtml(message.created_at) + '">' + escapeHtml(timestampText) + '</time>'
     : '';
-  parts.push('<div class="chat-msg assistant">' + renderMarkdown(displayed) + inlineMarketHtml + '</div>');
+  if (displayed || inlineMarketHtml) {
+    parts.push('<div class="chat-msg assistant">' + renderMarkdown(displayed) + inlineMarketHtml + '</div>');
+  }
   if (timestampHtml) parts.push(timestampHtml);
   if (rendering) {
     var researchPlanHtml = rendering.renderResearchPlan(message && message.research_run && message.research_run.plan);
     if (researchPlanHtml) parts.push(researchPlanHtml);
     var researchStepsHtml = rendering.renderResearchSteps(message && message.research_run);
     if (researchStepsHtml) parts.push(researchStepsHtml);
-    var policyHtml = rendering.renderPolicy(run && run.tool_policy);
-    if (policyHtml) parts.push(policyHtml);
     var factsHtml = rendering.renderFactsAndConflicts(run);
     if (factsHtml) parts.push(factsHtml);
     var artifactsHtml = rendering.renderRunArtifacts(run);
     if (artifactsHtml) parts.push(artifactsHtml);
-    var verificationHtml = rendering.renderVerification(run && run.verification_report);
+    var verificationHtml = rendering.renderVerification(run && run.verification_report, displayed);
     if (verificationHtml) parts.push(verificationHtml);
   }
   var statusHtml = rendering ? rendering.renderRunStatus(run) : '';
