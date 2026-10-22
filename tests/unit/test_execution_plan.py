@@ -76,6 +76,46 @@ def test_conversation_context_plan_is_answer_only_and_cannot_carry_search_query(
     assert "conversation_context_boundary" in {issue.code for issue in issues}
 
 
+@pytest.mark.parametrize(("intent", "mode", "required_kind", "scope"), [
+    ("financial_trend", "local_evidence", "retrieve", Scope.company_only("601288", "农业银行")),
+    ("market_trend", "external_market", "market_kline", Scope.company_only("601288", "农业银行")),
+])
+def test_analytical_plan_can_add_authorized_web_search_after_required_structured_source(intent, mode, required_kind, scope):
+    plan = ExecutionPlan.from_dict({
+        "objective": "分析趋势并搜索相关背景", "source_mode": mode,
+        "steps": [
+            {"id": "primary", "kind": required_kind, "required": True},
+            {"id": "web", "kind": "web_search", "required": False},
+            {"id": "answer", "kind": "answer", "depends_on": ["primary", "web"]},
+        ],
+        "acceptance": ["结合结构化数据和公开资讯，披露缺失项"],
+        "search_query": "农业银行 趋势 公告 新闻",
+    })
+    valid, issues = validate_execution_plan(
+        plan, scope, {required_kind, "web_search"}, 2, authoritative_intent=intent,
+    )
+    assert valid == plan
+    assert issues == ()
+
+
+def test_financial_fact_contract_does_not_allow_extra_web_search_step():
+    plan = ExecutionPlan.from_dict({
+        "objective": "查询单一财报事实", "source_mode": "local_evidence",
+        "steps": [
+            {"id": "retrieve", "kind": "retrieve", "required": True},
+            {"id": "web", "kind": "web_search"},
+            {"id": "answer", "kind": "answer", "depends_on": ["retrieve", "web"]},
+        ],
+        "acceptance": ["报告数字与来源期间匹配"],
+    })
+    valid, issues = validate_execution_plan(
+        plan, Scope.company_only("601288", "农业银行"), {"retrieve", "web_search"}, 1,
+        authoritative_intent="report_fact",
+    )
+    assert valid is None
+    assert "intent_source_mismatch" in {issue.code for issue in issues}
+
+
 def test_validator_rejects_plan_without_terminal_answer_or_with_unavailable_step():
     plan = ExecutionPlan.from_dict({
         "objective": "x", "source_mode": "external_market",

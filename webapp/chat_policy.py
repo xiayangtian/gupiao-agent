@@ -143,6 +143,9 @@ class ToolPolicyResolver:
     _INTENT_FAMILIES: dict[str, tuple[str, ...]] = {
         "realtime_market": (REALTIME_QUOTE_TOOL_FAMILY, WEB_SEARCH_TOOL_FAMILY),
         "event_attribution": (WEB_SEARCH_TOOL_FAMILY, REALTIME_QUOTE_TOOL_FAMILY),
+        "company_trend": (WEB_SEARCH_TOOL_FAMILY,),
+        "industry_benchmark": (WEB_SEARCH_TOOL_FAMILY,),
+        "research_task": (WEB_SEARCH_TOOL_FAMILY,),
     }
 
     def __init__(self, timeout_seconds: int = 30) -> None:

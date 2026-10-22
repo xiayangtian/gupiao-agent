@@ -86,9 +86,9 @@ def validate_execution_plan(
     issues: list[PlanIssue] = []
     intent_contracts = {
         "report_fact": ("local_evidence", {"retrieve", "answer"}),
-        "financial_trend": ("local_evidence", {"retrieve", "answer"}),
+        "financial_trend": ("local_evidence", {"retrieve", "web_search", "answer"}),
         "market_quote": ("external_market", {"market_quote", "answer"}),
-        "market_trend": ("external_market", {"market_kline", "answer"}),
+        "market_trend": ("external_market", {"market_kline", "web_search", "answer"}),
         "market_recap": ("market_recap", {"market_indices", "market_overview", "web_search", "answer"}),
         "general_web": ("general_web", {"web_search", "answer"}),
         "general_knowledge": ("general_knowledge", {"answer"}),

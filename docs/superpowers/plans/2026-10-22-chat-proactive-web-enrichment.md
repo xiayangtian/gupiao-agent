@@ -33,11 +33,11 @@
 - `ToolPolicyResolver.resolve(IntentDecision("company_trend"/"research_task"/分析类意图), scope, availability)` 将允许集合限制为现有 `web_search` 家族；不得新增 MCP 工具权限。
 - `validate_execution_plan(...)` 对 `financial_trend`、`market_trend` 与 `market_quote` 保持原必需结构化步骤，同时只允许已授权的 `web_search` 补充步骤；`report_fact` 的直接问数计划不自动开放搜索。
 
-- [ ] **Step 1：写失败测试**：分别验证 `company_trend` 和 `research_task` 在 WebSearch 可用时允许现有搜索工具，`report_fact` 不允许；趋势计划可包含结构化行情/本地检索与 WebSearch，越权 source mode、未知步骤仍拒绝。
-- [ ] **Step 2：运行 RED**：`python3 -m pytest -q tests/unit/test_chat_policy.py tests/unit/test_execution_plan.py -k 'web_search or trend or research'`。确认新增许可断言失败而既有安全断言保持可运行。
-- [ ] **Step 3：最小实现**：扩充 intent→工具族映射和具体意图执行合同；不修改 Scope 或 SourcePolicy 的身份约束，不提高 resolver 的既有 max_calls / max_rounds。
-- [ ] **Step 4：运行 GREEN**：重跑上述聚焦用例及 `tests/unit/test_execution_plan_recap.py`。
-- [ ] **Step 5：检查差异**：确认只开放预先存在的 WebSearch 工具名，MCP 新家族未授权。
+- [x] **Step 1：写失败测试**：分别验证 `company_trend` 和 `research_task` 在 WebSearch 可用时允许现有搜索工具，`report_fact` 不允许；趋势计划可包含结构化行情/本地检索与 WebSearch，越权 source mode、未知步骤仍拒绝。
+- [x] **Step 2：运行 RED**：`python3 -m pytest -q tests/unit/test_chat_policy.py::test_analytical_company_trend_and_research_allow_search_but_fact_lookup_does_not tests/unit/test_execution_plan.py::test_analytical_plan_can_add_authorized_web_search_after_required_structured_source tests/unit/test_execution_plan.py::test_financial_fact_contract_does_not_allow_extra_web_search_step`。3 项新增行为测试按预期失败。
+- [x] **Step 3：最小实现**：扩充 intent→工具族映射和具体意图执行合同；不修改 Scope 或 SourcePolicy 的身份约束，不提高 resolver 的既有 max_calls / max_rounds。
+- [x] **Step 4：运行 GREEN**：`python3 -m pytest -q tests/unit/test_chat_policy.py tests/unit/test_execution_plan.py tests/unit/test_execution_plan_recap.py`：36 passed，3 dependency deprecation warnings。
+- [x] **Step 5：检查差异**：确认只开放预先存在的 WebSearch 工具名，MCP 新家族未授权。
 
 ### Task 2：服务端确保分析深度计划主动搜索
 

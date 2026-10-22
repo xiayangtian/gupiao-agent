@@ -219,3 +219,20 @@ def test_only_standalone_stable_definition_is_eligible_for_unretrieved_knowledge
     assert not QuestionRouter.is_knowledge_question("600519今天的市盈率是多少")
     assert not QuestionRouter.is_knowledge_question("当前政策是什么？")
     assert QuestionRouter().classify("什么是农业银行的市盈率？").intent == "clarification"
+
+
+def test_analytical_company_trend_and_research_allow_search_but_fact_lookup_does_not():
+    from webapp.chat_models import IntentDecision
+
+    resolver = ToolPolicyResolver()
+    available = ToolAvailability.available("web_search", "get_financial_metrics", "get_quote")
+
+    trend = resolver.resolve(IntentDecision("company_trend", "high", True), _scope(), available)
+    research = resolver.resolve(IntentDecision("research_task", "high", True), _scope(), available)
+    direct = resolver.resolve(IntentDecision("report_fact", "high", True), _scope(), available)
+
+    assert trend.allowed_tools == ("web_search",)
+    assert research.allowed_tools == ("web_search",)
+    assert direct.allowed_tools == ()
+    assert trend.source_policy.web is True and research.source_policy.web is True
+    assert trend.max_calls <= 3 and research.max_calls <= 3
