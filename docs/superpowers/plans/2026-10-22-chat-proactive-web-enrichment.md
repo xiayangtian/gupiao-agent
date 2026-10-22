@@ -111,8 +111,8 @@
 - [x] **Step 2：附加检查**：目标 Python 文件 `compileall` 与 `git diff --check` 通过。
 - [x] **Step 3：离线 CLI 与安全扫描**：重跑基线/候选；检查报告与评审包，不含测试查询词/URL/密钥标记，runner 使用固定离线替身并拒绝外网。
 - [x] **Step 4：更新 Registry**：加入独立条目，状态实施中，记录分支、验证、对照与真实/人工质量边界；合入前不登记已实现。
-- [ ] **Step 5：集成**：已检查 main worktree；仅有未跟踪 `data/`、`reports/`，本分支不改动这些路径；合入前再次确认无冲突且不 stage 用户数据，fast-forward 到本地 main，不 push 远端。
-- [ ] **Step 6：更新功能目录/README 并服务验证**：合入后同步记录能力入口/评测；检查本地服务是否能安全重启，若对根工作区用户文件或现存服务有风险则不重启并报告。
+- [x] **Step 5：集成**：检查目标 main worktree 仅含未跟踪 `data/`、`reports/`；合入路径不在其中且未 stage 用户数据；`feat/chat-analysis-engine` fast-forward 至本地 `main`，SHA `6706f23`。未 push 远端。
+- [x] **Step 6：更新功能目录/README 并服务验证**：合入后已更新 `docs/FEATURE-CATALOG.md` 与 `README.md`；本机 port 8000 `/api/health` 返回 200，但服务需重启才能加载新代码。未执行重启：未发现安全的项目服务管理流程，配置 `config.yaml` 指向含用户改动的根工作区，main worktree 另有本地 `data/`、`reports/` 与其他用户运行服务；避免误动数据/进程。没有宣称服务已生效。
 
 ## 暂停条件与完成定义
 
