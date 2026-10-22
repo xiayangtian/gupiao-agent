@@ -258,14 +258,16 @@ git commit -m "feat: run Pi rounds through structured JSON CLI"
 **Files:**
 - Create: `scripts/pi_improvement/validation.py`
 - Create: `tests/unit/test_pi_improvement_validation.py`
+- Modify: `scripts/pi_improvement/pi_tools_core.mjs`
+- Modify: `tests/unit/test_pi_improvement_tools.py`
 
 **Interfaces:**
 - `validate_test_paths(worktree: Path, paths: Sequence[str]) -> tuple[Path, ...]`：仅接受存在的 `tests/unit/test_*.py` 路径，拒绝 option-like、绝对路径、父目录、symlink escape 和其他测试目录。
-- `run_allowed_validation(worktree: Path, paths: Sequence[str]) -> ValidationResult`：先对每条路径执行 allowlist 校验，再构造 `argv = [sys.executable, "-m", "pytest", "-q", *map(str, validated_paths)]`；此外运行固定 `git diff --check`。
+- `run_allowed_validation(worktree: Path, paths: Sequence[str]) -> ValidationResult`：先对每条路径执行 allowlist 校验，以 `sandbox-exec -p <profile> sys.executable -m pytest -q <relative paths>` 执行；先运行无副作用 profile preflight，再运行固定 `git diff --check`。
 - `main(argv: Sequence[str] | None = None) -> int`：验证脚本子进程入口，只接受 `--worktree` 和一个或多个 `--test-path`，向 stdout 输出单个 JSON 结果，不接受命令字符串。
 - `build_sandbox_profile(worktree: Path, temp_home: Path, python_executable: Path) -> str`：限制测试进程读写 worktree/temp/toolchain，拒绝网络及生产用户数据访问。
 
-- [ ] **Step 1: 写网络/凭据/命令白名单失败测试**
+- [x] **Step 1: 写网络/凭据/命令白名单失败测试**
 
 ```python
 def test_validation_rejects_arbitrary_commands_and_test_paths(tmp_path):
@@ -274,26 +276,26 @@ def test_validation_rejects_arbitrary_commands_and_test_paths(tmp_path):
             validate_test_paths(tmp_path, [path])
 ```
 
-- [ ] **Step 2: 确认失败**
+- [x] **Step 2: 确认失败**
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_validation.py::test_validation_rejects_arbitrary_commands_and_test_paths -q`
 Expected: FAIL，因为验证器尚不存在。
 
-- [ ] **Step 3: 实现最小权限验证进程**
+- [x] **Step 3: 实现最小权限验证进程**
 
-验证器只构建 argv，不接受任意命令字符串。为进程生成临时 HOME、最小环境和 sandbox profile；清除 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`、项目 AI key/provider 环境变量及任何 Provider 凭据；设置 `PYTHONNOUSERSITE=1`、`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` 并移除 `PYTEST_ADDOPTS`/`PYTEST_PLUGINS`，cwd 为目标 worktree。沙箱拒绝网络、对 worktree 外用户数据写入及对实际配置文件读取，仅允许读取 Python/toolchain/dependencies 与 worktree，写入 worktree 和隔离 temp。没有可用 `/usr/bin/sandbox-exec` 或 profile 拒绝执行时直接返回 blocked，不回退到无沙箱 pytest。验证器 Python CLI 仅输出一个 schema 化 JSON 结果；Pi tool 只把此结构化摘要返回模型。
+验证器只构建 argv，不接受任意命令字符串。为进程生成临时 HOME、最小环境和 sandbox profile；清除所有未列入 allowlist 的环境变量（包括 Provider key），设置 `PYTHONNOUSERSITE=1`、`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`，cwd 为目标 worktree。沙箱拒绝网络、worktree 外用户数据读写及实际配置文件读取，仅允许读取 Python/toolchain/dependencies 与 worktree，写入 worktree 和隔离 temp；子进程只显式 allow Python、Git、Node 与 `/usr/bin/env`；为测试框架 fake-process stub，额外许可隔离 temp 内的执行文件；`/bin/sh` 不允许。通过最小环境中的固定 `git --exec-path` 查询加入 Git 后端可执行文件；profile 用无副作用的 `python -c pass` 先行预检，沙箱拒绝执行时立即返回 blocked，不进入 pytest。Pi tool 将其运行 Node 的可执行目录加入最小 PATH，供受限 Node 单测使用。没有可用 `/usr/bin/sandbox-exec` 或 profile 拒绝执行时直接返回 blocked，不回退到无沙箱 pytest。验证器 Python CLI 仅输出一个 schema 化 JSON 结果；Pi tool 只把此结构化摘要返回模型。
 
-- [ ] **Step 4: 运行验证器单测和安全 smoke test**
+- [x] **Step 4: 运行验证器单测和安全 smoke test**
 
-测试 argv 不含 shell、环境中无 provider key、路径只在 allowlist 内、环境关闭 pytest 插件自动发现、profile 中拒绝网络且沙箱缺失时 fail closed。再在临时 Git worktree 中运行一个无网络 pytest fixture，确认输出、退出码和临时目录。
+测试 argv 不含 shell、环境中无 provider key、路径只在 allowlist 内、环境关闭 pytest 插件自动发现、profile 中拒绝网络且沙箱缺失/预检拒绝时 fail closed。另在宿主侧运行临时 Git fixture 做真实 sandbox smoke，确认网络、用户目录/外部文件读写和 shell 均被拒绝。由于 macOS 不允许从活动沙箱再嵌套启用 sandbox-exec，验证器通过 `PI_IMPROVEMENT_VALIDATION_SANDBOXED=1` 标记并跳过仅需嵌套沙箱的两项集成测试；这两项由宿主侧 smoke 单独验证。
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_validation.py -q`
 Expected: PASS；测试 fixture 不启动 Web 服务、不访问 Provider 或线上服务。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
-git add scripts/pi_improvement/validation.py tests/unit/test_pi_improvement_validation.py
+git add docs/superpowers/plans/2026-10-22-pi-improvement-loop.md scripts/pi_improvement/pi_tools_core.mjs scripts/pi_improvement/validation.py tests/unit/test_pi_improvement_tools.py tests/unit/test_pi_improvement_validation.py
 git commit -m "feat: sandbox offline improvement validation"
 ```
 

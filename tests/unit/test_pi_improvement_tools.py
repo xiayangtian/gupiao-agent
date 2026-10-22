@@ -281,7 +281,7 @@ def test_run_validation_uses_fixed_script_and_minimal_environment(tmp_path):
     assert "Validation passed" in validation_text
     assert output["has_provider_key"] is False
     assert output["args"] == ["--worktree", str(root), "--test-path", "tests/unit/test_safe.py"]
-    allowed_path = list(dict.fromkeys([str(Path(sys.executable).parent), str(Path(shutil.which("git")).parent), "/usr/bin", "/bin"]))
+    allowed_path = list(dict.fromkeys([str(Path(sys.executable).parent), str(Path(shutil.which("git")).parent), str(Path(shutil.which("node")).resolve().parent), "/usr/bin", "/bin"]))
     assert output["path"] == os.pathsep.join(allowed_path)
 
 

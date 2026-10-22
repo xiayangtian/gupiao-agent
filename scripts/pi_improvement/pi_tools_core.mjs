@@ -408,7 +408,7 @@ function runValidation(context, requestedPaths) {
   for (const testPath of testPaths) args.push("--test-path", testPath);
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-improvement-validation-"));
   const env = {
-    PATH: [...new Set([path.dirname(context.pythonExecutable), path.dirname(context.gitExecutable), "/usr/bin", "/bin"])].join(path.delimiter),
+    PATH: [...new Set([path.dirname(context.pythonExecutable), path.dirname(context.gitExecutable), path.dirname(process.execPath), "/usr/bin", "/bin"])].join(path.delimiter),
     HOME: home,
     TMPDIR: os.tmpdir(),
     LANG: "C.UTF-8",
