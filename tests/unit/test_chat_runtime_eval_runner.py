@@ -314,6 +314,36 @@ def test_level_five_unsupported_causal_synthesis_is_rejected_offline(tmp_path):
     assert observation.call_attempts["retrieval"] == 1
 
 
+def test_proactive_web_offline_candidate_searches_only_analytical_cases(tmp_path):
+    from webapp import server
+    from webapp.chat_runtime_eval_cases import RuntimeSuite
+    from webapp.chat_runtime_eval_runner import OfflineChatHarness
+
+    suite = RuntimeSuite.load(Path(__file__).resolve().parents[1] / "fixtures/chat_runtime_eval_cases.json")
+    cases = {case.id: case for case in suite.cases}
+    for case_id, expected_calls in (
+        ("depth-analytical-trend", 1),
+        ("depth-direct-fact", 0),
+        ("depth-evidence-insufficient", 0),
+        ("explicit-research", 1),
+        ("market-kline-analytical-web", 1),
+    ):
+        case = cases[case_id]
+        harness = OfflineChatHarness(
+            case, workspace=tmp_path / case_id, proactive_web_search=True,
+        )
+        observation = harness.run(server.app)
+        assert observation.call_attempts.get("web", 0) == expected_calls, (case_id, observation.events)
+        assert observation.persisted_status == case.expected_status, case_id
+        if case_id == "explicit-research":
+            session_data = json.loads((tmp_path / case_id / "sessions.json").read_text(encoding="utf-8"))
+            persisted_run = session_data["sessions"][0]["messages"][-1]["run"]
+            assert any(item["source"] == "web" for item in persisted_run["artifacts"])
+            research_run = session_data["research_runs"][persisted_run["research_run_id"]]["run"]
+            retrieve_step = next(step for step in research_run["step_runs"] if step["step_id"] == "retrieve")
+            assert any(item["source"] == "web" for item in retrieve_step["artifacts"])
+
+
 def test_offline_harness_reports_only_selected_answer_depth_and_contract_status(tmp_path):
     from dataclasses import replace
     from webapp import server

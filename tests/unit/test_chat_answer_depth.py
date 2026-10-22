@@ -1,6 +1,6 @@
 import pytest
 
-from webapp.chat_answer_depth import answer_depth_instruction, resolve_answer_depth
+from webapp.chat_answer_depth import answer_depth_instruction, resolve_answer_depth, search_is_explicitly_disabled
 
 
 @pytest.mark.parametrize("question", [
@@ -17,6 +17,7 @@ def test_lookup_and_definition_requests_are_direct(question):
     "比较两家银行的盈利能力。",
     "为什么公司现金流和利润背离？",
     "如果利率上升，对净息差可能有什么影响？",
+    "福耀玻璃的最新财报怎么样？",
 ])
 def test_trend_comparison_analysis_causality_and_scenario_are_analytical(question):
     assert resolve_answer_depth(question) == "analytical"
@@ -59,6 +60,24 @@ def test_instruction_contracts_cover_depth_and_safety_without_private_reasoning(
         assert "unknown_or_unverified" in instruction
         assert "chain-of-thought" in instruction
         assert "unsupported" in instruction
+
+
+def test_explicit_local_only_requests_disable_proactive_web_search():
+    assert search_is_explicitly_disabled("分析这份财报，不要联网搜索")
+    assert search_is_explicitly_disabled("只基于我提供的材料分析")
+    assert not search_is_explicitly_disabled("分析公司近期公告和新闻")
+
+
+def test_analysis_depth_requests_optional_web_search_only_when_authorized():
+    analytical = answer_depth_instruction("analytical", web_search_available=True)
+    research = answer_depth_instruction("research", web_search_available=True)
+    direct = answer_depth_instruction("direct", web_search_available=True)
+    unavailable = answer_depth_instruction("analytical", web_search_available=False)
+
+    assert "主动调用一次已授权的 WebSearch" in analytical
+    assert "搜索失败时仍须基于已取得证据作答" in research
+    assert "主动调用一次已授权的 WebSearch" not in direct
+    assert "主动调用一次已授权的 WebSearch" not in unavailable
 
 
 def test_unsupported_depth_is_rejected():

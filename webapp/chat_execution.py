@@ -38,7 +38,7 @@ def build_source_runtime(*, scope: Scope, policy: object, cfg: object, use_mcp: 
         recap_configured = getattr(cfg, "market_recap_max_tool_calls", 15)
         if isinstance(recap_configured, bool) or not isinstance(recap_configured, int):
             recap_configured = 1
-        total = min(max(0, recap_configured), 15)
+        total = min(max(0, recap_configured), 16)
         market, web = total, min(total, 2)
     elif source_mode == "market_recap":
         total = min(max(0, configured), 9)

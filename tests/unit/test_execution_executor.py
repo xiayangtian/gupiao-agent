@@ -78,6 +78,25 @@ def test_market_plan_never_calls_retrieve():
     assert result.source_summary["local_pdf"] == "未使用"
 
 
+def test_failed_optional_web_dependency_does_not_block_answer_or_discard_required_market_data():
+    plan = ExecutionPlan.from_dict({"objective": "分析趋势", "source_mode": "external_market",
+        "steps": [{"id": "kline", "kind": "market_kline", "required": True},
+                  {"id": "web", "kind": "web_search", "required": False, "depends_on": ["kline"]},
+                  {"id": "answer", "kind": "answer", "depends_on": ["kline", "web"]}],
+        "acceptance": ["资讯失败时仍基于行情回答"]})
+    market = SourceResult("k1", "tencent", "kline", "market", "success", as_of="2026-10-22")
+    web_failure = SourceResult("w1", "web", "web_search", "web", "failed", error_code="timeout")
+
+    result = ExecutionExecutor(
+        market_kline=lambda *_: market,
+        web_search=lambda *_: web_failure,
+    ).execute(plan, "分析趋势", Scope.whole_corpus())
+
+    assert [step.status for step in result.steps] == ["completed", "failed", "completed"]
+    assert result.context.required_missing is False
+    assert {source.call_id for source in result.context.sources} == {"k1", "w1"}
+
+
 def test_required_failure_leaves_answer_pending_and_requires_limitation():
     plan = ExecutionPlan.from_dict({"objective": "复盘", "source_mode": "market_recap",
         "steps": [{"id": "m", "kind": "market_overview", "required": True},

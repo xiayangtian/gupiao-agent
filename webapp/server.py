@@ -79,7 +79,7 @@ from financial_report_fetcher.rag.web_search import TavilyWebSearch, normalize_s
 
 from .autocomplete import StockIndex
 from .chat_evidence import EvidenceNormalizer
-from .chat_answer_depth import is_brief_answer_requested, resolve_answer_depth
+from .chat_answer_depth import is_brief_answer_requested, resolve_answer_depth, search_is_explicitly_disabled
 from .chat_followups import build_previous_turn_context, fallback_search_query
 from .chat_execution import (
     build_source_runtime, execute_source, market_overview_window_compatible,
@@ -2665,6 +2665,7 @@ def _research_step_handlers(
     policy: ToolPolicy,
     run_id: str,
     source_runtime: Any = None,
+    answer_depth: str = "research",
 ) -> Dict[str, Callable[[Any, ResearchRun], Dict[str, Any]]]:
     """首次研究与恢复共用的受控步骤 handler。
 
@@ -2689,6 +2690,8 @@ def _research_step_handlers(
                 accepts_kwargs = any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters)
                 if any(parameter.name == "tool_policy" for parameter in parameters) or accepts_kwargs:
                     kwargs["tool_policy"] = policy
+                if any(parameter.name == "answer_depth" for parameter in parameters) or accepts_kwargs:
+                    kwargs["answer_depth"] = answer_depth
                 if (any(parameter.name == "source_runtime" for parameter in parameters) or accepts_kwargs) and source_runtime is not None:
                     kwargs["source_runtime"] = source_runtime
                 for event in rag_qa.answer_stream(**kwargs):
@@ -3138,6 +3141,9 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     tools = _build_chat_tool_defs(chat_cfg) if body.use_mcp and not knowledge_mode else None
     if resolved_request.context_only_followup:
         tools = None
+    if search_is_explicitly_disabled(body.question):
+        tools = [item for item in (tools or [])
+                 if item.get("function", {}).get("name") != "web_search"] or None
     tool_names = [str(item.get("function", {}).get("name") or "") for item in (tools or [])]
     availability = ToolAvailability.available(*tool_names)
     overseas_market_followup = route.intent == "general_web" and any(
@@ -3246,12 +3252,12 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         daily_recap_budget = bool(body.use_mcp and market_window and market_window.label == "今日")
         try:
             configured_recap_budget = int(
-                getattr(chat_cfg, "market_recap_max_tool_calls", 15)
+                getattr(chat_cfg, "market_recap_max_tool_calls", 16)
                 if daily_recap_budget else chat_cfg.mcp_max_tool_calls
             )
         except Exception:
             configured_recap_budget = 1
-        recap_budget = min(15 if daily_recap_budget else 9, max(0, configured_recap_budget))
+        recap_budget = min(16 if daily_recap_budget else 9, max(0, configured_recap_budget))
         index_attempt_cost = 12 if daily_recap_budget else 4
         recap_index_cost = min(index_attempt_cost, recap_budget) if recap_budget >= 4 else 4
         recap_step_costs = {
@@ -3268,6 +3274,12 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             "acceptance": ["明确说明未使用外部来源，不编造未核实的市场或公司事实"],
         })
 
+    proactive_web_search = (
+        answer_depth in {"analytical", "research"}
+        and intent_analysis.category in {"market_analysis", "financial_report", "financial_knowledge"}
+        and "web_search" in available_kinds
+        and not search_is_explicitly_disabled(body.question)
+    )
     if knowledge_mode:
         # Server-owned answer-only plan; no model plan can choose a source.
         planning = PlanningResult("financial_fallback" if market_data_fallback else "validated",
@@ -3292,10 +3304,12 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             authoritative_intent=authoritative_intent,
             authoritative_window=authoritative_window,
             conversation_context=previous_context.to_prompt_text() if previous_context else "",
+            proactive_web_search=proactive_web_search,
         )
         if planning.plan is None and route.intent in {"market_quote", "market_trend", "market_recap"}:
             fallback_plan = safe_market_plan(
                 route.intent, available_kinds, recap_budget, step_costs=recap_step_costs,
+                proactive_web_search=proactive_web_search,
             )
             if fallback_plan is not None:
                 planning = PlanningResult("safe_fallback", fallback_plan, planning.issues)
@@ -3312,11 +3326,14 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     kinds = {step.kind for step in planning.plan.steps} if planning.plan else set()
     if route.intent in {"report_fact", "financial_trend"}:
         if intent_analysis.subject_kind == "industry":
-            decision = IntentDecision("industry_benchmark", "high", True)
+            decision = IntentDecision("industry_benchmark", "high", True, False,
+                                       answer_depth in {"analytical", "research"} and "web_search" in kinds)
         else:
             decision = IntentDecision(
-                "company_trend" if route.intent == "financial_trend" else "report_fact",
-                "high", True,
+                "company_trend" if route.intent == "financial_trend" or answer_depth in {"analytical", "research"}
+                else "report_fact",
+                "high", True, False,
+                answer_depth in {"analytical", "research"} and "web_search" in kinds,
             )
     elif route.intent in {"market_quote", "market_trend", "market_recap"}:
         decision = IntentDecision("realtime_market", "high", False, True, "web_search" in kinds)
@@ -3971,7 +3988,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 handlers = _research_step_handlers(
                     research_state, question=body.question, history=history, filters=body.filters, tools=tools,
                     priority_report_id=priority_report_id, scope=scope, policy=policy, run_id=run_id,
-                    source_runtime=research_runtime,
+                    source_runtime=research_runtime, answer_depth=answer_depth,
                 )
                 def persist_research(research_run):
                     nonlocal research_run_id

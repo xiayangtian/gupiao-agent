@@ -93,6 +93,7 @@ def test_analytical_plan_can_add_authorized_web_search_after_required_structured
     })
     valid, issues = validate_execution_plan(
         plan, scope, {required_kind, "web_search"}, 2, authoritative_intent=intent,
+        allow_web_enrichment=True,
     )
     assert valid == plan
     assert issues == ()
@@ -113,6 +114,50 @@ def test_financial_fact_contract_does_not_allow_extra_web_search_step():
         authoritative_intent="report_fact",
     )
     assert valid is None
+    assert "intent_source_mismatch" in {issue.code for issue in issues}
+
+
+def test_analytical_report_fact_may_opt_in_to_web_but_default_fact_contract_stays_local():
+    plan = ExecutionPlan.from_dict({
+        "objective": "分析公司近期经营情况", "source_mode": "local_evidence",
+        "steps": [{"id": "retrieve", "kind": "retrieve", "required": True},
+                  {"id": "web", "kind": "web_search", "required": False},
+                  {"id": "answer", "kind": "answer", "depends_on": ["retrieve", "web"]}],
+        "acceptance": ["结合财报证据和相关公开资讯"],
+    })
+    scope = Scope.company_only("601288", "农业银行")
+
+    denied, denied_issues = validate_execution_plan(
+        plan, scope, {"retrieve", "web_search"}, 1, authoritative_intent="report_fact",
+    )
+    allowed, allowed_issues = validate_execution_plan(
+        plan, scope, {"retrieve", "web_search"}, 1, authoritative_intent="report_fact",
+        allow_web_enrichment=True,
+    )
+
+    assert denied is None and "intent_source_mismatch" in {issue.code for issue in denied_issues}
+    assert allowed == plan and allowed_issues == ()
+
+
+@pytest.mark.parametrize(("intent", "source_mode", "required_kind", "scope"), [
+    ("financial_trend", "local_evidence", "retrieve", Scope.company_only("601288", "农业银行")),
+    ("market_trend", "external_market", "market_kline", Scope.company_only("600900", "长江电力")),
+    ("market_recap", "market_recap", "market_indices", Scope.whole_corpus()),
+])
+def test_optional_web_enrichment_requires_server_opt_in(intent, source_mode, required_kind, scope):
+    plan = ExecutionPlan.from_dict({
+        "objective": "分析趋势并搜索相关背景", "source_mode": source_mode,
+        "steps": [{"id": "primary", "kind": required_kind, "required": True},
+                  {"id": "web", "kind": "web_search"},
+                  {"id": "answer", "kind": "answer", "depends_on": ["primary", "web"]}],
+        "acceptance": ["结合结构化数据和公开资讯"],
+    })
+
+    denied, issues = validate_execution_plan(
+        plan, scope, {required_kind, "web_search"}, 3, authoritative_intent=intent,
+    )
+
+    assert denied is None
     assert "intent_source_mismatch" in {issue.code for issue in issues}
 
 

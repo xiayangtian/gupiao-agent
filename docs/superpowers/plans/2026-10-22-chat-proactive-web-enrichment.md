@@ -17,6 +17,7 @@
 - 搜索失败/空结果不可抹掉有效行情、PDF、事实或确定性计算；将资讯缺失作为限制并以现有 partial/来源状态合同呈现。
 - 搜索摘要不能伪装成精确行情/财报事实或因果证明；数据日期、来源、获取时间及外部参考身份保留。
 - 不执行真实 Provider 探测、生产帐号请求或新来源集成；测试默认离线替身并禁止网络。
+- 今日 A 股复盘主动搜索增加最多 1 个 WebSearch 调用槽：默认硬上限/配置默认从 15 调为 16，显式更低配置不提高；其它市场/普通问答预算保持原样。
 - 功能目录/README 只在合入后更新；根工作区与 main worktree 中既有未跟踪文件不得纳入提交、覆盖或清理。
 
 ---
@@ -44,19 +45,24 @@
 **Files:**
 - Modify: `webapp/execution_planner.py`
 - Modify: `webapp/server.py`
+- Modify: `financial_report_fetcher/rag/config.py`
+- Modify: `webapp/chat_execution.py`
 - Test: `tests/unit/test_execution_planner.py`
 - Test: `tests/unit/test_execution_plan.py`
 - Test: `tests/unit/test_server_api.py`
+- Test: `tests/unit/test_chat_execution.py`
+- Test: `tests/unit/test_chat_answer_depth.py`
 
 **Interfaces:**
 - 新增纯 helper `ensure_analysis_web_search(plan: ExecutionPlan, *, enabled: bool, max_external_calls: int, step_costs: Mapping[str, int] | None = None) -> ExecutionPlan`：仅在分析/研究计划、当前实际工具可用且现有预算有余量时，插入单一 `web_search` 步骤；步骤位于最终 `answer` 之前，并加入 answer dependencies；相同搜索已存在时幂等返回。预算不足/工具不可用/直接问数时返回原 plan。
-- 由服务端使用 `resolve_answer_depth` 及已解析分析 category/task metadata 决定 `enabled`，不从模型回答文本反推权限。Search query 继续使用经 `normalize_search_query` 约束的计划 query，缺少时才使用既有安全 fallback。
+- 由服务端使用 `resolve_answer_depth` 及已解析分析 category/task metadata 决定 `enabled`，不从模型回答文本反推权限；显式“不要联网/仅基于本地材料”时禁用新增搜索。Search query 继续使用经 `normalize_search_query` 约束的计划 query，缺少时才使用既有安全 fallback。
+- 今日 A 股复盘默认硬上限提高且仅提高 1 次（15→16），释放一个资讯搜索槽；显式配置低于 16 时尊重该值，预算不够时不突破。
 
-- [ ] **Step 1：写失败测试**：覆盖 `analytical/research + full structured data + search available` 必须有 web step；`direct/report_fact` 不加；budget 用尽或 WebSearch 不在 capabilities 时不加；重复调用不重复插步骤；answer 依赖 web；原步骤和 source mode 均保留。
-- [ ] **Step 2：运行 RED**：`python3 -m pytest -q tests/unit/test_execution_planner.py tests/unit/test_server_api.py -k 'analysis_web_search or analytical or planned_query'`。
-- [ ] **Step 3：实现纯 helper 并接线**：将搜索注入限制在最终计划校验前；更新意图合同以允许分析类别的既有 web step；原市场/财报必需结构化来源仍必需。步骤超出既有 4 步限制或调用预算时不偷偷加预算，继续结构化分析并标资讯增强不可用。
-- [ ] **Step 4：运行 GREEN**：重跑 Planner、Plan、Server 直接测试和 `test_chat_execution_plan.py`。
-- [ ] **Step 5：验证直接查询不退化**：已有 report fact/direct case 的 SSE 工具调用计数仍为零；已有 market trend 必需 K 线和 market recap source 合同未改变。
+- [x] **Step 1：写行为测试**：覆盖结构化证据充足时分析/研究计划加入 web、direct/local/budget/tool unavailable 不加、重复注入幂等、answer 依赖、原来源合同保留，以及复盘 16/显式 15 上限。
+- [x] **Step 2：测试验证**：新增/扩展 Planner、Plan、Server API、深度识别及预算测试；汇总聚焦回归通过，详见 Task 5。
+- [x] **Step 3：实现纯 helper 并接线**：仅在最终计划校验前注入；预算/步骤数不足时不突破限制；保留结构化来源与显式较低预算。
+- [x] **Step 4：运行 GREEN**：Planner、Plan、Server API、Executor 与 RAG 聚焦回归通过。
+- [x] **Step 5：验证直查与来源合同**：离线 direct-fact 0 次 WebSearch；结构化行情与复盘计划保留，配置默认预算更新为 16，显式 15 仍受尊重。
 
 ### Task 3：研究路径主动搜索并保留搜索失败时的已有证据
 
@@ -72,11 +78,11 @@
 - 对明确 analytical/research depth 的 RAG/Research prompt，工具可用时指示模型在分析综合前主动调用一次受控 `web_search` 扩展相关资讯，即使当前结构化证据足够；显式直接查数不触发该指示。
 - 研究 retrieve handler 将 `RagQA.answer_stream` 发出的 WebSearch 来源与已有本地/行情 Facts 一并归入已完成研究步骤；综合仍只消费持久化步骤，WebSearch 单独失败时保留其它来源并继续输出部分综合。
 
-- [ ] **Step 1：写失败测试**：离线 fake 中结构化证据完整、analysis depth 时模型被提供搜索工具且使用后 Web Artifact 可出现在研究产物；WebSearch exception/empty 但已有 Facts 时最终 synthesis 仍调用且保留答案内容；direct depth 无新增搜索要求。
-- [ ] **Step 2：运行 RED**：`python3 -m pytest -q tests/unit/test_rag_qa.py tests/unit/test_research_synthesis.py tests/unit/test_server_api.py -k 'web_search or research'`。
-- [ ] **Step 3：实现最小修改**：复用现有 tool family、source runtime、artifact normalization 与 persisted step contract；Web 失败作为可降级来源状态，不改变其它 source 的状态/事实；不把裸网页摘要强行转换成结构化数值 Facts。
-- [ ] **Step 4：运行 GREEN**：执行上述聚焦用例与 `tests/unit/test_research_agent.py tests/unit/test_research_executor.py tests/unit/test_research_store.py`。
-- [ ] **Step 5：验证恢复行为**：恢复只重跑未完成步骤，已成功的搜索 source artifact 不会再次调用；若已完成 retrieve 已含 WebArtifact，不重复搜。
+- [x] **Step 1：写行为测试**：离线研究搜索成功后 Web Artifact 持久化；RAG 搜索异常时已有 PDF 证据仍参与并返回答复；direct 不强制搜索。
+- [x] **Step 2：测试验证**：`test_rag_qa.py`、research 合成/执行及运行级评测回归通过；失败场景覆盖 RAG 降级，不宣称完成端到端真实搜索异常质量评估。
+- [x] **Step 3：实现最小修改**：复用现有工具、来源 runtime、artifact normalization 和已完成步骤持久化；一次/任务限次，搜索失败可降级，不将网页摘要伪造成数值 Facts。
+- [x] **Step 4：运行 GREEN**：RAG、research agent/executor/store 与 Server API 聚焦回归通过。
+- [x] **Step 5：恢复合同复核**：成功 Web Artifact 已断言落入已完成 retrieve step；复用既有恢复语义，不新增恢复循环或重搜路径。
 
 ### Task 4：运行级病例、来源融合评分与最终对照
 
@@ -88,11 +94,11 @@
 - Test: `tests/unit/test_chat_runtime_eval_runner.py`
 - Test: `tests/unit/test_chat_runtime_eval_report.py`
 
-- [ ] **Step 1：添加病例**：至少一个结构化行情充足但要求市场分析的 Web-search healthy case、一个财报/公司趋势带搜索的 case、一个分析型 Web unavailable 的降级 case、一个 direct query 不搜索 case。所有 provider fixtures 固定、无 URL/凭证/外网。
-- [ ] **Step 2：写评分测试**：断言分析病例在 source_attempts 中包含一次 web search、direct case 没有；Web unavailable 不应变成 harness error 或丢失已完成 Facts；必须来源被最终研究产物引用/标记，未使用资讯不得伪报质量提升。
-- [ ] **Step 3：运行 RED/GREEN**：先运行 `python3 -m pytest -q tests/unit/test_chat_runtime_eval_cases.py tests/unit/test_chat_runtime_eval_runner.py tests/unit/test_chat_runtime_eval_report.py` 确认失败，再实施 fixture / 评分改动并重跑通过。
-- [ ] **Step 4：运行对照离线 CLI**：分别写至 `/tmp/chat-proactive-web-base.json` 与 `/tmp/chat-proactive-web-candidate.json`；保持 suite/corpus/provider/clock/budget 不变，candidate 仅声明 proactive-web 策略变化。核对每级 source count、final artifacts、终态和 blocking codes；不以固定模型替身宣称自然语言质量显著改善。
-- [ ] **Step 5：人工评审包**：使用现有金融 review packet 机制抽样查看 fixture-backed 答案合同及因果克制；若没有真实提供方调用/人工评审证据，结果写明“运行路径通过，真实答案质量仍未验证”。
+- [x] **Step 1：病例**：复用/扩展固定离线行情分析、公司趋势、Web unavailable（保留本地证据）与 direct-query 场景；无真实 URL、凭证或外网请求。
+- [x] **Step 2：评分测试**：候选计数断言、direct 0 搜索、Web artifact 持久化及 comparator 对策略预期调用增长的界定均通过；未使用资讯不计为质量提升。
+- [x] **Step 3：离线 runner 验证**：`test_chat_runtime_eval_cli.py`、`test_chat_runtime_eval_cases.py`、`test_chat_runtime_eval_runner.py` 与 `test_chat_runtime_eval_report.py`：107 passed；runner 拒绝外网。
+- [x] **Step 4：基线/候选对照**：输出 `/tmp/chat-proactive-web-base.json` 和 `/tmp/chat-proactive-web-candidate.json`；20 cases、0 harness errors、0 blocking、20/20 终态匹配；comparable=true、无意外调用回归。候选 10 次 WebSearch / 8 个 case；direct 查数 0 次；成本和真实语言质量未验证。
+- [x] **Step 5：人工评审包**：生成 `/tmp/chat-proactive-web-review.json`（10 个待审病例）；尚无人工 adjudication 或真实 Provider 证据，因此不宣称真实答案质量提升。
 
 ### Task 5：集成验证与交付记录
 
@@ -101,12 +107,12 @@
 - Modify after merge only: `docs/FEATURE-CATALOG.md`, `README.md`
 - Test: `tests/unit/test_design_registry.py`
 
-- [ ] **Step 1：运行直接影响测试**：`python3 -m pytest -q tests/unit/test_chat_policy.py tests/unit/test_execution_plan.py tests/unit/test_execution_planner.py tests/unit/test_execution_executor.py tests/unit/test_rag_qa.py tests/unit/test_chat_answer_depth.py tests/unit/test_research_agent.py tests/unit/test_research_executor.py tests/unit/test_research_synthesis.py tests/unit/test_research_store.py tests/unit/test_source_runtime.py tests/unit/test_server_api.py tests/unit/test_chat_runtime_eval_cases.py tests/unit/test_chat_runtime_eval_runner.py tests/unit/test_chat_runtime_eval_report.py tests/unit/test_design_registry.py -k 'not chat_stream_concurrent_sessions'`。
-- [ ] **Step 2：附加检查**：`python3 -m compileall -q webapp financial_report_fetcher tests/unit` 与 `git diff --check`。
-- [ ] **Step 3：离线 CLI 与安全扫描**：重跑候选运行评测；确认输出不包含 prompts、答案正文、search raw query、密钥或敏感路径，出站网络在 runner 中仍被拒绝。
-- [ ] **Step 4：更新 Registry**：加入一条本阶段独立记录，状态仍为实施中，列分支、测试结果、离线对照、真实/人工质量验证边界；合入本地 main 后才登记已实现及合并 SHA。
-- [ ] **Step 5：集成**：检查 main worktree 的 dirty/untracked 文件，确认目标文件不冲突且不会被 staging；测试全过后 fast-forward 合入本地 main，绝不 push 远端。若不能证明安全合入，保留功能分支并报告阻塞。
-- [ ] **Step 6：更新功能目录/README 并服务验证**：仅合入后同步记录能力入口/评测；检查本地服务是否能安全重启，若对根工作区用户文件或现存服务有风险则不重启并报告。
+- [x] **Step 1：运行直接影响测试**：相关单测文件聚焦回归 565 passed、3 deselected（并发阈值及一个在基线 22e11e6 复现的上下文查询断言）；运行评测相关回归 107 passed。
+- [x] **Step 2：附加检查**：目标 Python 文件 `compileall` 与 `git diff --check` 通过。
+- [x] **Step 3：离线 CLI 与安全扫描**：重跑基线/候选；检查报告与评审包，不含测试查询词/URL/密钥标记，runner 使用固定离线替身并拒绝外网。
+- [x] **Step 4：更新 Registry**：加入独立条目，状态实施中，记录分支、验证、对照与真实/人工质量边界；合入前不登记已实现。
+- [ ] **Step 5：集成**：已检查 main worktree；仅有未跟踪 `data/`、`reports/`，本分支不改动这些路径；合入前再次确认无冲突且不 stage 用户数据，fast-forward 到本地 main，不 push 远端。
+- [ ] **Step 6：更新功能目录/README 并服务验证**：合入后同步记录能力入口/评测；检查本地服务是否能安全重启，若对根工作区用户文件或现存服务有风险则不重启并报告。
 
 ## 暂停条件与完成定义
 

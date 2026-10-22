@@ -797,6 +797,37 @@ def _done_event(answer, citations_hint=""):
     return {"type": "done", "answer": answer, "reasoning": "", "model": "m", "usage": {}}
 
 
+def test_rag_analysis_prompt_requests_one_search_when_the_authorized_tool_is_available():
+    ai = FakeAIStream(answer="结构化数据已取得，资讯背景仍需核实。")
+    qa = RagQA(object(), ai, tool_executor=lambda *_args: "{}", max_tool_rounds=1)
+
+    list(qa.answer_stream(
+        "分析公司经营趋势", skip_retrieval=True, answer_depth="analytical",
+        tools=[{"type": "function", "function": {"name": "web_search"}}],
+    ))
+
+    assert "主动调用一次已授权的 WebSearch" in ai.last_system
+    assert "即使结构化证据已足够" in ai.last_system
+
+
+def test_analytical_answer_uses_at_most_one_web_search_across_tool_rounds():
+    ai = FakeToolAI([
+        [_tool_calls_event([{"id": "s1", "name": "web_search", "arguments": '{"query":"公司公告"}'}])],
+        [_tool_calls_event([{"id": "s2", "name": "web_search", "arguments": '{"query":"行业新闻"}'}])],
+        [_done_event("已结合可用证据回答。")],
+    ])
+    searches = []
+    qa = RagQA(object(), ai, tool_executor=lambda name, args: searches.append(args["query"]) or "{}",
+               max_tool_calls=3, max_tool_rounds=2)
+
+    list(qa.answer_stream(
+        "分析公司经营趋势", skip_retrieval=True, answer_depth="analytical",
+        tools=[{"type": "function", "function": {"name": "web_search"}}],
+    ))
+
+    assert searches == ["公司公告"]
+
+
 def test_answer_stream_with_tools_executes_and_finishes(tmp_path, fake_embedder):
     """第一轮模型请求工具 → 执行 MCP → 第二轮生成最终答案（含引用与 tools_used）"""
     store = RagStore(str(tmp_path), fake_embedder)
@@ -907,9 +938,9 @@ def test_answer_stream_tool_limit_says_it_resets_on_the_next_question(tmp_path, 
     )
 
 
-def test_default_tool_call_limits_keep_regular_requests_at_ten_and_daily_recap_at_fifteen():
+def test_default_tool_call_limits_keep_regular_requests_at_ten_and_daily_recap_at_sixteen():
     assert RagConfig().mcp_max_tool_calls == 10
-    assert RagConfig().market_recap_max_tool_calls == 15
+    assert RagConfig().market_recap_max_tool_calls == 16
 
 
 def test_rag_config_loads_lower_recap_budget_override(monkeypatch):
@@ -978,6 +1009,32 @@ def test_answer_stream_skips_duplicate_tool_call(tmp_path, fake_embedder):
     results = [event for event in events if event["type"] == "tool_result"]
     assert results[1]["ok"] is False
     assert "重复调用" in results[1]["summary"]
+
+
+def test_analytical_search_failure_keeps_local_evidence_and_still_answers(tmp_path, fake_embedder):
+    store = RagStore(str(tmp_path), fake_embedder)
+    store.upsert([_chunk("经营现金流为100亿元，较上期下降。")])
+    ai = FakeToolAI([
+        [_tool_calls_event([{"id": "w1", "name": "web_search",
+                             "arguments": '{"query":"公司经营现金流变化公告"}'}])],
+        [_done_event("根据[1]，经营现金流为100亿元并较上期下降；未取得外部资讯，无法确认原因。")],
+    ])
+
+    def failed_search(name, _arguments):
+        assert name == "web_search"
+        raise RuntimeError("fixture search timeout")
+
+    events = list(RagQA(store, ai, top_k=4, tool_executor=failed_search, max_tool_rounds=2).answer_stream(
+        "分析公司经营现金流变化原因", answer_depth="analytical",
+        tools=[{"type": "function", "function": {"name": "web_search"}}],
+    ))
+    done = next(event for event in events if event["type"] == "done")
+    failed = next(event for event in events if event["type"] == "tool_result")
+
+    assert failed["ok"] is False
+    assert "经营现金流为100亿元" in done["answer"]
+    assert done["citations"]
+    assert done["tools_used"] == []
 
 
 def test_answer_stream_tool_failure_not_in_tools_used(tmp_path, fake_embedder):

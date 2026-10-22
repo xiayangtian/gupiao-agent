@@ -81,15 +81,16 @@ def validate_execution_plan(
     plan: ExecutionPlan, scope: Scope, available_kinds: set[str], max_external_calls: int,
     *, step_costs: Mapping[str, int] | None = None,
     authoritative_intent: str | None = None,
+    allow_web_enrichment: bool = False,
 ) -> tuple[ExecutionPlan | None, tuple[PlanIssue, ...]]:
     """校验计划只使用服务端意图、可用来源、真实调用成本及有序依赖。"""
     issues: list[PlanIssue] = []
     intent_contracts = {
-        "report_fact": ("local_evidence", {"retrieve", "answer"}),
-        "financial_trend": ("local_evidence", {"retrieve", "web_search", "answer"}),
-        "market_quote": ("external_market", {"market_quote", "answer"}),
-        "market_trend": ("external_market", {"market_kline", "web_search", "answer"}),
-        "market_recap": ("market_recap", {"market_indices", "market_overview", "web_search", "answer"}),
+        "report_fact": ("local_evidence", {"retrieve", "answer"} | ({"web_search"} if allow_web_enrichment else set())),
+        "financial_trend": ("local_evidence", {"retrieve", "answer"} | ({"web_search"} if allow_web_enrichment else set())),
+        "market_quote": ("external_market", {"market_quote", "answer"} | ({"web_search"} if allow_web_enrichment else set())),
+        "market_trend": ("external_market", {"market_kline", "answer"} | ({"web_search"} if allow_web_enrichment else set())),
+        "market_recap": ("market_recap", {"market_indices", "market_overview", "answer"} | ({"web_search"} if allow_web_enrichment else set())),
         "general_web": ("general_web", {"web_search", "answer"}),
         "general_knowledge": ("general_knowledge", {"answer"}),
     }

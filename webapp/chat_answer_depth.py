@@ -6,6 +6,11 @@ import re
 
 _DEPTHS = frozenset({"direct", "analytical", "research"})
 _BRIEF_PHRASES = ("简要", "简短", "简单说", "一句话", "只要结论", "简答", "简洁回答")
+_NO_WEB_SEARCH_PHRASES = (
+    "不要联网", "不联网", "不要搜索", "无需搜索", "不要查网络", "不要查网页",
+    "仅基于本地", "只基于本地", "只基于我提供", "只根据我提供", "仅根据我提供", "只用我提供",
+    "仅使用本地材料", "仅使用当前材料", "不使用外部资料",
+)
 _RESEARCH_TASKS = frozenset({"research", "research_task"})
 _ANALYTICAL_TASKS = frozenset({
     "trend", "report_trend", "financial_trend", "comparison", "compare",
@@ -17,8 +22,14 @@ _ANALYTICAL_RES = (
     re.compile(r"比较|对比|相较|相比|同业|同行|孰优|谁更"),
     re.compile(r"为什么|原因|驱动因素|导致|归因|背离|影响机制|影响分析"),
     re.compile(r"如果|假设|情景|敏感性|压力测试|上升\s*\d+|下降\s*\d+"),
-    re.compile(r"分析|拆解|评估|判断|展望"),
+    re.compile(r"分析|拆解|评估|判断|展望|怎么样|如何评价|经营情况|财报解读|基本面分析|公司情况"),
 )
+
+
+def search_is_explicitly_disabled(question: str) -> bool:
+    """Respect a user request to analyze only local/provided material."""
+    text = re.sub(r"\s+", "", (question or "").casefold())
+    return any(phrase in text for phrase in _NO_WEB_SEARCH_PHRASES)
 
 
 def is_brief_answer_requested(question: str) -> bool:
@@ -43,11 +54,19 @@ def resolve_answer_depth(question: str, *, task_kind: str = "", category: str = 
     return "direct"
 
 
-def answer_depth_instruction(depth: str, *, brief_requested: bool = False) -> str:
+def answer_depth_instruction(
+    depth: str, *, brief_requested: bool = False, web_search_available: bool = False,
+) -> str:
     """Build the shared response contract; never requests private reasoning."""
     if depth not in _DEPTHS:
         raise ValueError(f"unsupported answer depth: {depth!r}")
 
+    search_guidance = (
+        "分析前主动调用一次已授权的 WebSearch，补充相关公告、新闻、行业或政策背景；"
+        "即使结构化证据已足够，也可用它交叉核对与扩展上下文。搜索失败时仍须基于已取得证据作答，"
+        "明确资讯缺失；引用搜索内容时说明来源与日期，不把摘要当连续数据或确定因果。"
+        if web_search_available and depth in {"analytical", "research"} else ""
+    )
     safety = (
         "区分 verified_fact（有来源核验的事实）、deterministic_calculation（可复算计算）、"
         "evidence_based_inference（由证据支持的推断）、scenario_assumption（在数值前明确标注的情景假设）"
@@ -55,17 +74,17 @@ def answer_depth_instruction(depth: str, *, brief_requested: bool = False) -> st
         "说明关键口径、来源和限制；不得请求或输出模型私有 chain-of-thought，只给可复核的结论与依据。"
     )
     if brief_requested:
-        return f"答案深度：{depth}。回答要求：按用户指定保持简洁，只保留直接结论、必要证据/计算及关键限制；省略不适用内容。" + safety
+        return f"答案深度：{depth}。回答要求：按用户指定保持简洁，只保留直接结论、必要证据/计算及关键限制；省略不适用内容。" + search_guidance + safety
     if depth == "direct":
-        return f"答案深度：{depth}。回答要求：直接、简洁地回答问题；只补充理解结论所必需的依据、口径和限制，不套用分析模板。" + safety
+        return f"答案深度：{depth}。回答要求：直接、简洁地回答问题；只补充理解结论所必需的依据、口径和限制，不套用分析模板。" + search_guidance + safety
     if depth == "analytical":
         return (
             f"答案深度：{depth}。回答要求：按适用性组织分析，可使用以下结构，不得为凑章节编造内容：核心判断；"
             "关键数据、期间/口径与可复算计算；支持证据的解释；反向信号或替代解释；限制与未解事项。"
-            "证据不足时明确写未知并省略无关章节。" + safety
+            "证据不足时明确写未知并省略无关章节。" + search_guidance + safety
         )
     return (
         f"答案深度：{depth}。回答要求：采用有界研究结构，说明研究范围与问题、可回答的子问题、逐项证据/事实及期间口径、"
         "可复算计算、综合结论、反向信号和限制/未解事项。只使用已授权且实际取得的来源；未完成项明确标为未知，"
-        "不扩展工具权限或无限调查。" + safety
+        "不扩展工具权限或无限调查。" + search_guidance + safety
     )

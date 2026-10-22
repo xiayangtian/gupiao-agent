@@ -79,6 +79,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Evidence passage projection policy for a declared baseline/candidate run.")
     parser.add_argument("--context-budget", choices=("disabled", "enabled"), default="enabled",
                         help="Apply the bounded history/evidence projection policy or run the unbounded comparator.")
+    parser.add_argument("--proactive-web-search", choices=("disabled", "enabled"), default="disabled",
+                        help="Enable candidate-only optional WebSearch enrichment in the offline harness.")
     return parser
 
 
@@ -121,7 +123,8 @@ def main(argv: list[str] | None = None) -> int:
         workspace = Path(tempfile.mkdtemp(prefix=f"chat-eval-{case.id}-"))
         harness = OfflineChatHarness(case, workspace=workspace,
                                      context_window_strategy=args.context_window_strategy,
-                                     context_budget_enabled=args.context_budget == "enabled")
+                                     context_budget_enabled=args.context_budget == "enabled",
+                                     proactive_web_search=args.proactive_web_search == "enabled")
         try:
             observation = harness.run(server.app)
         except AssertionError as exc:
@@ -154,13 +157,15 @@ def main(argv: list[str] | None = None) -> int:
                           context_window_strategy=args.context_window_strategy,
                           context_budget=args.context_budget,
                           case_difficulty_levels={case.id: case.difficulty_level for case in selected},
-                          case_evaluation_roles={case.id: case.evaluation_role for case in selected})
+                          case_evaluation_roles={case.id: case.evaluation_role for case in selected},
+                          proactive_web_search=args.proactive_web_search)
     limits_by_case = {case.id: dict(case.max_calls) for case in selected}
     for item in report["cases"]:
         item["call_limits"] = limits_by_case.get(item["case_id"], {})
     harness_errors = sum(1 for item in results if item["status"] == "harness_error")
     payload = {
         **report,
+        "proactive_web_search": args.proactive_web_search,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "runs": results,
         "totals": {**report["totals"], "harness_errors": harness_errors,

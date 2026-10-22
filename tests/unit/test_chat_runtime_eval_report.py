@@ -409,6 +409,42 @@ def test_compare_rejects_different_fixture_and_report_schema_versions():
     assert "incomparable_report_schema_version" in compare(base, candidate, declared_change="retrieval policy").reasons
 
 
+def test_compare_requires_declaring_proactive_web_policy_change():
+    base = _report([{"case_id": "a", "calls": {"model": 1}, "blocking_codes": [],
+                    "citation_support_found": 0}])
+    candidate = dict(base, proactive_web_search="enabled")
+    base["proactive_web_search"] = "disabled"
+
+    undeclared = compare(base, candidate, declared_change="implementation refactor")
+    declared = compare(base, candidate, declared_change="proactive_web_search disabled->enabled")
+
+    assert undeclared.comparable is False
+    assert "undeclared_proactive_web_search" in undeclared.reasons
+    assert declared.comparable is True
+
+
+def test_compare_accepts_only_bounded_declared_web_enrichment_call_growth():
+    base = _report([{"case_id": "a", "calls": {"model": 3, "retrieval": 1},
+                    "call_limits": {"model": 4, "retrieval": 1, "web": 1, "market": 1},
+                    "blocking_codes": [], "citation_support_found": 1}])
+    candidate = _report([{"case_id": "a", "calls": {"model": 4, "retrieval": 1, "web": 1},
+                         "call_limits": {"model": 4, "retrieval": 1, "web": 1, "market": 1},
+                         "blocking_codes": [], "citation_support_found": 1}])
+    base["proactive_web_search"] = "disabled"
+    candidate["proactive_web_search"] = "enabled"
+
+    expected = compare(base, candidate, declared_change="proactive_web_search disabled->enabled")
+    unexpected = _report([{"case_id": "a", "calls": {"model": 4, "retrieval": 1, "web": 1, "market": 1},
+                           "call_limits": {"model": 4, "retrieval": 1, "web": 1, "market": 1},
+                           "blocking_codes": [], "citation_support_found": 1}])
+    unexpected["proactive_web_search"] = "enabled"
+    regressed = compare(base, unexpected, declared_change="proactive_web_search disabled->enabled")
+
+    assert expected.comparable is True
+    assert regressed.comparable is False
+    assert "calls:a" in regressed.regressions
+
+
 def test_compare_rejects_undeclared_or_incomparable_reports():
     base = _report([{"id": "a", "calls": {"model": 1}, "blocking_codes": [], "citation_support_found": 1}])
     other_corpus = _report([{"id": "a", "calls": {"model": 1}, "blocking_codes": [], "citation_support_found": 1}])

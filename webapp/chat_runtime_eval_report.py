@@ -400,11 +400,15 @@ def _comparability_reasons(base: Mapping[str, Any], candidate: Mapping[str, Any]
             reasons.append(f"missing_{key}")
         elif base.get(key) != candidate.get(key):
             reasons.append(f"incomparable_{key}")
+    policy_keys = ["context_window_strategy", "context_budget"]
     for key in ("context_window_strategy", "context_budget"):
         if base.get(key) in (None, "") or candidate.get(key) in (None, ""):
             reasons.append(f"missing_{key}")
-    policy_changes = [key for key in ("context_window_strategy", "context_budget")
-                      if base.get(key) != candidate.get(key)]
+    if "proactive_web_search" in base or "proactive_web_search" in candidate:
+        if base.get("proactive_web_search") not in {"enabled", "disabled"} or candidate.get("proactive_web_search") not in {"enabled", "disabled"}:
+            reasons.append("missing_proactive_web_search")
+        policy_keys.append("proactive_web_search")
+    policy_changes = [key for key in policy_keys if base.get(key) != candidate.get(key)]
     if len(policy_changes) > 1:
         reasons.append("multiple_policy_changes")
     for key in policy_changes:
@@ -441,8 +445,27 @@ def compare(base: Mapping[str, Any], candidate: Mapping[str, Any], *, declared_c
         base_case = base_cases[case_id]
         base_calls = base_case.get("calls", {})
         candidate_calls = candidate_case.get("calls", {})
-        if any(int(count) > int(base_calls.get(source, 0))
-               for source, count in candidate_calls.items()):
+        proactive_changed = (base.get("proactive_web_search") == "disabled"
+                             and candidate.get("proactive_web_search") == "enabled")
+        web_delta = max(0, int(candidate_calls.get("web", 0)) - int(base_calls.get("web", 0)))
+        web_limit = int((candidate_case.get("call_limits") or {}).get("web", 0))
+        expected_web_delta = web_delta if proactive_changed and web_delta <= web_limit else 0
+        selected_depth = candidate_case.get("selected_depth")
+        expected_model_delta = (
+            1 if proactive_changed and web_limit > 0 and selected_depth in {"analytical", "research"}
+            else expected_web_delta
+        )
+        unexpected_calls = []
+        for source, count in candidate_calls.items():
+            delta = int(count) - int(base_calls.get(source, 0))
+            if delta <= 0:
+                continue
+            if source == "web" and expected_web_delta and delta <= web_limit:
+                continue
+            if source == "model" and expected_model_delta and delta <= expected_model_delta:
+                continue
+            unexpected_calls.append(source)
+        if unexpected_calls:
             regressions.append(f"calls:{case_id}")
         base_prompt_chars = int(base_case.get("prompt_characters", 0))
         candidate_prompt_chars = int(candidate_case.get("prompt_characters", 0))
@@ -471,6 +494,7 @@ def build_report(suite_id: str, corpus_version: str, code_revision: str,
                  clock: str, evaluation_manifest_fingerprint: str | None = None,
                  context_window_strategy: str = "relevance",
                  context_budget: str = "enabled",
+                 proactive_web_search: str = "disabled",
                  case_difficulty_levels: Mapping[str, int] | None = None,
                  case_evaluation_roles: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Aggregate whitelisted counts only: no prompts, answers, snippets or tool arguments."""
@@ -529,6 +553,7 @@ def build_report(suite_id: str, corpus_version: str, code_revision: str,
         "safety_blocker_codes": sorted({code for item in scores for code in item.blocking_codes}),
         "context_window_strategy": context_window_strategy,
         "context_budget": context_budget,
+        "proactive_web_search": proactive_web_search,
         "totals": {
             "cases": expected_total,
             "scored_cases": len(scores),

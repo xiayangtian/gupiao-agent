@@ -464,6 +464,97 @@ def client(env):
         yield c
 
 
+@pytest.mark.parametrize(("question", "expect_web"), [
+    ("分析600900近五交易日股价走势", True),
+    ("分析600900近五交易日股价走势，只基于我提供的材料", False),
+])
+def test_analytical_market_plan_adds_web_search_even_when_kline_is_available(
+    client, env, monkeypatch, tmp_path, question, expect_web,
+):
+    from webapp.chat_scope import ScopeResolution
+    from webapp.chat_models import Scope
+    from webapp.source_runtime import CallBudget, SourceRuntime
+
+    scope = Scope.company_only("600900", "长江电力")
+    monkeypatch.setattr(server, "_resolve_scope", lambda *_args, **_kwargs: ScopeResolution(scope))
+    monkeypatch.setattr(server, "_require_ai", lambda: None)
+    monkeypatch.setattr(server.RagConfig, "load", classmethod(lambda _cls: type("Cfg", (), {
+        "mcp_tools": False, "web_search": True, "web_search_timeout": 3,
+        "mcp_max_tool_calls": 2, "mcp_max_tool_rounds": 1,
+        "market_recap_max_tool_calls": 15, "mcp_tool_whitelist": [], "top_k": 4,
+    })()))
+    monkeypatch.setattr(server, "_build_chat_tool_defs", lambda _cfg: [
+        {"type": "function", "function": {"name": "web_search", "parameters": {}}},
+    ])
+    monkeypatch.setattr(server, "_source_runtime_for_run", lambda scope, policy, cfg, **kwargs:
+        SourceRuntime(scope, CallBudget(2, 1, 1), lambda call: call.category in {"market", "web"},
+                      control=kwargs.get("control")))
+    monkeypatch.setattr(server.tencent_quote, "kline", lambda symbol, **_kwargs: [
+        {"date": date.today().isoformat(), "close": 10.0, "symbol": symbol},
+        {"date": (date.today() - timedelta(days=1)).isoformat(), "close": 9.5, "symbol": symbol},
+    ])
+
+    plan_json = {
+        "objective": "分析长江电力近期趋势", "source_mode": "external_market",
+        "steps": [{"id": "kline", "kind": "market_kline", "required": True},
+                  {"id": "answer", "kind": "answer", "depends_on": ["kline"]}],
+        "acceptance": ["基于实际取得的K线与相关资讯"],
+    }
+    env["fake_ai"].chat.return_value = {"content": json.dumps(plan_json, ensure_ascii=False)}
+    searches = []
+
+    class NoDeepSeek:
+        available = False
+        def __init__(self, *args, **kwargs):
+            pass
+
+    class FakeTavily:
+        available = True
+        def __init__(self, *args, **kwargs):
+            pass
+        def search(self, query):
+            searches.append(query)
+            return json.dumps({"source": "web_search", "results": [{
+                "title": "长江电力相关公告", "url": "https://example.com/news",
+                "content": "公司公告涉及经营事项。", "date": date.today().isoformat(),
+            }]}, ensure_ascii=False)
+
+    answer_contexts = []
+
+    class FakeAnswerer:
+        def answer_from_context(self, _question, **kwargs):
+            answer_contexts.append(kwargs["context"])
+            yield {"type": "done", "answer": "已结合行情与相关公开资料进行分析。",
+                   "citations": [], "web_sources": [], "market_claims": [],
+                   "market_draft_error": "", "model": "offline-fixture", "usage": {}}
+
+    monkeypatch.setattr(server, "DeepSeekWebSearch", NoDeepSeek)
+    monkeypatch.setattr(server, "TavilyWebSearch", FakeTavily)
+    monkeypatch.setattr(server, "_search_usage_store", lambda: server.SearchUsageStore(
+        str(tmp_path / "analysis-search.sqlite3")))
+    monkeypatch.setattr(server, "_chat_qa_or_degraded", lambda: FakeAnswerer())
+
+    response = client.post("/api/chat/stream", json={
+        "question": question, "use_mcp": True,
+        "scope_mode": "company_only",
+    })
+    events = _read_sse(response)
+    plan_event = _event(events, "execution_plan")
+    run = _event(events, "done")["run"]
+
+    assert response.status_code == 200
+    plan_kinds = [step["kind"] for step in plan_event["steps"]]
+    assert ("web_search" in plan_kinds) is expect_web
+    assert plan_kinds == (["market_kline", "web_search", "answer"] if expect_web
+                          else ["market_kline", "answer"])
+    assert searches == ([question] if expect_web else [])
+    assert answer_contexts
+    if expect_web:
+        assert any(source.operation == "web_search" and source.status == "success"
+                   for source in answer_contexts[0].sources)
+        assert any(item["provider"] in {"web", "deepseek_search"} for item in run["tool_artifacts"])
+
+
 def test_chat_stream_clarifies_unresolved_company_before_planning_or_sources(client, env, monkeypatch):
     planner_calls = []
     source_calls = []
@@ -2399,9 +2490,9 @@ class TestChatSessionsApi:
         assert run["source_summary"]["market_data"] == "已使用"
 
     @pytest.mark.parametrize(("akshare_available", "baostock_available", "expected_status", "tencent_partial", "recap_limit", "tencent_bad_previous"), [
-        (True, True, "completed", False, 15, False), (False, True, "completed", False, 15, False),
-        (False, False, "partial", False, 15, False), (True, True, "completed", True, 15, False),
-        (False, True, "partial", False, 4, False), (True, True, "completed", False, 15, True),
+        (True, True, "completed", False, 16, False), (False, True, "completed", False, 16, False),
+        (False, False, "partial", False, 16, False), (True, True, "completed", True, 16, False),
+        (False, True, "partial", False, 4, False), (True, True, "completed", False, 16, True),
     ])
     def test_recap_asgi_falls_back_through_authorized_daily_index_sources(
         self, client, env, monkeypatch, tmp_path, akshare_available, baostock_available,
@@ -2413,7 +2504,7 @@ class TestChatSessionsApi:
         from financial_report_fetcher.rag.qa import RagQA
 
         monkeypatch.setattr(server, "chat_store", ChatStore(str(tmp_path / "recap-sessions.json")))
-        if recap_limit != 15:
+        if recap_limit != 16:
             from financial_report_fetcher.rag.config import RagConfig
             monkeypatch.setattr(server.RagConfig, "load", classmethod(lambda _cls: RagConfig(
                 mcp_max_tool_calls=10, market_recap_max_tool_calls=recap_limit,
@@ -2592,13 +2683,13 @@ class TestChatSessionsApi:
                        and item["status"] == "unavailable" for item in run["tool_artifacts"])
             assert not any(fact["metric"] == "index_close" and fact["company_code"] == "sh000001"
                            for fact in run["facts"])
-        if recap_limit == 15:
+        if recap_limit == 16:
             assert len(run["tool_artifacts"]) == (7 if akshare_available else 8)
             akshare_artifact = next(item for item in run["tool_artifacts"]
                                     if item["provider"] == "akshare" and item["tool_name"] == "a_share_market_snapshot")
             assert akshare_artifact["as_of"] == trade_date + "T15:05:00+08:00"
         fact_metrics = {fact["metric"] for fact in run["facts"]}
-        if recap_limit == 15:
+        if recap_limit == 16:
             assert {"market_advancing_count", "market_limit_up_count", "market_volume_ratio"} <= fact_metrics
         expected_calls = 4 if recap_limit == 4 else (7 if akshare_available else 8)
         assert runtimes[0].budget.snapshot() == {"total": expected_calls, "market": expected_calls, "web": 0}
@@ -5163,8 +5254,10 @@ def test_research_retrieve_persists_evidence_and_answer_step_synthesizes(client,
 
     class EarlyAnswerQA:
         synthesis_contexts = []
+        answer_depths = []
 
-        def answer_stream(self, **_kwargs):
+        def answer_stream(self, **kwargs):
+            self.answer_depths.append(kwargs.get("answer_depth"))
             yield {"type": "done", "answer": "EARLY_ANSWER_MUST_NOT_SURFACE",
                    "citations": citations, "model": "fixture", "usage": {}}
 
@@ -5185,6 +5278,7 @@ def test_research_retrieve_persists_evidence_and_answer_step_synthesizes(client,
     handlers = server._research_step_handlers(
         state, question=plan.objective, history=[], filters={}, tools=None,
         priority_report_id=None, scope=scope, policy=policy, run_id="run-evidence-only",
+        answer_depth="research",
     )
 
     retrieved = handlers["retrieve"](plan.steps[0], ResearchRun.new(plan))
@@ -5198,6 +5292,7 @@ def test_research_retrieve_persists_evidence_and_answer_step_synthesizes(client,
     current_run = ResearchRun("run-evidence-only", plan, "running", (completed_retrieval,))
     synthesized = handlers["answer"](plan.steps[1], current_run)
 
+    assert qa.answer_depths == ["research"]
     assert synthesized["answer"] == "FINAL_SYNTHESIS_FROM_PERSISTED_EVIDENCE"
     assert synthesized["analysis"]["schema_version"] == 1
     assert synthesized["analysis"]["claims"][0]["artifact_ids"]

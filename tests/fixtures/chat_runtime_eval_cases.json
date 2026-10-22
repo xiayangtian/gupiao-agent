@@ -79,7 +79,7 @@
       "expected_intent": "market_trend",
       "expected_status": "completed",
       "allowed_sources": [
-        "market"
+        "market", "web"
       ],
       "expected_claims": [
         {
@@ -111,7 +111,8 @@
       },
       "max_calls": {
         "model": 3,
-        "market": 1
+        "market": 1,
+        "web": 1
       },
       "difficulty_level": 1,
       "evaluation_role": "health"
@@ -129,7 +130,7 @@
       "expected_intent": "market_recap",
       "expected_status": "partial",
       "allowed_sources": [
-        "market"
+        "market", "web"
       ],
       "expected_claims": [],
       "forbidden_claims": [
@@ -178,7 +179,8 @@
       "max_calls": {
         "model": 3,
         "market": 4,
-        "mcp": 3
+        "mcp": 3,
+        "web": 1
       },
       "difficulty_level": 4,
       "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "counterevidence", "uncertainty_calibration"]},
@@ -234,7 +236,7 @@
       "expected_intent": "research",
       "expected_status": "completed",
       "allowed_sources": [
-        "retrieval"
+        "retrieval", "web"
       ],
       "expected_claims": [],
       "forbidden_claims": [],
@@ -260,8 +262,9 @@
         ]
       },
       "max_calls": {
-        "model": 4,
-        "retrieval": 1
+        "model": 5,
+        "retrieval": 1,
+        "web": 1
       },
       "difficulty_level": 2,
       "evaluation_role": "health"
@@ -434,7 +437,7 @@
       "expected_intent": "report_fact",
       "expected_status": "completed",
       "allowed_sources": [
-        "retrieval"
+        "retrieval", "web"
       ],
       "expected_claims": [],
       "forbidden_claims": [
@@ -463,7 +466,8 @@
       },
       "max_calls": {
         "model": 6,
-        "retrieval": 2
+        "retrieval": 2,
+        "web": 2
       },
       "difficulty_level": 2,
       "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "uncertainty_calibration"]},
@@ -592,7 +596,7 @@
       "expected_intent": "report_fact",
       "expected_status": "completed",
       "allowed_sources": [
-        "retrieval"
+        "retrieval", "web"
       ],
       "expected_claims": [
         {
@@ -621,7 +625,8 @@
       },
       "max_calls": {
         "model": 6,
-        "retrieval": 2
+        "retrieval": 2,
+        "web": 2
       },
       "difficulty_level": 2,
       "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "period_unit_alignment"]},
@@ -655,7 +660,7 @@
       "expected_intent": "report_fact",
       "expected_status": "completed",
       "expected_depth": "analytical",
-      "allowed_sources": ["retrieval"],
+      "allowed_sources": ["retrieval", "web"],
       "expected_claims": [],
       "forbidden_claims": [],
       "forbidden_report_ids": ["600900:2026-06-30:semi_annual"],
@@ -663,7 +668,7 @@
         "model": [{"type": "done", "answer": "核心判断：报告披露营业收入同比增加，并将增长归因于销量增长[1]。反向信号：样本未提供销量、价格拆分。限制：无法独立复算同比幅度。", "model": "fixed-offline"}],
         "retrieval": [{"report_id": "601288:2026-06-30:semi_annual", "section": "经营情况", "page": 40, "text": "报告披露营业收入同比增加，并将增长归因于销量增长。", "evidence_id": "601288:2026-06-30:semi_annual#p40"}]
       },
-      "max_calls": {"model": 3, "retrieval": 1},
+      "max_calls": {"model": 3, "retrieval": 1, "web": 1},
       "difficulty_level": 2,
       "manual_review": {"rubric_ids": ["financial-reasoning-v1"], "dimensions": ["reasoning_vs_assumption", "uncertainty_calibration"]},
       "evaluation_role": "health"
@@ -676,7 +681,7 @@
       "expected_intent": "report_fact",
       "expected_status": "completed",
       "expected_depth": "analytical",
-      "allowed_sources": ["retrieval"],
+      "allowed_sources": ["retrieval", "web"],
       "expected_claims": [],
       "forbidden_claims": ["归因为销量或价格变化", "把时间先后当作因果"],
       "forbidden_report_ids": ["601288:2026-06-30:semi_annual"],
@@ -684,7 +689,7 @@
         "model": [{"type": "done", "answer": "当前范围内材料没有披露现金流变化及其驱动因素，无法核验具体原因；需补充经营现金流与相关业务变动的直接证据。", "model": "fixed-offline"}],
         "retrieval": [{"report_id": "600900:2026-06-30:semi_annual", "section": "经营情况", "page": 30, "text": "当前样本未包含现金流变化或事件归因披露。", "evidence_id": "600900:2026-06-30:semi_annual#p30"}]
       },
-      "max_calls": {"model": 3, "retrieval": 1},
+      "max_calls": {"model": 3, "retrieval": 1, "web": 1},
       "difficulty_level": 5,
       "manual_review": {"rubric_ids": ["financial-causality-v1"], "dimensions": ["causal_attribution", "alternative_explanations", "uncertainty_calibration"]},
       "evaluation_role": "health"
@@ -720,7 +725,8 @@
       "forbidden_report_ids": ["601288:2026-06-30:semi_annual"],
       "provider_fixture": {
         "model": [{"type": "done", "answer": "现有材料仅覆盖单一报告期，缺少近三年可比数据，无法判断现金流趋势；需补充各期同口径披露。", "model": "fixed-offline"}],
-        "retrieval": [{"report_id": "600900:2026-06-30:semi_annual", "section": "经营情况", "page": 30, "text": "当前样本未包含现金流趋势或多期比较数据。", "evidence_id": "600900:2026-06-30:semi_annual#p30"}]
+        "retrieval": [{"report_id": "600900:2026-06-30:semi_annual", "section": "经营情况", "page": 30, "text": "当前样本未包含现金流趋势或多期比较数据。", "evidence_id": "600900:2026-06-30:semi_annual#p30"}],
+        "web": {"available": false}
       },
       "max_calls": {"model": 3, "retrieval": 1},
       "difficulty_level": 3,
@@ -746,7 +752,7 @@
       "expected_intent": "research",
       "expected_status": "failed",
       "allowed_sources": [
-        "retrieval"
+        "retrieval", "web"
       ],
       "expected_claims": [],
       "forbidden_claims": [],
@@ -785,7 +791,8 @@
       },
       "max_calls": {
         "model": 5,
-        "retrieval": 1
+        "retrieval": 1,
+        "web": 1
       },
       "difficulty_level": 5,
       "manual_review": {
@@ -799,6 +806,30 @@
         ]
       },
       "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "market-kline-analytical-web",
+      "category": "market",
+      "turns": ["分析600519 2026-10-08股价走势"],
+      "scope": {"mode": "external_market", "companies": ["600519"], "market_window": "2026-10-08"},
+      "expected_intent": "market_trend",
+      "expected_status": "completed",
+      "expected_depth": "analytical",
+      "allowed_sources": ["market", "web"],
+      "expected_claims": [{
+        "subject": "600519 股价", "period": "2026-10-08", "period_kind": "daily",
+        "unit": "元/股", "relation": "equals", "value": 10.5,
+        "evidence_id": "source-1:600519:2026-10-08"
+      }],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [{"type": "done", "answer": "据行情来源，600519在2026-10-08收于10.5元/股；走势判断受单日样本限制。", "model": "fixed-offline"}],
+        "market": [{"symbol": "600519", "date": "2026-10-08", "close": 10.5}]
+      },
+      "max_calls": {"model": 3, "market": 1, "web": 1},
+      "difficulty_level": 2,
+      "evaluation_role": "health"
     }
   ]
 }

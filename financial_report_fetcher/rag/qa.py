@@ -1019,7 +1019,11 @@ class RagQA:
             system = SYSTEM_PROMPT_TEMPLATE.format(context="")
         selected_depth = answer_depth or resolve_answer_depth(question)
         selected_brief = is_brief_answer_requested(question) if brief_requested is None else brief_requested
-        system += "\n" + answer_depth_instruction(selected_depth, brief_requested=selected_brief)
+        web_search_available = any(self._tool_name(tool) == "web_search" for tool in (tools or []))
+        system += "\n" + answer_depth_instruction(
+            selected_depth, brief_requested=selected_brief,
+            web_search_available=web_search_available,
+        )
 
         selection = self._budgeted_messages(
             question, history, scope, self._context_evidence(hits, question),
@@ -1075,6 +1079,7 @@ class RagQA:
         web_sources: List[Dict[str, str]] = []
         seen_tool_calls = set()
         total_tool_calls = 0
+        web_search_calls = 0
         max_calls = min(self.max_tool_calls, tool_policy.max_calls) if tool_policy is not None else self.max_tool_calls
         max_rounds = min(self.max_tool_rounds, tool_policy.max_rounds) if tool_policy is not None else self.max_tool_rounds
         round_no = 0
@@ -1184,9 +1189,15 @@ class RagQA:
                                 "重新发送问题会重置，请基于已有信息回答"
                             )
                             ok = False
+                        elif (name == "web_search" and selected_depth in {"analytical", "research"}
+                              and web_search_calls >= 1):
+                            result = "工具调用失败：分析任务的主动资讯搜索本轮限一次，请基于已有证据继续回答"
+                            ok = False
                         else:
                             seen_tool_calls.add(identity)
                             total_tool_calls += 1
+                            if name == "web_search":
+                                web_search_calls += 1
                             try:
                                 if source_runtime is None:
                                     result = self._execute_tool(name, args, tool_policy)

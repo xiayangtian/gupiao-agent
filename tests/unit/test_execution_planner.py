@@ -17,6 +17,19 @@ def test_planner_accepts_model_market_plan_for_unrecognized_wording():
     assert [step.kind for step in result.plan.steps] == ["market_quote", "answer"]
 
 
+def test_safe_market_fallback_keeps_web_enrichment_when_the_model_plan_is_unavailable():
+    from webapp.execution_planner import safe_market_plan
+
+    plan = safe_market_plan(
+        "market_trend", {"market_kline", "web_search"}, 2,
+        proactive_web_search=True,
+    )
+
+    assert plan is not None
+    assert [step.kind for step in plan.steps] == ["market_kline", "web_search", "answer"]
+    assert plan.steps[-1].depends_on == ("market_kline", "web_enrichment")
+
+
 def test_safe_market_fallback_builds_only_budgeted_authoritative_steps():
     from webapp.execution_planner import safe_market_plan
 
@@ -115,6 +128,94 @@ def test_company_recent_trend_forces_quote_and_kline_not_indices():
     result = planner.plan("分析长江电力近期走势", scope, PlanningCapabilities({"market_quote", "market_kline", "market_indices"}, 2))
     assert result.plan is not None
     assert [step.kind for step in result.plan.steps] == ["market_quote", "market_kline", "answer"]
+
+
+def test_analytical_plan_adds_one_optional_web_enrichment_with_answer_dependency():
+    from webapp.execution_plan import ExecutionPlan
+    from webapp.execution_planner import ensure_analysis_web_search
+
+    plan = ExecutionPlan.from_dict({
+        "objective": "分析个股趋势", "source_mode": "external_market",
+        "steps": [
+            {"id": "quote", "kind": "market_quote", "required": True},
+            {"id": "kline", "kind": "market_kline", "required": True, "depends_on": ["quote"]},
+            {"id": "answer", "kind": "answer", "depends_on": ["quote", "kline"]},
+        ],
+        "acceptance": ["结合多日结构化行情与公开资讯"],
+    })
+
+    enriched = ensure_analysis_web_search(
+        plan, enabled=True, max_external_calls=3,
+        step_costs={"market_quote": 1, "market_kline": 1, "web_search": 1},
+    )
+
+    assert [step.kind for step in enriched.steps] == ["market_quote", "market_kline", "web_search", "answer"]
+    assert enriched.steps[-1].depends_on == ("quote", "kline", "web_enrichment")
+    assert enriched.steps[-2].required is False
+
+
+def test_analysis_search_is_not_added_if_disabled_unavailable_or_over_budget():
+    from webapp.execution_plan import ExecutionPlan
+    from webapp.execution_planner import ensure_analysis_web_search
+
+    plan = ExecutionPlan.from_dict({
+        "objective": "趋势", "source_mode": "external_market",
+        "steps": [{"id": "kline", "kind": "market_kline"}, {"id": "answer", "kind": "answer"}],
+        "acceptance": ["保留已有结论"],
+    })
+    assert ensure_analysis_web_search(plan, enabled=False, max_external_calls=2) == plan
+    assert ensure_analysis_web_search(plan, enabled=True, max_external_calls=1) == plan
+
+
+def test_analysis_search_injection_is_idempotent_and_respects_four_step_cap():
+    from webapp.execution_plan import ExecutionPlan
+    from webapp.execution_planner import ensure_analysis_web_search
+
+    existing = ExecutionPlan.from_dict({
+        "objective": "已搜索", "source_mode": "local_evidence",
+        "steps": [{"id": "retrieve", "kind": "retrieve"},
+                  {"id": "web", "kind": "web_search"},
+                  {"id": "answer", "kind": "answer", "depends_on": ["retrieve", "web"]}],
+        "acceptance": ["来源保留"],
+    })
+    full = ExecutionPlan.from_dict({
+        "objective": "已有四步", "source_mode": "local_evidence",
+        "steps": [{"id": "r", "kind": "retrieve"}, {"id": "w1", "kind": "web_search"},
+                  {"id": "w2", "kind": "web_search"}, {"id": "answer", "kind": "answer"}],
+        "acceptance": ["不扩步数"],
+    })
+
+    assert ensure_analysis_web_search(existing, enabled=True, max_external_calls=4) == existing
+    assert ensure_analysis_web_search(full, enabled=True, max_external_calls=4) == full
+
+
+def test_planner_automatically_enriches_only_when_analysis_depth_is_enabled():
+    from webapp.execution_plan import ExecutionPlan
+
+    def make_plan(*_args):
+        return {
+            "objective": "公司趋势", "source_mode": "local_evidence",
+            "steps": [{"id": "retrieve", "kind": "retrieve", "required": True},
+                      {"id": "answer", "kind": "answer", "required": True}],
+            "acceptance": ["比较口径一致"],
+        }
+
+    planner = ExecutionPlanner(make_plan)
+    scope = Scope.company_only("600900", "长江电力", ["600900:2025-12-31:annual"])
+    capabilities = PlanningCapabilities({"retrieve", "web_search"}, 2)
+    direct = planner.plan("营收是多少", scope, capabilities, authoritative_intent="report_fact")
+    analytical = planner.plan("分析近年营收趋势", scope, capabilities,
+                              authoritative_intent="financial_trend", proactive_web_search=True)
+
+    assert direct.plan is not None and [step.kind for step in direct.plan.steps] == ["retrieve", "answer"]
+    analytical_fact = planner.plan("分析福耀玻璃最新财报", scope, capabilities,
+                                   authoritative_intent="report_fact", proactive_web_search=True)
+
+    assert analytical.plan is not None
+    assert [step.kind for step in analytical.plan.steps] == ["retrieve", "web_search", "answer"]
+    assert analytical.plan.steps[-1].depends_on == ("retrieve", "web_enrichment")
+    assert analytical_fact.plan is not None
+    assert [step.kind for step in analytical_fact.plan.steps] == ["retrieve", "web_search", "answer"]
 
 
 def test_daily_market_recap_planning_accounts_for_twelve_index_attempts_and_optional_overview():

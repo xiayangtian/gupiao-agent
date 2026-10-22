@@ -254,6 +254,38 @@ def test_market_recap_runtime_budget_is_dedicated_and_hard_capped_at_fifteen():
     assert capped.budget.snapshot() == {"total": 6, "market": 6, "web": 0}
 
 
+def test_daily_recap_default_extra_slot_allows_one_web_search_but_lower_cap_is_respected():
+    from types import SimpleNamespace
+    from webapp.chat_execution import build_source_runtime
+    from webapp.chat_models import Scope
+    from webapp.source_adapters import SourceAccess
+
+    access = SourceAccess(
+        mcp_enabled=True, listed_tools=frozenset(), whitelist=frozenset(), mcp_allow=lambda: True,
+        web_enabled=True, tencent_enabled=True,
+    )
+    policy = SimpleNamespace(max_calls=20)
+    runtime = build_source_runtime(
+        scope=Scope.whole_corpus(), policy=policy,
+        cfg=SimpleNamespace(mcp_max_tool_calls=10, market_recap_max_tool_calls=16), use_mcp=True,
+        source_mode="market_recap", access=access, daily_recap=True,
+    )
+
+    assert all(runtime.budget.reserve("market") for _ in range(15))
+    assert runtime.budget.reserve("web")
+    assert not runtime.budget.reserve("market")
+    assert not runtime.budget.reserve("web")
+    assert runtime.budget.snapshot() == {"total": 16, "market": 15, "web": 1}
+
+    limited = build_source_runtime(
+        scope=Scope.whole_corpus(), policy=policy,
+        cfg=SimpleNamespace(mcp_max_tool_calls=10, market_recap_max_tool_calls=15), use_mcp=True,
+        source_mode="market_recap", access=access, daily_recap=True,
+    )
+    assert all(limited.budget.reserve("market") for _ in range(15))
+    assert not limited.budget.reserve("web")
+
+
 def test_cancelled_market_runtime_blocks_all_following_provider_attempts():
     from webapp.chat_models import Scope
     from webapp.chat_runs import ChatRunCancelled, ChatRunControl

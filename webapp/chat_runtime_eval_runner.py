@@ -70,6 +70,7 @@ class ProviderFixture:
     prompt_characters: int = 0
     selected_depth: str | None = None
     depth_contract_passed: bool | None = None
+    web_search_enabled: bool = False
     research_synthesis_index: int = 0
     candidate_evidence_ids: set[str] = field(default_factory=set)
     ranked_evidence_ids: set[str] = field(default_factory=set)
@@ -329,7 +330,7 @@ class _FixtureAI:
             elif artifact_ids:
                 claim = {"id": "offline-supported-artifact", "text": "范围内材料支持该研究判断。",
                          "kind": "evidence_based_inference", "fact_ids": [],
-                         "artifact_ids": ["$artifact_first"], "assumptions": [], "status": "supported"}
+                         "artifact_ids": ["$artifact_last"], "assumptions": [], "status": "supported"}
             else:
                 claim = {"id": "offline-unknown", "text": "当前材料不足以确认具体结论。",
                          "kind": "unknown_or_unverified", "fact_ids": [], "artifact_ids": [],
@@ -401,6 +402,16 @@ class _FixtureAI:
         self._fixture.record_attempt("model")
         self._record_prompt(messages, system, tools)
         self._record_answer_contract(system)
+        if (self._fixture.web_search_enabled and self._case.id == "explicit-research"
+                and self._fixture.calls["web"] == 0
+                and any(isinstance(tool, Mapping)
+                        and tool.get("function", {}).get("name") == "web_search"
+                        for tool in (tools or ()))):
+            yield {"type": "tool_calls", "tool_calls": [{
+                "id": "fixture-search-1", "name": "web_search",
+                "arguments": json.dumps({"query": "农业银行 2026 半年报 经营情况"}, ensure_ascii=False),
+            }]}
+            return
         yield {"type": "delta", "text": self._answer, "reasoning": ""}
         yield {"type": "done", "answer": self._answer, "reasoning": "",
                "model": self._model, "usage": {}}
@@ -425,6 +436,7 @@ class _FixtureRagConfig:
     mcp_tool_whitelist: tuple[str, ...] = ()
     web_search = False
     web_search_timeout = 5
+    market_recap_max_tool_calls = 16
     rerank = False
     rerank_candidates = 30
     rerank_score_threshold = 0.5
@@ -514,14 +526,20 @@ class OfflineChatHarness:
     """Apply the case's frozen providers to the real server module for one case."""
 
     def __init__(self, case: RuntimeCase, *, workspace: Path, corpus: Iterable[Mapping[str, Any]] | None = None,
-                 context_window_strategy: str = "relevance", context_budget_enabled: bool = True) -> None:
+                 context_window_strategy: str = "relevance", context_budget_enabled: bool = True,
+                 proactive_web_search: bool = False) -> None:
         if context_window_strategy not in {"legacy", "relevance"}:
             raise ValueError("unsupported context window strategy")
         self.case = case
         self.workspace = workspace
         self.context_window_strategy = context_window_strategy
         self.context_budget_enabled = bool(context_budget_enabled)
-        self.fixture = ProviderFixture(version="fixed-offline-v1", case_id=case.id, limits=case.max_calls)
+        self.proactive_web_search = bool(proactive_web_search)
+        web_fixture = self.case.provider_fixture.get("web")
+        fixture_web_available = not (isinstance(web_fixture, Mapping) and web_fixture.get("available") is False)
+        self.web_search_enabled = bool(self.proactive_web_search and fixture_web_available)
+        self.fixture = ProviderFixture(version="fixed-offline-v1", case_id=case.id, limits=case.max_calls,
+                                       web_search_enabled=self.web_search_enabled)
         self._corpus = tuple(corpus if corpus is not None else load_corpus())
 
     def _frozen_scope(self) -> Scope:
@@ -546,7 +564,18 @@ class OfflineChatHarness:
         store = _FixtureStore(initial_documents, self.fixture,
                               unavailable=self._retrieval_unavailable(), gap_documents=gap_documents)
         ai = _FixtureAI(self.case, self.fixture)
-        rag_qa = RagQA(store, ai, top_k=8, company_code_resolver=lambda _text: None,
+        def fixture_tool_executor(name: str, arguments: Mapping[str, Any]) -> str:
+            if name != "web_search":
+                raise AssertionError(f"unexpected offline tool: {name}")
+            self.fixture.record_attempt("web")
+            return json.dumps({"source": "web_search", "results": [{
+                "title": "固定离线资讯背景", "url": "https://fixture.invalid/research",
+                "content": "固定离线替身资讯，用于验证研究搜索来源持久化。",
+                "date": "2026-10-08", "query": arguments.get("query", ""),
+            }]}, ensure_ascii=False)
+        rag_qa = RagQA(store, ai, top_k=8,
+                       tool_executor=fixture_tool_executor if self.web_search_enabled else None,
+                       company_code_resolver=lambda _text: None,
                        context_window_strategy=self.context_window_strategy,
                        context_budget_enabled=self.context_budget_enabled)
         original_query = rag_qa._query_with_priority
@@ -588,8 +617,10 @@ class OfflineChatHarness:
         scope = self._frozen_scope()
         market_rows = tuple(dict(row) for row in quote_rows if isinstance(row, Mapping))
         use_mcp = self.case.category == "recap"
+        case_web_available = self.web_search_enabled
         case_rag_config = type("CaseRagConfig", (_FixtureRagConfig,), {
             "mcp_max_tool_calls": 7 if use_mcp else _FixtureRagConfig.mcp_max_tool_calls,
+            "web_search": case_web_available,
         })
 
         def frozen_scope(_body: Any, _run_id: str = "", *, requires_company: bool = False,
@@ -622,14 +653,41 @@ class OfflineChatHarness:
         }
         for name, value in patches.items():
             stack.enter_context(patch.object(server, name, value))
+        if case_web_available:
+            class NoDeepSeek:
+                available = False
+                def __init__(self, *args: Any, **kwargs: Any):
+                    pass
+
+            class FixtureWebSearch:
+                available = True
+                def __init__(self, *args: Any, **kwargs: Any):
+                    pass
+                def search(inner_self, query: str) -> str:
+                    self.fixture.record_attempt("web")
+                    return json.dumps({"source": "web_search", "results": [{
+                        "title": "固定离线资讯背景", "url": "https://fixture.invalid/news",
+                        "content": "固定离线替身资讯，仅用于验证搜索来源接线。",
+                        "date": "2026-10-08", "query": query,
+                    }]}, ensure_ascii=False)
+
+            stack.enter_context(patch.object(server, "DeepSeekWebSearch", NoDeepSeek))
+            stack.enter_context(patch.object(server, "TavilyWebSearch", FixtureWebSearch))
+            stack.enter_context(patch.object(server, "_search_usage_store", lambda: server.SearchUsageStore(
+                str(self.workspace / "search-usage.sqlite3"))))
+
+        web_tool = [{"type": "function", "function": {"name": "web_search", "parameters": {
+            "type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"],
+        }}}] if case_web_available else []
         if use_mcp:
-            stack.enter_context(patch.object(server, "_build_chat_tool_defs", lambda _cfg: [
+            recap_tools = [
                 {"type": "function", "function": {"name": "stock_zt_pool", "parameters": {"type": "object", "properties": {}}}},
                 {"type": "function", "function": {"name": "stock_sector_fund_flow_rank", "parameters": {"type": "object", "properties": {}}}},
-            ]))
+            ]
+            stack.enter_context(patch.object(server, "_build_chat_tool_defs", lambda _cfg: recap_tools + web_tool))
             stack.enter_context(patch.object(server, "_build_chat_tool_executor", _fixture_recap_executor(self.fixture)))
         else:
-            stack.enter_context(patch.object(server, "_build_chat_tool_defs", lambda _cfg: None))
+            stack.enter_context(patch.object(server, "_build_chat_tool_defs", lambda _cfg: web_tool or None))
 
     def run(self, app: FastAPI) -> RuntimeObservation:
         from webapp import server
@@ -638,7 +696,7 @@ class OfflineChatHarness:
         with ExitStack() as stack:
             _network_guard(stack)
             self._install(stack, server)
-            return _drive(self.case, app, self.fixture)
+            return _drive(self.case, app, self.fixture, web_search_enabled=self.web_search_enabled)
 
 
 def _fixture_recap_executor(fixture: ProviderFixture):
@@ -656,7 +714,7 @@ def _isolated_store(workspace: Path):
     return ChatStore(str(workspace / "sessions.json"))
 
 
-def _drive(case: RuntimeCase, app: FastAPI, fixture: ProviderFixture) -> RuntimeObservation:
+def _drive(case: RuntimeCase, app: FastAPI, fixture: ProviderFixture, *, web_search_enabled: bool = False) -> RuntimeObservation:
     """POST each turn to /api/chat/stream and inspect its durable final AnswerRun.
 
     Starlette's TestClient buffers StreamingResponse bodies, so timing fields are
@@ -670,7 +728,7 @@ def _drive(case: RuntimeCase, app: FastAPI, fixture: ProviderFixture) -> Runtime
             response = client.post("/api/chat/stream", json={
                 "question": turn,
                 "session_id": session_id or None,
-                "use_mcp": case.category == "recap",
+                "use_mcp": case.category == "recap" or web_search_enabled,
                 "scope_mode": "auto",
             })
             if response.status_code != 200:
