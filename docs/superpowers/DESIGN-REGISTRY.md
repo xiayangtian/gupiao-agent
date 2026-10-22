@@ -20,6 +20,7 @@
 | A 股行情多来源降级与核验（阶段 A） | 实施中 | — | [主记录](#market-data-source-fallback) |
 | A 股日度全市场概览表 | 待核实 | — | [主记录](#a-share-market-summary-table) |
 | 投资资讯周一周末综述与可用日期筛选 | 待核实 | — | [主记录](#investment-news-monday-weekend) |
+| 智能问答回答展示与 PDF 页内跳转 | 实施中 | — | [主记录](#chat-answer-output-and-pdf-navigation) |
 
 ## 全部设计
 
@@ -78,3 +79,4 @@
 | <a id="a-share-market-summary-table"></a>A 股日度全市场概览表 | [设计](specs/2026-10-16-a-share-market-summary-table.md) | [实施计划](plans/2026-10-16-a-share-market-summary-table.md) | 待核实 | — | 原有设计/计划文件未纳入登记；本次仅补齐导航，不核定其实施分支、合并状态或交付证据 | 2026-10-21 |
 | <a id="investment-news-monday-weekend"></a>投资资讯周一周末综述与可用日期筛选 | [设计](specs/2026-10-19-investment-news-monday-weekend-design.md) | [实施计划](plans/2026-10-19-investment-news-monday-weekend.md) | 待核实 | — | 原有设计/计划文件未纳入登记；本次仅补齐导航，不核定其实施分支、合并状态或交付证据 | 2026-10-21 |
 | <a id="chat-answer-verification-observation-mode"></a>智能问答数值回答核验观察模式 | [设计](specs/2026-10-21-chat-answer-verification-observation-mode.md) | [实施计划](plans/2026-10-21-chat-answer-verification-observation-mode.md) | 已实现 | — | 本地 `main` fast-forward 合并 de26a91（`TASK-20261021-009`、`TASK-20261021-013`、`TASK-20261021-014`）；会话 c7e49118a9a9 中 scope 内 RAG hit IDs 无 citation/Facts 时仍应保留数值候选。授权证据限定为 Facts/EvidenceArtifact 或非 whole_corpus 下成功未降级且 IDs 全在冻结报告 allow-list 的 local_pdf hits；无/越界/混合越界 IDs、检索降级、whole_corpus ID-only、其他 blocker 仍 fail-closed，degraded 状态单调粘滞。`python3 -m pytest -q tests/unit/test_chat_verifier.py tests/unit/test_research_agent.py tests/unit/test_research_synthesis.py tests/unit/test_market_answer_evidence.py tests/unit/test_chat_policy.py tests/unit/test_source_runtime.py tests/unit/test_server_api.py -k 'not contextual_web_search_uses_planned_query_and_persists_exact_query'`：359 passed、2 deselected、3 warnings；RAG/registry 测试 82 passed、3 warnings；`compileall`、`git diff --check` 通过；最终只读 reviewer OK。服务按用户要求重启至 PID 83541，`/api/health` 200、AI 已配置、代码最新；环境变量设为 0。索引 `index_ready=false`，按现有逻辑首次 `/api/companies` 请求时惰性构建。未推送远端 | 2026-10-21 |
+| <a id="chat-answer-output-and-pdf-navigation"></a>智能问答回答展示与 PDF 页内跳转 | [设计](specs/2026-10-22-chat-answer-output-and-pdf-navigation.md) | [实施计划](plans/2026-10-22-chat-answer-output-and-pdf-navigation.md) | 实施中 | — | 用户确认：普通自然语言 `unsupported_numeric_claim` 在默认观察模式下不因缺少证据而单独屏蔽，保留 blocked 核验报告与 partial 状态；Scope/来源完整性、其他 blocker、市场结构化与研究校验仍强制；移除低信息依据区块及指定兜底句；PDF 引用复用历史页内嵌 viewer 定位页码。实施分支 `fix/chat-answer-output-pdf-navigation` | 2026-10-22 |
