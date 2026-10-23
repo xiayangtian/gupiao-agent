@@ -46,6 +46,7 @@ AIClient — AI 中转站统一客户端
 """
 
 import json
+import math
 import os
 import re
 import time
@@ -190,6 +191,7 @@ class AIClient:
         response_format: Optional[Dict[str, Any]] = None,
         thinking: Optional[Dict[str, str]] = None,
         stream: bool = False,
+        timeout: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
         发起 Chat Completion 调用。
@@ -203,6 +205,7 @@ class AIClient:
             response_format: 结构化输出格式，如 {"type": "json_object"}
             thinking:   模型思考模式，如 {"type": "disabled"}
             stream:     是否流式输出（暂未实现了）
+            timeout:    本次请求超时秒数；省略时使用客户端默认值
 
         Returns:
             API 响应字典，格式：
@@ -243,6 +246,17 @@ class AIClient:
         if thinking is not None:
             request_body["thinking"] = thinking
 
+        # A per-call override lets latency-sensitive optional paths fail open
+        # without mutating the shared client's default for concurrent requests.
+        request_timeout = self.timeout if timeout is None else timeout
+        if (
+            isinstance(request_timeout, bool)
+            or not isinstance(request_timeout, (int, float))
+            or not math.isfinite(request_timeout)
+            or request_timeout <= 0
+        ):
+            raise ValueError("timeout must be a positive number")
+
         # 发起请求
         url = f"{self.base_url}/chat/completions"
         start_time = time.time()
@@ -251,7 +265,7 @@ class AIClient:
             resp = self._session.post(
                 url,
                 json=request_body,
-                timeout=self.timeout,
+                timeout=request_timeout,
             )
             elapsed = time.time() - start_time
             logger.info(
@@ -264,9 +278,9 @@ class AIClient:
             data = resp.json()
 
         except requests.exceptions.Timeout:
-            logger.error("chat 请求超时 [model=%s, timeout=%s]", model or self.default_model, self.timeout)
+            logger.error("chat 请求超时 [model=%s, timeout=%s]", model or self.default_model, request_timeout)
             raise TimeoutError(
-                f"AI 请求超时（{self.timeout}秒），请稍后重试"
+                f"AI 请求超时（{request_timeout}秒），请稍后重试"
             )
 
         except requests.exceptions.HTTPError as exc:

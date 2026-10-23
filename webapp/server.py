@@ -161,6 +161,7 @@ def _positive_int_env(name: str, default: int) -> int:
 CHAT_RUN_MAX_WORKERS = _positive_int_env("CHAT_RUN_MAX_WORKERS", 4)
 CHAT_RUN_EVENT_BUFFER = _positive_int_env("CHAT_RUN_EVENT_BUFFER", 64)
 CHAT_RUN_TIMEOUT_SECONDS = _positive_int_env("CHAT_RUN_TIMEOUT_SECONDS", 120)
+CHAT_MEMORY_PROVIDER_TIMEOUT_SECONDS = min(30, _positive_int_env("CHAT_MEMORY_PROVIDER_TIMEOUT_SECONDS", 15))
 CHAT_MARKET_RECAP_TIMEOUT_SECONDS = _positive_int_env("CHAT_MARKET_RECAP_TIMEOUT_SECONDS", 180)
 CHAT_RESEARCH_TIMEOUT_SECONDS = _positive_int_env("CHAT_RESEARCH_TIMEOUT_SECONDS", 300)
 chat_run_registry = ChatRunRegistry(max_workers=CHAT_RUN_MAX_WORKERS)
@@ -2980,6 +2981,7 @@ def _prepare_chat_memory(message: str, intent: str) -> str:
             messages=[{"role": "user", "content": prompt}], system=system,
             temperature=0, max_tokens=4096,
             response_format={"type": "json_object"}, thinking={"type": "disabled"},
+            timeout=CHAT_MEMORY_PROVIDER_TIMEOUT_SECONDS,
         )
         return response["content"]
 

@@ -121,3 +121,20 @@ def test_chat_passes_thinking_mode_to_api():
     )
 
     assert client._session.calls[0][1]["json"]["thinking"] == {"type": "disabled"}
+
+
+def test_chat_accepts_a_per_request_timeout_without_mutating_client_default():
+    client = _client_with({"choices": [_choice({"content": "{}"})]})
+    client.timeout = 300
+
+    client.chat([{"role": "user", "content": "分析"}], timeout=12)
+
+    assert client._session.calls[0][1]["timeout"] == 12
+    assert client.timeout == 300
+
+
+def test_chat_rejects_non_positive_per_request_timeout():
+    client = _client_with({"choices": [_choice({"content": "{}"})]})
+
+    with pytest.raises(ValueError, match="timeout must be a positive number"):
+        client.chat([{"role": "user", "content": "分析"}], timeout=0)
