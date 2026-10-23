@@ -129,6 +129,36 @@ def test_existing_store_permissions_are_restricted_on_access(tmp_path, access):
     assert store.path.read_bytes() == before
 
 
+@pytest.mark.parametrize("access", ["snapshot", "apply", "service"])
+def test_fifo_store_fails_open_without_blocking(tmp_path, monkeypatch, access):
+    import os
+    from webapp.chat_memory_service import ChatMemoryService
+
+    store = ChatMemoryStore(tmp_path)
+    os.mkfifo(store.path, 0o600)
+    real_open = os.open
+    calls = []
+    opened = []
+
+    def guarded_open(path, flags, *args, **kwargs):
+        if path == store.path:
+            # Fail safely on regressions rather than hanging the test runner.
+            assert flags & os.O_NONBLOCK, "memory read could block on FIFO"
+            opened.append(path)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr("webapp.chat_memory_store.os.open", guarded_open)
+    if access == "service":
+        assert ChatMemoryService(store, lambda *_: calls.append(1)).prepare("你好", "other") == ""
+        assert calls == []
+    else:
+        with pytest.raises(ValueError, match="regular file"):
+            store.snapshot() if access == "snapshot" else apply(store)
+    assert opened == [store.path]
+    assert stat.S_ISFIFO(store.path.stat().st_mode)
+    assert not list(tmp_path.glob(".personal-memory-*"))
+
+
 def test_store_symlink_is_not_followed(tmp_path):
     target = tmp_path / "target"
     target.write_text("untouched")

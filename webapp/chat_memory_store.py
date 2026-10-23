@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import fcntl
 import json
 import os
+import stat
 from pathlib import Path
 import tempfile
 from uuid import uuid4
@@ -82,10 +83,13 @@ class ChatMemoryStore:
 
     def _read(self):
         try:
-            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+            # Nonblocking open lets us reject a FIFO before it can stall chat.
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
             return {"version": 1, "items": []}
         with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("memory store must be a regular file")
             # Enforce privacy even on recall/no-op turns, not only on replacement.
             # Use the no-follow descriptor so permission repair targets this file.
             os.fchmod(stream.fileno(), 0o600)
