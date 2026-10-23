@@ -166,6 +166,7 @@ def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented()
     assert stage_one["executability"] == "—"
     assert "合并 3a52df1" in stage_one["evidence"]
     assert "add1345" in stage_one["evidence"]
+    assert "a7a3c1c" in stage_one["evidence"]
     assert "plans/2026-10-22-pi-improvement-loop.md" in stage_one["plan"]
     assert stage_two["status"] == "实施中"
     assert stage_two["executability"] == "—"
@@ -177,8 +178,10 @@ def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented()
     assert "chat-memory-first-retry-20261023" in stage_two["evidence"]
     assert "agent/pi-improvement-chat-memory-first-retry-20261023" in stage_two["evidence"]
     assert ".worktrees/pi-improvement-chat-memory-first-retry-20261023" in stage_two["evidence"]
-    assert "第二次" in stage_two["evidence"]
-    assert "根因未明" in stage_two["evidence"]
+    assert "两个真实Pi尝试" in stage_two["evidence"]
+    assert "原始错误文本未保留" in stage_two["evidence"]
+    assert "自主排障" in stage_two["evidence"]
+    assert "chat-memory-first-loop-20261023" in stage_two["evidence"]
     assert "plans/2026-10-22-personal-chat-memory-first-run.md" in stage_two["plan"]
 
     guide = (ROOT / "docs/pi-improvement-loop.md").read_text(encoding="utf-8")
