@@ -18,6 +18,7 @@ import datetime as dt
 from concurrent.futures import TimeoutError as FutureTimeoutError
 import json
 import inspect
+import functools
 import logging
 import logging.handlers
 from math import isfinite
@@ -2969,6 +2970,35 @@ def cancel_chat_run(run_id: str, body: CancelChatRunRequest) -> Dict[str, Any]:
     raise HTTPException(404, "问答运行不存在或已结束")
 
 
+def _prepare_chat_memory(message: str, intent: str) -> str:
+    """Chat-only, one-shot management; failures never affect the answer."""
+    from webapp.chat_memory_service import ChatMemoryService
+    from webapp.chat_memory_store import ChatMemoryStore
+
+    def json_call(system, prompt):
+        response = ai_client.chat(
+            messages=[{"role": "user", "content": prompt}], system=system,
+            temperature=0, max_tokens=4096,
+            response_format={"type": "json_object"}, thinking={"type": "disabled"},
+        )
+        return response["content"]
+
+    try:
+        return ChatMemoryService(ChatMemoryStore(DATA_DIR), json_call).prepare(message, intent)
+    except Exception:
+        return ""
+
+
+def _with_chat_background(answerer, background):
+    """Bind per-request background without mutating the shared RagQA instance."""
+    parameters = inspect.signature(answerer).parameters
+    if "personal_background" in parameters or any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+    ):
+        return functools.partial(answerer, personal_background=background)
+    return answerer
+
+
 async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_override: str | None = None,
                             started_at_override: float | None = None,
                             run_control: ChatRunControl | None = None) -> StreamingResponse:
@@ -3031,10 +3061,14 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     try:
         intent_analysis = _analyze_chat_intent(original_question, "\n".join(intent_context_parts))
     except ChatIntentAnalysisError:
+        await asyncio.to_thread(_prepare_chat_memory, original_question, "unknown")
         logger.warning("chat_intent_analysis_failed run_id=%s", run_id)
         return _chat_preflight_response(
             sid, original_question, "暂时无法安全识别本次需求，请稍后重试或换一种方式描述。", started_at,
         )
+    personal_background = await asyncio.to_thread(
+        _prepare_chat_memory, original_question, intent_analysis.category,
+    )
     if run_control is not None:
         run_control.tighten_deadline(_chat_timeout_for_intent(intent_analysis))
         run_control.check_active()
@@ -3448,7 +3482,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             def _answer_without_sources() -> Any:
                 answer_from_context = getattr(chat_qa, "answer_from_context", None)
                 if callable(answer_from_context):
-                    yield from answer_from_context(
+                    yield from _with_chat_background(answer_from_context, personal_background)(
                         body.question, context=AnswerContext(), history=history,
                         scope=scope, run_id=run_id, knowledge_mode=True,
                         knowledge_notice=knowledge_notice,
@@ -3471,7 +3505,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                             kwargs.pop("brief_requested", None)
                     if "tool_policy" in parameter_names or accepts_kwargs:
                         kwargs["tool_policy"] = policy
-                    yield from chat_qa.answer_stream(**kwargs)
+                    yield from _with_chat_background(chat_qa.answer_stream, personal_background)(**kwargs)
 
             if knowledge_mode:
                 yield from _answer_without_sources()
@@ -3899,7 +3933,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     if is_market_request and (accepts_answer_kwargs or "market_window" in answer_parameters):
                         answer_kwargs["market_window"] = market_window
                     state.market_answer_mode = is_market_request
-                    yield from answer_from_context(answer_question, **answer_kwargs)
+                    yield from _with_chat_background(answer_from_context, personal_background)(answer_question, **answer_kwargs)
                 finally:
                     _supplement_context.current = None
                 return
@@ -3924,7 +3958,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         kwargs.pop("brief_requested", None)
                 if not accepts_kwargs and "skip_retrieval" not in parameter_names:
                     kwargs.pop("skip_retrieval", None)
-                yield from chat_qa.answer_stream(**kwargs)
+                yield from _with_chat_background(chat_qa.answer_stream, personal_background)(**kwargs)
             finally:
                 _supplement_context.current = None
 

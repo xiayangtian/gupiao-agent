@@ -1,4 +1,4 @@
-"""Fail-open personal-memory model step; not yet wired to application routes.
+"""Fail-open personal-memory model step, used only by intelligent chat.
 
 The injected JSON callable must use the configured provider/model with a bounded
 request timeout. This service does not retry or expose errors/change notices.
