@@ -95,3 +95,22 @@ def test_each_chat_without_candidates_still_calls_model(client, env, monkeypatch
     assert env["fake_ai"].chat.call_count == 2
     for call in env["fake_ai"].chat.call_args_list:
         assert json.loads(call.kwargs["messages"][0]["content"])["existing_memories"] == []
+
+
+def test_deleting_chat_history_does_not_delete_personal_memory(client, tmp_path, monkeypatch):
+    memory_store = ChatMemoryStore(tmp_path / "data")
+    memory_store.apply({"relevant_ids": [], "forget": [], "clear": None, "upserts": [{
+        "id": None, "category": "interaction_preference", "value": "偏好简洁回答",
+        "support": "我希望以后简洁回答", "observed_at": None,
+    }]}, message="我希望以后简洁回答")
+    session = server.chat_store.create_session()
+    server.chat_store.append_messages(session["id"], [
+        {"role": "user", "content": "如何分析估值？"},
+        {"role": "assistant", "content": "可以比较估值指标。"},
+    ])
+
+    response = client.delete(f"/api/chat/sessions/{session['id']}")
+
+    assert response.status_code == 200
+    assert server.chat_store.get_session(session["id"]) is None
+    assert [item["value"] for item in memory_store.snapshot()] == ["偏好简洁回答"]
