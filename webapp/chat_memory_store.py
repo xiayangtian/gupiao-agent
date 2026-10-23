@@ -33,6 +33,16 @@ def _timestamp(value):
         raise ValueError("memory timestamp requires timezone")
 
 
+def _unique_store_object(pairs):
+    """Reject ambiguous persisted objects rather than silently dropping fields."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate stored memory field")
+        result[key] = value
+    return result
+
+
 def _validate_store(data):
     _object(data, ("version", "items"))
     if type(data["version"]) is not int or data["version"] != 1:
@@ -96,7 +106,7 @@ class ChatMemoryStore:
             raw = stream.read(MAX_STORE_BYTES + 1)
         if len(raw) > MAX_STORE_BYTES:
             raise ValueError("memory store too large")
-        return _validate_store(json.loads(raw))
+        return _validate_store(json.loads(raw, object_pairs_hook=_unique_store_object))
 
     def snapshot(self):
         with self._locked():

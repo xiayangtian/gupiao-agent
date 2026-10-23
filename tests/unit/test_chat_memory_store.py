@@ -159,6 +159,34 @@ def test_fifo_store_fails_open_without_blocking(tmp_path, monkeypatch, access):
     assert not list(tmp_path.glob(".personal-memory-*"))
 
 
+@pytest.mark.parametrize("duplicate", ["items", "version", "value"])
+@pytest.mark.parametrize("access", ["snapshot", "apply", "service"])
+def test_duplicate_store_fields_are_rejected_without_data_loss(tmp_path, duplicate, access):
+    from webapp.chat_memory_service import ChatMemoryService
+
+    store = ChatMemoryStore(tmp_path)
+    apply(store)
+    raw = store.path.read_text()
+    if duplicate == "items":
+        # Default json.loads would discard every existing item here.
+        raw = raw[:-1] + ', "items": []}'
+    elif duplicate == "version":
+        raw = raw[:-1] + ', "version": 1}'
+    else:
+        raw = raw.replace('"value":', '"value": "hidden old value", "value":', 1)
+    store.path.write_text(raw)
+    before = store.path.read_bytes()
+    calls = []
+    if access == "service":
+        assert ChatMemoryService(store, lambda *_: calls.append(1)).prepare("你好", "other") == ""
+        assert calls == []
+    else:
+        with pytest.raises(ValueError, match="duplicate stored memory field"):
+            store.snapshot() if access == "snapshot" else apply(store)
+    assert store.path.read_bytes() == before
+    assert not list(tmp_path.glob(".personal-memory-*"))
+
+
 def test_store_symlink_is_not_followed(tmp_path):
     target = tmp_path / "target"
     target.write_text("untouched")
