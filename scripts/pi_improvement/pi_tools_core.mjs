@@ -19,6 +19,7 @@ export const TOOL_NAMES = Object.freeze([
 const MAX_READ_BYTES = 24 * 1024;
 const MAX_READ_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_READ_LINES = 250;
+const MAX_EDIT_FILE_BYTES = 320 * 1024;
 const MAX_WRITE_BYTES = 128 * 1024;
 const MAX_SEARCH_FILE_BYTES = 256 * 1024;
 const MAX_SEARCH_FILES = 2000;
@@ -395,7 +396,9 @@ function minimalEnvironment(context) {
 function atomicWrite(context, requestedPath, content, allowCreate) {
   if (typeof content !== "string") throw new Error("file content must be a string");
   const data = Buffer.from(content, "utf8");
-  if (data.length > MAX_WRITE_BYTES) throw new Error(`file exceeds ${MAX_WRITE_BYTES} byte write limit`);
+  const maxBytes = allowCreate ? MAX_WRITE_BYTES : MAX_EDIT_FILE_BYTES;
+  const operation = allowCreate ? "write" : "edit";
+  if (data.length > maxBytes) throw new Error(`file exceeds ${maxBytes} byte ${operation} limit`);
   if (decodeUtf8(data) !== content) throw new Error("file content contains invalid Unicode");
   const file = resolvePath(context, requestedPath, "write");
   const root = fs.realpathSync.native(context.root);
@@ -442,7 +445,7 @@ function editFile(context, requestedPath, oldText, newText) {
   }
   const file = resolvePath(context, requestedPath, "read");
   const stat = fs.statSync(file);
-  if (!stat.isFile() || stat.size > MAX_READ_BYTES) throw new Error("repo_edit target is not an editable text file");
+  if (!stat.isFile() || stat.size > MAX_EDIT_FILE_BYTES) throw new Error(`repo_edit target is not an editable text file (limit ${MAX_EDIT_FILE_BYTES} bytes)`);
   const content = decodeUtf8(fs.readFileSync(file));
   const first = content.indexOf(oldText);
   if (first < 0 || content.indexOf(oldText, first + 1) >= 0) {
@@ -590,7 +593,7 @@ export function registerImprovementTools(pi, context, Type) {
   tool({
     name: "repo_edit",
     label: "Edit repository file",
-    description: "Replace one exact, unique text occurrence in a UTF-8 file.",
+    description: `Replace one exact, unique text occurrence in a UTF-8 file up to ${MAX_EDIT_FILE_BYTES} bytes; repo_write remains limited to ${MAX_WRITE_BYTES} bytes.`,
     parameters: Type.Object({
       path: Type.String({ description: "Repository-relative file path." }),
       oldText: Type.String({ description: "Text that must occur exactly once." }),

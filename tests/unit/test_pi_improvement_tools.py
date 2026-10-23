@@ -170,6 +170,43 @@ def test_repo_edit_rejects_overlapping_old_text_matches(tmp_path):
     assert (root / "overlap.txt").read_text(encoding="utf-8") == "aaa"
 
 
+def test_repo_edit_supports_a_large_source_file_with_unique_exact_replacement(tmp_path):
+    root = make_git_repo(tmp_path)
+    original = "header\n" + "x" * (245 * 1024) + "\nunique-needle\nfooter\n"
+    target = root / "large-source.py"
+    target.write_text(original, encoding="utf-8")
+
+    payload = _run_core(root, [{"name": "repo_edit", "args": {"path": "large-source.py", "oldText": "unique-needle", "newText": "replacement"}}])
+
+    updated = target.read_text(encoding="utf-8")
+    assert _tool_result(payload)["ok"] is True
+    assert "unique-needle" not in updated
+    assert updated.count("replacement") == 1
+    assert updated.startswith("header\n") and updated.endswith("\nfooter\n")
+
+
+def test_repo_edit_rejects_files_over_its_separate_edit_limit(tmp_path):
+    root = make_git_repo(tmp_path)
+    content = "needle" + "x" * (321 * 1024)
+    target = root / "too-large.py"
+    target.write_text(content, encoding="utf-8")
+
+    payload = _run_core(root, [{"name": "repo_edit", "args": {"path": "too-large.py", "oldText": "needle", "newText": "changed"}}])
+
+    assert _tool_result(payload)["ok"] is False
+    assert "editable text file" in _tool_result(payload)["error"]
+    assert target.read_text(encoding="utf-8") == content
+
+
+def test_repo_write_keeps_its_existing_128k_limit(tmp_path):
+    root = make_git_repo(tmp_path)
+    payload = _run_core(root, [{"name": "repo_write", "args": {"path": "too-large.md", "content": "x" * (128 * 1024 + 1)}}])
+
+    assert _tool_result(payload)["ok"] is False
+    assert "write limit" in _tool_result(payload)["error"]
+    assert not (root / "too-large.md").exists()
+
+
 def test_repo_read_and_write_reject_protected_files(tmp_path):
     root = make_git_repo(tmp_path)
     (root / ".env").write_text("secret", encoding="utf-8")
