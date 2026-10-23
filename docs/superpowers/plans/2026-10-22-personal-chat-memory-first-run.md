@@ -33,8 +33,8 @@
 
 **Interfaces:**
 - 本计划所有相对路径/命令均从阶段 1 worktree `.worktrees/pi-improvement-loop` 执行；该 worktree 是主仓库 `.worktrees/` 的直接子目录。
-- CLI contract: `python3 -m scripts.pi_improvement.cli --goal '优化智能问答记忆' --context-file docs/superpowers/specs/2026-10-22-personal-chat-memory-design.md --base-ref agent/pi-improvement-chat-memory-continuation-base-20261023 --max-rounds 1 --round-timeout-seconds 1200 --run-id chat-memory-first-continue-20261023`。
-- Latest continuation attempt: branch `agent/pi-improvement-chat-memory-first-continue-20261023`; worktree `.worktrees/pi-improvement-chat-memory-first-continue-20261023`; report `.worktrees/pi-improvement-chat-memory-first-continue-20261023-REPORT.md`; stop reason `pi_blocked`, no diff/test. The base branch `agent/pi-improvement-chat-memory-continuation-base-20261023` contains latest main plus the three verified commits. All prior run branches/worktrees/reports remain unchanged; no further model call before explicit approval for extra rounds.
+- Historical CLI contract (already executed; do not rerun): `python3 -m scripts.pi_improvement.cli --goal '优化智能问答记忆' --context-file docs/superpowers/specs/2026-10-22-personal-chat-memory-design.md --base-ref agent/pi-improvement-chat-memory-continuation-base-20261023 --max-rounds 1 --round-timeout-seconds 1200 --run-id chat-memory-first-continue-20261023`。
+- Latest continuation attempt: branch `agent/pi-improvement-chat-memory-first-continue-20261023`; worktree `.worktrees/pi-improvement-chat-memory-first-continue-20261023`; report `.worktrees/pi-improvement-chat-memory-first-continue-20261023-REPORT.md`; stop reason `pi_blocked`, no diff/test. Its base branch `agent/pi-improvement-chat-memory-continuation-base-20261023` was built from main 7eeaced plus the three verified commits; it does not include the later repo_edit fix f3d11a8 and is retained as historical. If the user approves another round, make a fresh continuation base at current main and cherry-pick only the three verified memory commits. All prior run branches/worktrees/reports remain unchanged; no further model call before explicit approval for extra rounds.
 
 - [ ] **Step 1: 确认阶段 1 验证证据**
 
