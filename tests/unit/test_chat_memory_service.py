@@ -134,6 +134,25 @@ def test_storage_failures_return_empty_background(tmp_path, monkeypatch, method)
     assert store.path.read_bytes() == before
 
 
+def test_permission_repair_failure_is_silent(tmp_path, monkeypatch):
+    store = ChatMemoryStore(tmp_path)
+    create(store)
+    before = store.path.read_bytes()
+    calls = []
+    import os
+    real_fchmod = os.fchmod
+
+    def fail_memory_file(fd, mode):
+        if os.fstat(fd).st_size:
+            raise PermissionError("private path")
+        return real_fchmod(fd, mode)
+
+    monkeypatch.setattr("webapp.chat_memory_store.os.fchmod", fail_memory_file)
+    assert ChatMemoryService(store, lambda *_: calls.append(1)).prepare("你好", "other") == ""
+    assert calls == []
+    assert store.path.read_bytes() == before
+
+
 def test_concurrently_deleted_id_rejects_entire_decision(tmp_path):
     store = ChatMemoryStore(tmp_path)
     target = create(store)

@@ -86,6 +86,9 @@ class ChatMemoryStore:
         except FileNotFoundError:
             return {"version": 1, "items": []}
         with os.fdopen(fd, "rb") as stream:
+            # Enforce privacy even on recall/no-op turns, not only on replacement.
+            # Use the no-follow descriptor so permission repair targets this file.
+            os.fchmod(stream.fileno(), 0o600)
             raw = stream.read(MAX_STORE_BYTES + 1)
         if len(raw) > MAX_STORE_BYTES:
             raise ValueError("memory store too large")

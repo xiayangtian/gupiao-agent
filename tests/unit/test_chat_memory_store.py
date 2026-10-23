@@ -114,6 +114,21 @@ def test_corrupt_store_is_rejected_not_overwritten(tmp_path, corruption):
     assert store.path.read_text() == raw
 
 
+@pytest.mark.parametrize("access", ["snapshot", "noop"])
+def test_existing_store_permissions_are_restricted_on_access(tmp_path, access):
+    store = ChatMemoryStore(tmp_path)
+    original = apply(store)
+    before = store.path.read_bytes()
+    store.path.chmod(0o644)
+    if access == "snapshot":
+        assert store.snapshot() == original
+    else:
+        assert store.apply({"relevant_ids": [], "upserts": [], "forget": [],
+                            "clear": None}, message="你好") == original
+    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    assert store.path.read_bytes() == before
+
+
 def test_store_symlink_is_not_followed(tmp_path):
     target = tmp_path / "target"
     target.write_text("untouched")
