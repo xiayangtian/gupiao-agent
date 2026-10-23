@@ -17,6 +17,8 @@ export const TOOL_NAMES = Object.freeze([
 ]);
 
 const MAX_READ_BYTES = 24 * 1024;
+const MAX_READ_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_READ_LINES = 250;
 const MAX_WRITE_BYTES = 128 * 1024;
 const MAX_SEARCH_FILE_BYTES = 256 * 1024;
 const MAX_SEARCH_FILES = 2000;
@@ -281,16 +283,76 @@ function searchFiles(context, query, requestedPath) {
   });
 }
 
-function readFile(context, requestedPath) {
+function readFile(context, requestedPath, requestedStartLine, requestedMaxLines) {
+  const startLine = requestedStartLine === undefined ? 1 : requestedStartLine;
+  const maxLines = requestedMaxLines === undefined ? MAX_READ_LINES : requestedMaxLines;
+  if (!Number.isSafeInteger(startLine) || startLine < 1) throw new Error("start_line must be a positive integer");
+  if (!Number.isSafeInteger(maxLines) || maxLines < 1 || maxLines > MAX_READ_LINES) {
+    throw new Error(`max_lines must be an integer between 1 and ${MAX_READ_LINES}`);
+  }
+
   const file = resolvePath(context, requestedPath, "read");
   const stat = fs.statSync(file);
   if (!stat.isFile()) throw new Error("repo_read path must be a file");
-  if (stat.size > MAX_READ_BYTES) throw new Error(`file exceeds ${MAX_READ_BYTES} byte read limit`);
+  if (stat.size > MAX_READ_FILE_BYTES) throw new Error(`file exceeds ${MAX_READ_FILE_BYTES} byte inspection limit`);
   const content = decodeUtf8(fs.readFileSync(file));
-  if (Buffer.byteLength(JSON.stringify(content), "utf8") > MAX_TOOL_RESULT_BYTES) {
-    throw new Error("encoded file content exceeds the Pi tool result limit");
+  if (requestedStartLine === undefined && requestedMaxLines === undefined && stat.size <= MAX_READ_BYTES) {
+    if (Buffer.byteLength(JSON.stringify(content), "utf8") > MAX_TOOL_RESULT_BYTES) {
+      throw new Error("encoded file content exceeds the Pi tool result limit");
+    }
+    return textResult(content, { path: safeRelative(context.root, file), bytes: stat.size, truncated: false });
   }
-  return textResult(content, { path: safeRelative(context.root, file), bytes: stat.size });
+
+  const lines = content.split(/\r?\n/);
+  if (content.endsWith("\n")) lines.pop();
+  if (lines.length === 0) lines.push("");
+  const totalLines = lines.length;
+  if (startLine > totalLines) {
+    const text = `start_line ${startLine} is beyond end of file (${totalLines} lines)`;
+    return textResult(text, { path: safeRelative(context.root, file), bytes: stat.size, startLine, endLine: totalLines, totalLines, truncated: false });
+  }
+
+  const requestedEndLine = Math.min(startLine + maxLines - 1, totalLines);
+  const bodyParts = [];
+  let endLine = startLine - 1;
+  let outputTruncated = false;
+  let bodyBytes = 0;
+  const bodyBudget = MAX_READ_BYTES - 128;
+  for (let lineNumber = startLine; lineNumber <= requestedEndLine; lineNumber += 1) {
+    const rendered = `${lineNumber}: ${lines[lineNumber - 1]}`;
+    const separatorBytes = bodyParts.length ? 1 : 0;
+    const renderedBytes = Buffer.byteLength(rendered, "utf8");
+    if (bodyBytes + separatorBytes + renderedBytes > bodyBudget) {
+      outputTruncated = true;
+      if (bodyParts.length === 0) throw new Error("a single line exceeds the repo_read response budget");
+      break;
+    }
+    bodyParts.push(rendered);
+    bodyBytes += separatorBytes + renderedBytes;
+    endLine = lineNumber;
+  }
+
+  let truncated = outputTruncated || endLine < totalLines;
+  let text;
+  while (bodyParts.length > 0) {
+    const continuation = truncated ? ` (truncated; continue at start_line=${endLine + 1})` : "";
+    text = `Lines ${startLine}-${endLine} of ${totalLines}${continuation}\n${bodyParts.join("\n")}`;
+    if (Buffer.byteLength(JSON.stringify(text), "utf8") <= MAX_TOOL_RESULT_BYTES) break;
+    if (bodyParts.length === 1) throw new Error("a single line exceeds the Pi tool result limit");
+    bodyParts.pop();
+    endLine -= 1;
+    truncated = true;
+  }
+  if (!text || bodyParts.length === 0) throw new Error("repo_read could not produce a bounded line chunk");
+  return textResult(text, {
+    path: safeRelative(context.root, file),
+    bytes: stat.size,
+    startLine,
+    endLine,
+    totalLines,
+    truncated,
+    nextStartLine: truncated ? endLine + 1 : null,
+  });
 }
 
 function isIgnoredByGit(context, relativePath) {
@@ -517,9 +579,13 @@ export function registerImprovementTools(pi, context, Type) {
   tool({
     name: "repo_read",
     label: "Read repository file",
-    description: "Read one bounded UTF-8 file within the allowed worktree paths.",
-    parameters: Type.Object({ path: Type.String({ description: "Repository-relative file path." }) }),
-    execute: runSerialized(async (_id, params) => readFile(context, params.path)),
+    description: "Read a UTF-8 file in bounded 1-based line chunks within the allowed worktree paths; use start_line to continue large files.",
+    parameters: Type.Object({
+      path: Type.String({ description: "Repository-relative file path." }),
+      start_line: Type.Optional(Type.Integer({ minimum: 1, description: "1-based first line; defaults to 1." })),
+      max_lines: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_READ_LINES, description: `Maximum lines in this response (1-${MAX_READ_LINES}); defaults to ${MAX_READ_LINES}.` })),
+    }),
+    execute: runSerialized(async (_id, params) => readFile(context, params.path, params.start_line, params.max_lines)),
   });
   tool({
     name: "repo_edit",

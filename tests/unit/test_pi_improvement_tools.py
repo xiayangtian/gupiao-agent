@@ -33,6 +33,7 @@ const Type = {
   Object: (properties, options = {}) => ({ type: 'object', properties, ...options }),
   String: (options = {}) => ({ type: 'string', ...options }),
   Array: (items, options = {}) => ({ type: 'array', items, ...options }),
+  Integer: (options = {}) => ({ type: 'integer', ...options }),
   Optional: (item) => ({ ...item, optional: true }),
 };
 const pi = {
@@ -61,7 +62,7 @@ for (const call of calls) {
     results.push({ ok: false, error: error.message });
   }
 }
-console.log(JSON.stringify({ tools: tools.map((tool) => tool.name), modes: tools.map((tool) => tool.executionMode), active, activeDuringLoad, sessionStartRegistered: lifecycle.has('session_start'), results }));
+console.log(JSON.stringify({ tools: tools.map((tool) => tool.name), modes: tools.map((tool) => tool.executionMode), schemas: Object.fromEntries(tools.map((tool) => [tool.name, tool.parameters])), active, activeDuringLoad, sessionStartRegistered: lifecycle.has('session_start'), results }));
 """
 
 
@@ -97,6 +98,11 @@ def test_core_registers_only_the_seven_allowlisted_tools():
     assert payload["activeDuringLoad"] == []
     assert payload["sessionStartRegistered"] is True
     assert payload["active"] == _TOOL_NAMES
+    repo_read_schema = payload["schemas"]["repo_read"]["properties"]
+    assert repo_read_schema["start_line"]["type"] == "integer"
+    assert repo_read_schema["start_line"]["minimum"] == 1
+    assert repo_read_schema["max_lines"]["type"] == "integer"
+    assert repo_read_schema["max_lines"]["maximum"] == 250
 
 
 def test_controller_protected_path_policy_applies_to_all_file_tools(tmp_path):
@@ -196,14 +202,85 @@ def test_repo_write_atomically_creates_nested_files_and_rejects_ignored_paths(tm
     assert not (root / "ignored" / "new.md").exists()
 
 
-def test_repo_read_rejects_files_over_the_tool_result_limit(tmp_path):
+def test_repo_read_returns_a_bounded_first_chunk_for_large_files(tmp_path):
     root = make_git_repo(tmp_path)
-    (root / "large.txt").write_text("line\n" * 10_000, encoding="utf-8")
+    (root / "large.txt").write_text("\n".join(f"line-{index}-{'x' * 40}" for index in range(1, 1001)), encoding="utf-8")
 
     payload = _run_core(root, [{"name": "repo_read", "args": {"path": "large.txt"}}])
 
+    result = _tool_result(payload)["result"]
+    text = result["content"][0]["text"]
+    assert _tool_result(payload)["ok"] is True
+    assert "Lines 1-250 of 1000" in text
+    assert "1: line-1" in text
+    assert "250: line-250" in text
+    assert "251: line-251" not in text
+    assert result["details"]["truncated"] is True
+
+
+def test_repo_read_accepts_one_based_line_ranges(tmp_path):
+    root = make_git_repo(tmp_path)
+    (root / "large.txt").write_text("\n".join(f"line-{index}" for index in range(1, 1001)), encoding="utf-8")
+
+    payload = _run_core(root, [{"name": "repo_read", "args": {"path": "large.txt", "start_line": 3, "max_lines": 2}}])
+
+    result = _tool_result(payload)["result"]
+    text = result["content"][0]["text"]
+    assert _tool_result(payload)["ok"] is True
+    assert "Lines 3-4 of 1000" in text
+    assert "3: line-3" in text
+    assert "4: line-4" in text
+    assert "2: line-2" not in text
+    assert "5: line-5" not in text
+    assert result["details"]["startLine"] == 3
+    assert result["details"]["endLine"] == 4
+
+
+def test_repo_read_counts_newline_terminated_lines_without_an_extra_blank_line(tmp_path):
+    root = make_git_repo(tmp_path)
+    (root / "notes.txt").write_text("alpha\nbeta\n", encoding="utf-8")
+
+    payload = _run_core(root, [{"name": "repo_read", "args": {"path": "notes.txt", "max_lines": 250}}])
+
+    text = _tool_result(payload)["result"]["content"][0]["text"]
+    assert _tool_result(payload)["ok"] is True
+    assert "Lines 1-2 of 2" in text
+    assert "2: beta" in text
+    assert "3:" not in text
+
+
+def test_repo_read_rejects_invalid_line_ranges(tmp_path):
+    root = make_git_repo(tmp_path)
+    (root / "notes.txt").write_text("one\ntwo\n", encoding="utf-8")
+
+    payload = _run_core(root, [
+        {"name": "repo_read", "args": {"path": "notes.txt", "start_line": 0}},
+        {"name": "repo_read", "args": {"path": "notes.txt", "max_lines": 251}},
+        {"name": "repo_read", "args": {"path": "notes.txt", "start_line": 1.5}},
+    ])
+
+    assert all(not item["ok"] for item in payload["results"])
+    assert all("start_line" in item["error"] or "max_lines" in item["error"] for item in payload["results"])
+
+
+def test_repo_read_rejects_a_single_line_larger_than_the_response_budget(tmp_path):
+    root = make_git_repo(tmp_path)
+    (root / "long-line.txt").write_text("x" * (30 * 1024), encoding="utf-8")
+
+    payload = _run_core(root, [{"name": "repo_read", "args": {"path": "long-line.txt"}}])
+
     assert _tool_result(payload)["ok"] is False
-    assert "limit" in _tool_result(payload)["error"]
+    assert "single line" in _tool_result(payload)["error"]
+
+
+def test_repo_read_preserves_encoded_result_limit_for_small_files(tmp_path):
+    root = make_git_repo(tmp_path)
+    (root / "escaped.txt").write_text("\x01" * 6000, encoding="utf-8")
+
+    payload = _run_core(root, [{"name": "repo_read", "args": {"path": "escaped.txt"}}])
+
+    assert _tool_result(payload)["ok"] is False
+    assert "result limit" in _tool_result(payload)["error"]
 
 
 def test_repo_read_rejects_invalid_utf8(tmp_path):
