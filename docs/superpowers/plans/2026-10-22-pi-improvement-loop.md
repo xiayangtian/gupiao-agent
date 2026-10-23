@@ -193,7 +193,7 @@ Expected: FAIL，因为路径 guard 尚不存在。
 
 - [x] **Step 4: 验证工具表与路径策略**
 
-增加 root 注入、重复 oldText、只读保护文件、写保护文件、合法嵌套路径、创建新文件、编码错误与工具列表测试。`test_pi_improvement_tools.py` 以 Node fake `ExtensionAPI` 和 fake `Type` 导入 `.mjs` core，断言只注册七个允许工具且 `setActiveTools` 集合完全相同；路径测试通过 Node 子进程对 `.mjs` 导出执行，不加载 Pi 或调用 Provider。
+增加 root 注入、重复 oldText、只读保护文件、写保护文件、合法嵌套路径、创建新文件、编码错误与工具列表测试。`test_pi_improvement_tools.py` 以 Node fake `ExtensionAPI` 和 fake `Type` 导入 `.mjs` core，断言只注册七个允许工具；`setActiveTools` 必须在 `session_start` runtime hook 中调用，不得在扩展 factory 加载期调用；路径测试通过 Node 子进程对 `.mjs` 导出执行，不加载 Pi 或调用 Provider。
 
 Run: `python3 -m pytest tests/unit/test_pi_improvement_paths.py -q`
 Expected: PASS。
@@ -237,7 +237,7 @@ Expected: FAIL，因为 runner 尚不存在。
 
 - [x] **Step 3: 实现显式 CLI 命令与 JSONL 解析**
 
-定义 `TOOL_NAMES = ("repo_list", "repo_search", "repo_read", "repo_edit", "repo_write", "run_validation", "submit_round_report")`。调用 `resolve_pi_cli()` 得到 `pi_executable`，以参数数组启动：`argv = [str(pi_executable), "--mode", "json", "--print", "--no-session", "--no-mcp", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--extension", str(extension), "--tools", ",".join(TOOL_NAMES), "--append-system-prompt", fixed_policy, prompt]`。`fixed_policy` 包含已审阅的安全契约及从 `base_ref:AGENTS.md` 读取的可信仓库规则；`prompt` 合并目标、被限制在仓库内的 context file 内容、轮次号和前轮结果。不得用 shell 拼接。扩展以 `pi.setActiveTools(TOOL_NAMES)` 再次限制模型可见工具；普通 built-in tools 不启用。从 `message_end.message.content` 中提取唯一 `submit_round_report` toolCall，并按 `toolCall.id` 关联确认 `tool_execution_end.isError == false`；普通 assistant 文本不能作为成功证据。保留用户 Pi provider/model 配置，但不加载其他扩展/工具；cwd 固定为 worktree。超时则 terminate 后 kill 子进程组并返回明确失败。收到唯一且 schema 合法的 `submit_round_report` 成功 tool result 后，runner 立即终止 Pi 进程组，防止同一轮再触发模型 follow-up。解析 JSONL 时只接受恰好一个 schema 合法的 `submit_round_report`；缺失、重复、错误 JSON、非终结结果后的非零退出、拒绝 tool protocol 或被超时打断均报错停止。
+定义 `TOOL_NAMES = ("repo_list", "repo_search", "repo_read", "repo_edit", "repo_write", "run_validation", "submit_round_report")`。调用 `resolve_pi_cli()` 得到 `pi_executable`，以参数数组启动：`argv = [str(pi_executable), "--mode", "json", "--print", "--no-session", "--no-mcp", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--extension", str(extension), "--tools", ",".join(TOOL_NAMES), "--append-system-prompt", fixed_policy, prompt]`。`fixed_policy` 包含已审阅的安全契约及从 `base_ref:AGENTS.md` 读取的可信仓库规则；`prompt` 合并目标、被限制在仓库内的 context file 内容、轮次号和前轮结果。不得用 shell 拼接。CLI `--tools` 使用固定 allowlist；扩展在 Pi runtime 已启动后的 `session_start` hook 中以 `pi.setActiveTools(TOOL_NAMES)` 再次限制模型可见工具，不得在 extension factory 加载期调用 action method；普通 built-in tools 不启用。从 `message_end.message.content` 中提取唯一 `submit_round_report` toolCall，并按 `toolCall.id` 关联确认 `tool_execution_end.isError == false`；普通 assistant 文本不能作为成功证据。保留用户 Pi provider/model 配置，但不加载其他扩展/工具；cwd 固定为 worktree。超时则 terminate 后 kill 子进程组并返回明确失败。收到唯一且 schema 合法的 `submit_round_report` 成功 tool result 后，runner 立即终止 Pi 进程组，防止同一轮再触发模型 follow-up。解析 JSONL 时只接受恰好一个 schema 合法的 `submit_round_report`；缺失、重复、错误 JSON、非终结结果后的非零退出、拒绝 tool protocol 或被超时打断均报错停止。
 
 - [x] **Step 4: 运行 fake process 回归**
 

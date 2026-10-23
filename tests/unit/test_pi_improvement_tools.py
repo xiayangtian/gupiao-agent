@@ -28,6 +28,7 @@ const validationScript = process.argv[4];
 const gitExecutable = process.argv[6];
 const tools = [];
 let active = [];
+const lifecycle = new Map();
 const Type = {
   Object: (properties, options = {}) => ({ type: 'object', properties, ...options }),
   String: (options = {}) => ({ type: 'string', ...options }),
@@ -36,6 +37,7 @@ const Type = {
 };
 const pi = {
   registerTool(tool) { tools.push(tool); },
+  on(event, handler) { lifecycle.set(event, handler); },
   setActiveTools(names) { active = names; },
 };
 registerImprovementTools(pi, {
@@ -46,6 +48,9 @@ registerImprovementTools(pi, {
   gitExecutable,
   validationScript,
 }, Type);
+const activeDuringLoad = [...active];
+const sessionStart = lifecycle.get('session_start');
+if (sessionStart) await sessionStart({}, {});
 const calls = JSON.parse(process.argv[5] || '[]');
 const results = [];
 for (const call of calls) {
@@ -56,7 +61,7 @@ for (const call of calls) {
     results.push({ ok: false, error: error.message });
   }
 }
-console.log(JSON.stringify({ tools: tools.map((tool) => tool.name), modes: tools.map((tool) => tool.executionMode), active, results }));
+console.log(JSON.stringify({ tools: tools.map((tool) => tool.name), modes: tools.map((tool) => tool.executionMode), active, activeDuringLoad, sessionStartRegistered: lifecycle.has('session_start'), results }));
 """
 
 
@@ -89,6 +94,8 @@ def test_core_registers_only_the_seven_allowlisted_tools():
     payload = _run_core(root)
     assert payload["tools"] == _TOOL_NAMES
     assert payload["modes"] == ["sequential"] * len(_TOOL_NAMES)
+    assert payload["activeDuringLoad"] == []
+    assert payload["sessionStartRegistered"] is True
     assert payload["active"] == _TOOL_NAMES
 
 

@@ -480,7 +480,12 @@ function createSerializer() {
 
 export function registerImprovementTools(pi, context, Type) {
   context = assertContext(context);
-  if (!pi || typeof pi.registerTool !== "function" || typeof pi.setActiveTools !== "function") {
+  if (
+    !pi ||
+    typeof pi.registerTool !== "function" ||
+    typeof pi.setActiveTools !== "function" ||
+    typeof pi.on !== "function"
+  ) {
     throw new Error("Pi extension API is incomplete");
   }
   let submitted = false;
@@ -563,5 +568,7 @@ export function registerImprovementTools(pi, context, Type) {
     }),
   });
 
-  pi.setActiveTools([...TOOL_NAMES]);
+  pi.on("session_start", () => {
+    pi.setActiveTools([...TOOL_NAMES]);
+  });
 }
