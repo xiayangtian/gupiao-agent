@@ -166,8 +166,10 @@ def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented()
     assert stage_one["executability"] == "—"
     assert "合并 3a52df1" in stage_one["evidence"]
     assert "plans/2026-10-22-pi-improvement-loop.md" in stage_one["plan"]
-    assert stage_two["status"] == "待实现"
-    assert stage_two["executability"] == "可直接执行"
+    assert stage_two["status"] == "实施中"
+    assert stage_two["executability"] == "—"
+    assert "agent/pi-improvement-chat-memory-first-20261022" in stage_two["evidence"]
+    assert ".worktrees/pi-improvement-chat-memory-first-20261022" in stage_two["evidence"]
     assert "plans/2026-10-22-personal-chat-memory-first-run.md" in stage_two["plan"]
 
     guide = (ROOT / "docs/pi-improvement-loop.md").read_text(encoding="utf-8")
