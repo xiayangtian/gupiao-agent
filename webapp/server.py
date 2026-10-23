@@ -2981,7 +2981,7 @@ def _prepare_chat_memory(message: str, intent: str) -> str:
             messages=[{"role": "user", "content": prompt}], system=system,
             temperature=0, max_tokens=4096,
             response_format={"type": "json_object"}, thinking={"type": "disabled"},
-            timeout=CHAT_MEMORY_PROVIDER_TIMEOUT_SECONDS,
+            timeout=CHAT_MEMORY_PROVIDER_TIMEOUT_SECONDS, sensitive=True,
         )
         return response["content"]
 

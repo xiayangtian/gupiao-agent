@@ -34,6 +34,7 @@ def test_chat_calls_memory_once_and_keeps_background_out_of_evidence(
         assert kwargs["system"] == MEMORY_SYSTEM_PROMPT
         assert kwargs["thinking"] == {"type": "disabled"}
         assert kwargs["timeout"] == server.CHAT_MEMORY_PROVIDER_TIMEOUT_SECONDS
+        assert kwargs["sensitive"] is True
         assert 0 < kwargs["timeout"] <= 30
         calls.append(json.loads(kwargs["messages"][0]["content"]))
         if mode == "provider_error":

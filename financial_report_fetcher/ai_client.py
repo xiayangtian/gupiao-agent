@@ -192,6 +192,7 @@ class AIClient:
         thinking: Optional[Dict[str, str]] = None,
         stream: bool = False,
         timeout: Optional[float] = None,
+        sensitive: bool = False,
     ) -> Dict[str, Any]:
         """
         发起 Chat Completion 调用。
@@ -206,6 +207,7 @@ class AIClient:
             thinking:   模型思考模式，如 {"type": "disabled"}
             stream:     是否流式输出（暂未实现了）
             timeout:    本次请求超时秒数；省略时使用客户端默认值
+            sensitive:  不记录或抛出可能回显私密输入的 HTTP 错误详情
 
         Returns:
             API 响应字典，格式：
@@ -285,6 +287,11 @@ class AIClient:
 
         except requests.exceptions.HTTPError as exc:
             status = exc.response.status_code if exc.response is not None else "N/A"
+            if sensitive:
+                # Providers may echo the prompt/memory in their error body or URL.
+                # Do not parse, log, or chain those details on private requests.
+                logger.error("chat HTTP 错误 [status=%s, detail=redacted]", status)
+                raise RuntimeError(f"AI 服务返回 HTTP {status}") from None
             try:
                 detail = exc.response.json() if exc.response is not None else {}
             except Exception:
