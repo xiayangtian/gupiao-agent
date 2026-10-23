@@ -101,6 +101,14 @@ Pi达到五轮上限而未返回`no_issue`；人工审查发现设计验收第3�
 
 目标run `chat-memory-recall-fix-20261023`，branch/worktree/report分别为`agent/pi-improvement-chat-memory-recall-20261023`、`.worktrees/pi-improvement-chat-memory-recall-20261023`、`.worktrees/pi-improvement-chat-memory-recall-20261023-REPORT.md`。最多5个Pi改进轮；重点让稳定回答风格偏好在答案生成请求中稳定召回，同时保持持仓等事实背景仅相关时选择，不改变证据/核验契约。先通过no-model preflight；Pi迭代仅在OS sandbox运行stub测试、不调用应用Provider。代码变更验证通过后，用最多4个合成数据定向Provider情境复测（普遍风格偏好、显式当轮覆写、无关持仓不召回、负例不新增记忆），只有全通过才报告效果已修复；所有请求使用临时存储，不启动服务、不用真实个人数据。真实Provider复测计入调用总量并记录可获取usage/成本；如未通过，报告差异与限制，不掩盖失败。
 
+### 召回修复 run 第 1 轮（2026-10-23）
+
+- 实施中；当前隔离 worktree `.worktrees/pi-improvement-chat-memory-recall-fix-20261023`，不修改旧 run、不合并。
+- 验收先行：新增 `tests/unit/test_chat_memory_preference_recall.py`，约束全局回答偏好、当轮覆写、纯记忆管理及无关持仓隔离。改代码前 OS sandbox 回归为 1 failed / 4 passed：失败点为提示缺少全局适用指令。
+- 最小实现：仅细化 `webapp/chat_memory_service.py` 的记忆模型提示；稳定交互偏好跨主题相关，当轮覆写不隐式更新长期偏好，纯管理不召回回答偏好；投资背景及持仓仍按问题相关性选择。未增加服务端全量召回或改变 schema、预算、证据、Scope、AnswerRun、fail-open 及报告/导出入口。
+- `run_validation` OS sandbox 离线验证：新回归、memory/service/store/wiring、RAG QA、context budget、AI client 共 166 passed；独立复核后另跑新回归、verifier、scope、execution、context budget 共 86 passed。两次 git diff --check 均通过；仅 stub/fixtures，无真实 Provider、网络或服务启动。
+- 限制：新增回归验证提示契约及固定语义决策回放，不证明模型语义准确率或真实答案质量。真实 Provider 效果仍待授权流程复测；本轮通过后由控制器继续后续独立复核，不宣称最终效果验收完成。
+
 ## 停止条件
 
 - 任一 OS sandbox、路径边界、密钥剥离、无网络或不触碰线上服务的条件无法证明：立即停止并保留报告。
