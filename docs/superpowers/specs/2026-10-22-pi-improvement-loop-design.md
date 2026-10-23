@@ -32,7 +32,7 @@
 
 - 使用本机 Pi JSON/print one-shot CLI；每轮显式传目标、已批准上下文、可信项目规则、前轮结果和固定安全约束。
 - 禁用自动发现/加载的项目或用户扩展、MCP、skills、prompt templates、session 持久化与隐式 `AGENTS.md`/`CLAUDE.md` 加载。只显式加载控制扩展，并通过 Pi active-tools 集合只启用限定自定义工具。
-- 禁用内置 `bash` 等任意执行工具；不提供联网、搜索、通用 subprocess 或扩展加载工具。验证工具只接受受限测试文件列表，并固定执行项目 pytest/static-check profile。
+- 禁用内置 `bash` 等任意执行工具；不提供联网、搜索、通用 subprocess 或扩展加载工具。`repo_read` 可按 1-based `start_line`/至多 250 行分块读取，单个文件读取上限 4 MiB、单次工具输出上限 24 KiB，单行超出响应预算则 fail closed；小文件无参数读取仍返回原始内容。`repo_edit` 仍限制 24 KiB。验证工具只接受受限测试文件列表，并固定执行项目 pytest/static-check profile。
 - Pi 不得自行执行 Git、提交、merge、push、部署、服务重启或用户数据清理。
 - 使用进程超时；超时、JSON/工具协议异常或工具越界均停止。若 CLI 暴露 usage/cost 则记录；无法取得时记为 unknown，不承诺货币成本硬上限。
 
