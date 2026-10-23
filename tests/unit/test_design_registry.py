@@ -174,7 +174,9 @@ def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented()
     assert "124 passed" in stage_one["evidence"]
     assert "34 passed" in stage_one["evidence"]
     assert "plans/2026-10-22-pi-improvement-loop.md" in stage_one["plan"]
-    assert stage_two["status"] == "实施中"
+    assert stage_two["status"] == "已实现"
+    assert "合并 e202467" in stage_two["evidence"]
+    assert "256 passed" in stage_two["evidence"]
     assert stage_two["executability"] == "—"
     assert "agent/pi-improvement-chat-memory-first-20261022" in stage_two["evidence"]
     assert ".worktrees/pi-improvement-chat-memory-first-20261022" in stage_two["evidence"]
