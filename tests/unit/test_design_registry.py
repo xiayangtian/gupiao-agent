@@ -177,6 +177,8 @@ def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented()
     assert "chat-memory-first-retry-20261023" in stage_two["evidence"]
     assert "agent/pi-improvement-chat-memory-first-retry-20261023" in stage_two["evidence"]
     assert ".worktrees/pi-improvement-chat-memory-first-retry-20261023" in stage_two["evidence"]
+    assert "第二次" in stage_two["evidence"]
+    assert "根因未明" in stage_two["evidence"]
     assert "plans/2026-10-22-personal-chat-memory-first-run.md" in stage_two["plan"]
 
     guide = (ROOT / "docs/pi-improvement-loop.md").read_text(encoding="utf-8")

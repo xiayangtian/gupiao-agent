@@ -12,6 +12,8 @@
 
 ## Global Constraints
 
+> **执行状态（2026-10-23）**：run-id `chat-memory-first-20261022` 与用户批准的 retry run-id `chat-memory-first-retry-20261023` 均在第 0 轮以 `pi_error` 停止；两个 branch/worktree/report 均保留，未验证、无代码改动，usage unknown。第一轮根因已修复（Pi 扩展加载期调用 `setActiveTools`）；第二次运行仍未能从 runner 输出确定原因。先补充安全的错误诊断并确认原因；不得覆盖现有产物或再发模型请求，除非用户批准另一个新 run-id。
+
 - 阶段 1 CLI 的安全、隔离、验证及 fake-Pi 回归先全部通过；否则不启动真实 Pi。
 - 最多 5 轮，出现无新问题、不可验证验收、超时、工具错误或一次修复后仍失败时提前停止。
 - Pi 只能通过已审查的 worktree 限定文件工具修改；不开放任意 shell、MCP 或自动扩展。
