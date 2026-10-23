@@ -153,6 +153,31 @@ def test_permission_repair_failure_is_silent(tmp_path, monkeypatch):
     assert store.path.read_bytes() == before
 
 
+@pytest.mark.parametrize("operation", ["clear", "upsert"])
+def test_duplicate_json_fields_reject_entire_decision(tmp_path, operation):
+    store = ChatMemoryStore(tmp_path)
+    create(store)
+    before = store.path.read_bytes()
+    message = "清空全部记忆，以后详细回答"
+    if operation == "clear":
+        response = ('{"relevant_ids":[],"upserts":[],"forget":[],"clear":null,'
+                    '"clear":{"support":"清空全部记忆"}}')
+    else:
+        response = ('{"relevant_ids":[],"forget":[],"clear":null,"upserts":[{'
+                    '"id":null,"category":"interaction_preference",'
+                    '"value":"简短回答","value":"详细回答",'
+                    '"support":"以后详细回答","observed_at":null}]}')
+    calls = []
+
+    def model(*_):
+        calls.append(1)
+        return response
+
+    assert ChatMemoryService(store, model).prepare(message, "other") == ""
+    assert calls == [1]
+    assert store.path.read_bytes() == before
+
+
 def test_concurrently_deleted_id_rejects_entire_decision(tmp_path):
     store = ChatMemoryStore(tmp_path)
     target = create(store)

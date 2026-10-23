@@ -32,6 +32,16 @@ BACKGROUND_NOTICE = (
 )
 
 
+def _unique_json_object(pairs):
+    """Reject ambiguous model output, including duplicate nested fields."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate memory JSON field")
+        result[key] = value
+    return result
+
+
 class ChatMemoryService:
     def __init__(self, store, json_call):
         if not callable(json_call):
@@ -53,7 +63,8 @@ class ChatMemoryService:
                  "existing_memories": snapshot}, ensure_ascii=False,
             )
             response = self._json_call(MEMORY_SYSTEM_PROMPT, user_prompt)
-            payload = json.loads(response) if isinstance(response, str) else response
+            payload = (json.loads(response, object_pairs_hook=_unique_json_object)
+                       if isinstance(response, str) else response)
             decision = validate_memory_decision(
                 payload, message=message, existing_ids=[item["id"] for item in snapshot],
             )
