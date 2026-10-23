@@ -158,6 +158,16 @@ def resolve_prompt_file(repo_root: Path, requested: str) -> Path:
     return resolved
 
 
+def resolve_context_files(repo_root: Path, requested_paths: Sequence[str]) -> tuple[Path, ...]:
+    """Validate context inputs at the CLI root but pass portable relative paths to the target worktree."""
+    root = repo_root.resolve(strict=True)
+    resolved: list[Path] = []
+    for requested in requested_paths:
+        source = resolve_prompt_file(root, requested)
+        resolved.append(source.relative_to(root))
+    return tuple(resolved)
+
+
 def _emit_json(payload: dict, stream) -> None:
     print(json.dumps(payload, ensure_ascii=False, sort_keys=True), file=stream)
 
@@ -318,7 +328,7 @@ def main(argv: Sequence[str] | None = None, *, repo_root: Path | None = None, de
             goal = goal_path.read_text(encoding="utf-8")
         else:
             goal = args.goal
-        context_files = tuple(resolve_prompt_file(root, path) for path in args.context_file)
+        context_files = resolve_context_files(root, args.context_file)
         config = RunConfig(
             goal=goal,
             base_ref=args.base_ref,

@@ -65,7 +65,7 @@ def test_runner_loads_context_files_as_repository_relative_prompt_data(tmp_path)
     context_file.write_text("trusted context content", encoding="utf-8")
     fake_pi = make_fake_pi(tmp_path / "fake", events=valid_submit_round_report())
 
-    run_pi_round(tmp_path, fake_extension(tmp_path), "goal", (context_file,), "", 1, 30, fake_pi)
+    run_pi_round(tmp_path, fake_extension(tmp_path), "goal", (Path("docs/reference.md"),), "", 1, 30, fake_pi)
 
     prompt = fake_pi_recorded_args(tmp_path / "fake")[-1]
     assert "docs/reference.md" in prompt
@@ -103,6 +103,26 @@ def test_runner_rejects_an_arbitrary_extension_path(tmp_path):
 
     with pytest.raises(PiRunnerError, match="invalid"):
         run_pi_round(tmp_path, arbitrary_extension, "goal", (), "", 1, 30, fake_pi)
+
+
+def test_cli_context_paths_are_portable_to_a_separate_target_worktree(tmp_path):
+    from scripts.pi_improvement.cli import resolve_context_files
+
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    (source / "docs").mkdir(parents=True)
+    (target / "docs").mkdir(parents=True)
+    (source / "docs" / "spec.md").write_text("source-only context", encoding="utf-8")
+    (target / "docs" / "spec.md").write_text("committed target context", encoding="utf-8")
+    fake_pi = make_fake_pi(tmp_path / "fake", events=valid_submit_round_report())
+    context_files = resolve_context_files(source, ("docs/spec.md",))
+
+    run_pi_round(target, fake_extension(target), "goal", context_files, "", 1, 30, fake_pi)
+
+    prompt = fake_pi_recorded_args(tmp_path / "fake")[-1]
+    assert "docs/spec.md" in prompt
+    assert "committed target context" in prompt
+    assert "source-only context" not in prompt
 
 
 def test_runner_parses_jsonl_events_without_treating_assistant_text_as_report(tmp_path):

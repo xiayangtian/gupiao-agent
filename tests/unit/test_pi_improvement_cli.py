@@ -182,7 +182,7 @@ def test_cli_passes_goal_and_limit_to_controller_without_live_provider(monkeypat
     assert '"run_id": "test-run-1"' in capsys.readouterr().out
 
 
-def test_cli_resolves_goal_and_context_files_before_dispatch(monkeypatch, tmp_path):
+def test_cli_passes_validated_context_files_relative_to_target_worktree(monkeypatch, tmp_path):
     from scripts.pi_improvement import cli
     from tests.unit.pi_improvement_testkit import success_report
 
@@ -204,7 +204,7 @@ def test_cli_resolves_goal_and_context_files_before_dispatch(monkeypatch, tmp_pa
         repo_root=tmp_path,
     ) == 0
     assert captured["goal"] == "Review the CLI boundary"
-    assert captured["context_files"] == (tmp_path / "context.md", tmp_path / "context.md")
+    assert captured["context_files"] == (Path("context.md"), Path("context.md"))
     assert captured["repo_root"] == tmp_path
 
 
