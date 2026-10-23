@@ -199,6 +199,9 @@ def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented()
     assert "c4c86e2" in stage_two["evidence"]
     assert "143 passed" in stage_two["evidence"]
     assert "30秒硬上限" in stage_two["evidence"]
+    assert "chat-memory-first-complete-20261023" in stage_two["evidence"]
+    assert "agent/pi-improvement-chat-memory-complete-base-20261023" in stage_two["evidence"]
+    assert "最多5轮" in stage_two["evidence"]
     assert "plans/2026-10-22-personal-chat-memory-first-run.md" in stage_two["plan"]
 
     guide = (ROOT / "docs/pi-improvement-loop.md").read_text(encoding="utf-8")
