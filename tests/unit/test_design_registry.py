@@ -191,7 +191,11 @@ def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented()
     assert "chat-memory-first-resume-20261023" in stage_two["evidence"]
     assert "chat-memory-first-continue-20261023" in stage_two["evidence"]
     assert "244989" in stage_two["evidence"]
-    assert "额外真实Pi调用" in stage_two["evidence"]
+    assert "用户于2026-10-23回复“继续”" in stage_two["evidence"]
+    assert "额外1个Pi改进轮次" in stage_two["evidence"]
+    assert "chat-memory-first-edit-20261023" in stage_two["evidence"]
+    assert "agent/pi-improvement-chat-memory-edit-base-20261023" in stage_two["evidence"]
+    assert "preflight尚待" in stage_two["evidence"]
     assert "plans/2026-10-22-personal-chat-memory-first-run.md" in stage_two["plan"]
 
     guide = (ROOT / "docs/pi-improvement-loop.md").read_text(encoding="utf-8")

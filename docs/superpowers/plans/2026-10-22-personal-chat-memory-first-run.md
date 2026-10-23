@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-> **执行状态（2026-10-23）**：前三次run `chat-memory-first-20261022`、`chat-memory-first-retry-20261023`、`chat-memory-first-loop-20261023` 均在第0轮`pi_error`，产物保留。第四次 `chat-memory-first-resume-20261023` 完成4轮/4次调用：前三轮验证17/30/49 passed并提交9bdc9d7、fcf67a1、fd91435；第4轮因`repo_read`缺分段读取而blocked。第五次 `chat-memory-first-continue-20261023` 从含最新main与上述三提交的continuation base运行1轮，`repo_read`已解决，但`repo_edit`因server.py文件244989字节超过24 KiB限制再次`pi_blocked`；无代码改动、无验证。该次Pi usage input 66852/output 2981/cost USD 0.2921412；两个partial run及前三次失败run的branch/worktree/report均保留。Stage1读取修复f5df4a9已合入main 7eeaced；大文件唯一精确编辑修复9559c8b目前在独立分支，host 124 passed、sandbox 34 passed，待合入。总计5个改进轮次预算已用完；即使工具修复合入，也不得再发真实Pi请求，除非用户明确授权额外轮次。保持不自动合并Stage2功能。
+> **执行状态（2026-10-23）**：前三次run `chat-memory-first-20261022`、`chat-memory-first-retry-20261023`、`chat-memory-first-loop-20261023` 均在第0轮`pi_error`，产物保留。第四次 `chat-memory-first-resume-20261023` 完成4轮/4次调用：前三轮验证17/30/49 passed并提交9bdc9d7、fcf67a1、fd91435；第4轮因`repo_read`缺分段读取而blocked。第五次 `chat-memory-first-continue-20261023` 因server.py 244989字节超过旧`repo_edit`限制而blocked，无代码改动/验证；报告、worktree保留。Stage1的分段读取和大文件唯一精确编辑修复f5df4a9/9559c8b已合入main，host 124 passed、sandbox 34 passed。用户于2026-10-23回复“继续”，授权额外**1个**Pi改进轮次。新run-id `chat-memory-first-edit-20261023`；将基于当前main创建fresh base并仅带入前三个已验证记忆提交；no-model preflight待执行，尚未发起本轮模型请求。该授权仅限一次、最多1轮；所有旧branch/worktree/report保留，不自动合并Stage2功能。
 
 - 阶段 1 CLI 的安全、隔离、验证及 fake-Pi 回归先全部通过；否则不启动真实 Pi。
 - 最多 5 轮，出现无新问题、不可验证验收、超时、工具错误或一次修复后仍失败时提前停止。
@@ -34,7 +34,8 @@
 **Interfaces:**
 - 本计划所有相对路径/命令均从阶段 1 worktree `.worktrees/pi-improvement-loop` 执行；该 worktree 是主仓库 `.worktrees/` 的直接子目录。
 - Historical CLI contract (already executed; do not rerun): `python3 -m scripts.pi_improvement.cli --goal '优化智能问答记忆' --context-file docs/superpowers/specs/2026-10-22-personal-chat-memory-design.md --base-ref agent/pi-improvement-chat-memory-continuation-base-20261023 --max-rounds 1 --round-timeout-seconds 1200 --run-id chat-memory-first-continue-20261023`。
-- Latest continuation attempt: branch `agent/pi-improvement-chat-memory-first-continue-20261023`; worktree `.worktrees/pi-improvement-chat-memory-first-continue-20261023`; report `.worktrees/pi-improvement-chat-memory-first-continue-20261023-REPORT.md`; stop reason `pi_blocked`, no diff/test. Its base branch `agent/pi-improvement-chat-memory-continuation-base-20261023` was built from main 7eeaced plus the three verified commits; it does not include the later repo_edit fix f3d11a8 and is retained as historical. If the user approves another round, make a fresh continuation base at current main and cherry-pick only the three verified memory commits. All prior run branches/worktrees/reports remain unchanged; no further model call before explicit approval for extra rounds.
+- Latest completed attempt: branch `agent/pi-improvement-chat-memory-first-continue-20261023`; worktree `.worktrees/pi-improvement-chat-memory-first-continue-20261023`; report `.worktrees/pi-improvement-chat-memory-first-continue-20261023-REPORT.md`; `pi_blocked`, no diff/test. Historical base branch `agent/pi-improvement-chat-memory-continuation-base-20261023` lacks the later repo_edit fix and is not to be reused.
+- Newly authorized attempt: run-id `chat-memory-first-edit-20261023`; target branch/worktree/report `agent/pi-improvement-chat-memory-first-edit-20261023`, `.worktrees/pi-improvement-chat-memory-first-edit-20261023`, `.worktrees/pi-improvement-chat-memory-first-edit-20261023-REPORT.md`. Create fresh base `agent/pi-improvement-chat-memory-edit-base-20261023` from latest main and cherry-pick only `9bdc9d7`, `fcf67a1`, `fd91435`; preflight pending. This single additional run is capped at one improvement round. All previous run artifacts remain untouched.
 
 - [ ] **Step 1: 确认阶段 1 验证证据**
 
@@ -84,9 +85,13 @@ Actual: 控制器返回唯一目标branch/worktree/report上述路径，`stop_re
 
 检查目标worktree状态：分支正确，未提交改动为空；报告保留`pi_blocked`轮次。尚未合并Stage2功能、push、重启服务或清理用户数据。
 
-- [ ] **Step 4: 将最终结果交给用户审查**
+- [ ] **Step 4: 执行用户新授权的唯一额外轮次**
 
-当前停在用户审查点。Stage1 repo_edit加固合入后，如需发起第6个改进轮次，须用户明确批准额外一轮和新的run-id；不自动合并Stage2功能。
+用户已回复“继续”，授权仅限额外1轮。先从最新main创建`agent/pi-improvement-chat-memory-edit-base-20261023`，再按序cherry-pick前三个已验证记忆提交`9bdc9d7`、`fcf67a1`、`fd91435`；不得复用旧continuation base。更新Stage2任务台账后，从阶段1工具worktree执行no-model preflight：
+
+`python3 -m scripts.pi_improvement.cli --preflight --base-ref agent/pi-improvement-chat-memory-edit-base-20261023 --max-rounds 1 --run-id chat-memory-first-edit-20261023`
+
+仅当preflight通过，才运行一次真实Pi：`--goal '在保留前三轮已验证个人记忆基础上，仅完成设计§5尚缺的问答入口接线：每次问答调用记忆服务一次（含无候选），将记忆作为独立于金融证据的背景传给答案生成；服务失败不阻断正常回答，不进入报告或导出。' --context-file docs/superpowers/specs/2026-10-22-personal-chat-memory-design.md --base-ref agent/pi-improvement-chat-memory-edit-base-20261023 --max-rounds 1 --round-timeout-seconds 1200 --run-id chat-memory-first-edit-20261023`。旧run artifacts保持不变；此次轮次结束后停止，交由用户审查，不自动合并Stage2功能。
 
 ## 停止条件
 
