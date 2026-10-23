@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-> **执行状态（2026-10-23）**：前三次 run-id `chat-memory-first-20261022`、`chat-memory-first-retry-20261023`、`chat-memory-first-loop-20261023` 均在第0轮以`pi_error`停止；其分支/worktree/report原样保留。第四次 `chat-memory-first-resume-20261023` 成功进入Pi并完成4轮/4次调用：前三轮离线验证分别17/30/49 passed并提交9bdc9d7、fcf67a1、fd91435；第4轮因`repo_read`仅支持≤24576字节且无分段读取而`pi_blocked`，未改文件/未验证。usage合计input 114878、output 12071、USD 0.3988628；该branch/worktree/report保留。context绝对路径根因已由a4519cc合入main 94c2b3a修复。为排除新瓶颈，Stage1正在增加有界`repo_read(start_line,max_lines)`分块读取。工具修复合入并验证后，以最新main为基线创建continuation base，带入前三个已验证记忆提交；再用唯一run-id `chat-memory-first-continue-20261023`、`--max-rounds 1`继续，确保总改进轮次不超过5，保留所有旧产物且不自动合并Stage2功能。
+> **执行状态（2026-10-23）**：前三次run `chat-memory-first-20261022`、`chat-memory-first-retry-20261023`、`chat-memory-first-loop-20261023` 均在第0轮`pi_error`，产物保留。第四次 `chat-memory-first-resume-20261023` 完成4轮/4次调用：前三轮验证17/30/49 passed并提交9bdc9d7、fcf67a1、fd91435；第4轮因`repo_read`缺分段读取而blocked。第五次 `chat-memory-first-continue-20261023` 从含最新main与上述三提交的continuation base运行1轮，`repo_read`已解决，但`repo_edit`因server.py文件244989字节超过24 KiB限制再次`pi_blocked`；无代码改动、无验证。该次Pi usage input 66852/output 2981/cost USD 0.2921412；两个partial run及前三次失败run的branch/worktree/report均保留。Stage1读取修复f5df4a9已合入main 7eeaced；大文件唯一精确编辑修复9559c8b目前在独立分支，host 124 passed、sandbox 34 passed，待合入。总计5个改进轮次预算已用完；即使工具修复合入，也不得再发真实Pi请求，除非用户明确授权额外轮次。保持不自动合并Stage2功能。
 
 - 阶段 1 CLI 的安全、隔离、验证及 fake-Pi 回归先全部通过；否则不启动真实 Pi。
 - 最多 5 轮，出现无新问题、不可验证验收、超时、工具错误或一次修复后仍失败时提前停止。
@@ -34,16 +34,16 @@
 **Interfaces:**
 - 本计划所有相对路径/命令均从阶段 1 worktree `.worktrees/pi-improvement-loop` 执行；该 worktree 是主仓库 `.worktrees/` 的直接子目录。
 - CLI contract: `python3 -m scripts.pi_improvement.cli --goal '优化智能问答记忆' --context-file docs/superpowers/specs/2026-10-22-personal-chat-memory-design.md --base-ref agent/pi-improvement-chat-memory-continuation-base-20261023 --max-rounds 1 --round-timeout-seconds 1200 --run-id chat-memory-first-continue-20261023`。
-- Existing partial branch/worktree/report: `agent/pi-improvement-chat-memory-first-resume-20261023`；`.worktrees/pi-improvement-chat-memory-first-resume-20261023`；`.worktrees/pi-improvement-chat-memory-first-resume-20261023-REPORT.md`。全部保留。Stage1 bounded-read fix 合入后，从最新main创建base branch `agent/pi-improvement-chat-memory-continuation-base-20261023`，仅带入已验证的三个记忆提交`9bdc9d7`、`fcf67a1`、`fd91435`；再运行唯一run-id `chat-memory-first-continue-20261023`，只剩1个改进轮次。
+- Latest continuation attempt: branch `agent/pi-improvement-chat-memory-first-continue-20261023`; worktree `.worktrees/pi-improvement-chat-memory-first-continue-20261023`; report `.worktrees/pi-improvement-chat-memory-first-continue-20261023-REPORT.md`; stop reason `pi_blocked`, no diff/test. The base branch `agent/pi-improvement-chat-memory-continuation-base-20261023` contains latest main plus the three verified commits. All prior run branches/worktrees/reports remain unchanged; no further model call before explicit approval for extra rounds.
 
 - [ ] **Step 1: 确认阶段 1 验证证据**
 
 读取阶段 1 实施分支的测试报告，确认 loop/path guard/worktree/timeout/sandbox/停止条件测试均通过；若有未解决失败、报告缺失或测试依赖真实 Provider，停止，不得调用真实 Pi。
 
-- [ ] **Step 2: 验证基线与隔离工具**
+- [x] **Step 2: 验证基线与隔离工具**
 
 Run: `python3 -m scripts.pi_improvement.cli --preflight --base-ref agent/pi-improvement-chat-memory-continuation-base-20261023 --max-rounds 1 --run-id chat-memory-first-continue-20261023`
-Expected: 检查本机 `pi` CLI、macOS沙箱、continuation base committed ref、目标路径/分支唯一性及离线验证配置；确认基线含最新main的Pi工具修复与前三个验证提交。预检查不创建worktree、不发模型请求；其他前置条件未通过即停止。
+Expected/result: preflight `ok=true`; target branch/worktree/report conflict-free, required CLI/sandbox/toolchain checks passed, no model request.
 
 - [ ] **Step 3: 核对命令参数说明**
 
@@ -61,9 +61,9 @@ Expected: 显示 `--goal`、`--context-file`、`--base-ref`、`--max-rounds`、`
 - Goal text: `仅实现已批准设计规格 §5 定义的个人智能问答记忆能力。每轮先指出一个新问题并给出可验证验收，再实施；只改阶段 2 记忆功能，不重写 Pi 闭环，不恢复旧研究记忆，不触碰自动报告/导出。`
 - Context file: approved design spec; controller passes its contents in the prompt without copying into target worktree.
 
-- [ ] **Step 1: 由用户显式触发真实 Pi run**
+- [x] **Step 1: 在用户授权下启动真实 Pi run**
 
-在阶段 1 工具实现 worktree 根目录运行。真实 Pi 启动前，把设计台账阶段 2 状态更新为 `实施中` 并记录 run id/worktree，同时更新全局任务台账；只有通过预检查后才更新：
+用户已授权自主排障与继续；启动前更新Stage2全局任务台账。以下run已执行并保留：
 
 ```bash
 python3 -m scripts.pi_improvement.cli \
@@ -74,20 +74,19 @@ python3 -m scripts.pi_improvement.cli \
   --run-id chat-memory-first-continue-20261023
 ```
 
-Expected: 控制器打印唯一run id、目标分支/worktree与报告路径；具体值为`agent/pi-improvement-chat-memory-first-continue-20261023`、`.worktrees/pi-improvement-chat-memory-first-continue-20261023`与`.worktrees/pi-improvement-chat-memory-first-continue-20261023-REPORT.md`。基线须含最新main上的有界repo_read及前三个已验证记忆提交；不得复制主工作区未跟踪数据。
+Actual: 控制器返回唯一目标branch/worktree/report上述路径，`stop_reason=pi_blocked`、1轮、0提交。base包含main上的有界repo_read及前三个已验证记忆提交；未复制主工作区用户数据。
 
-- [ ] **Step 2: 观察有限轮次状态，不介入代码修改**
+- [x] **Step 2: 观察有限轮次状态，不介入代码修改**
 
-每轮检查结构化报告、diff 安全检查和离线验证结果。成功轮由控制器独立提交；`no_issue`、超时、无效工具协议、安全边界失败或修复失败时停止。不得为了凑足五轮而制造问题，不得手动编辑目标 worktree 来替 Pi 修复。
+报告显示入口接线未实施：`repo_edit`拒绝约245 KB的`webapp/server.py`，超过24 KiB编辑限制。Pi未绕过工具边界；临时修改已还原；没有文件修改、验证或提交。usage：input 66852、output 2981、USD 0.2921412。
 
-- [ ] **Step 3: 停止后核验交付边界**
+- [x] **Step 3: 停止后核验交付边界**
 
-Run: `git -C "$(git rev-parse --show-toplevel)/../../.worktrees/pi-improvement-chat-memory-first-continue-20261023" status --short --branch`
-Expected: 分支是`agent/pi-improvement-chat-memory-first-continue-20261023`；基线保留前三个验证提交，新增改进轮必须通过固定sandbox验证。失败轮delta保留；报告包含目标、验证、提交、停止原因及usage；不合并、不push、不重启、不清理用户数据。
+检查目标worktree状态：分支正确，未提交改动为空；报告保留`pi_blocked`轮次。尚未合并Stage2功能、push、重启服务或清理用户数据。
 
 - [ ] **Step 4: 将最终结果交给用户审查**
 
-输出目标分支、worktree 路径、报告路径、通过/失败轮数、聚焦验证证据及未解决事项。停在审查点，不自动合并，不运行额外轮次，等待用户明确决定下一步。
+当前停在用户审查点。Stage1 repo_edit加固合入后，如需发起第6个改进轮次，须用户明确批准额外一轮和新的run-id；不自动合并Stage2功能。
 
 ## 停止条件
 

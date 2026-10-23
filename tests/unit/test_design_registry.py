@@ -170,8 +170,9 @@ def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented()
     assert "a4519cc" in stage_one["evidence"]
     assert "f5df4a9" in stage_one["evidence"]
     assert "max_lines" in stage_one["evidence"]
-    assert "121 passed" in stage_one["evidence"]
-    assert "31 passed" in stage_one["evidence"]
+    assert "320 KiB" in stage_one["evidence"]
+    assert "124 passed" in stage_one["evidence"]
+    assert "34 passed" in stage_one["evidence"]
     assert "plans/2026-10-22-pi-improvement-loop.md" in stage_one["plan"]
     assert stage_two["status"] == "实施中"
     assert stage_two["executability"] == "—"
@@ -189,10 +190,12 @@ def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented()
     assert "chat-memory-first-loop-20261023" in stage_two["evidence"]
     assert "chat-memory-first-resume-20261023" in stage_two["evidence"]
     assert "chat-memory-first-continue-20261023" in stage_two["evidence"]
+    assert "244989" in stage_two["evidence"]
+    assert "额外真实Pi调用" in stage_two["evidence"]
     assert "plans/2026-10-22-personal-chat-memory-first-run.md" in stage_two["plan"]
 
     guide = (ROOT / "docs/pi-improvement-loop.md").read_text(encoding="utf-8")
-    for requirement in ("--preflight", "模型 API 调用与费用", "不会自动合并", "恶意代码", "阶段 2", "start_line", "max_lines", "24 KiB"):
+    for requirement in ("--preflight", "模型 API 调用与费用", "不会自动合并", "恶意代码", "阶段 2", "start_line", "max_lines", "24 KiB", "320 KiB"):
         assert requirement in guide
     assert "personal-chat-memory-first-run.md" not in guide
 
