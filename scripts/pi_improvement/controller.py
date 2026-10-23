@@ -8,13 +8,14 @@ from typing import Callable, Sequence
 from .models import (
     MAX_ROUNDS,
     RUN_ID_PATTERN,
+    PiFailureDiagnostic,
     RoundReport,
     RunConfig,
     RunReport,
     UsageRecord,
     ValidationResult,
 )
-from .pi_runner import PiRunnerTimeout
+from .pi_runner import PiRunnerError, PiRunnerTimeout
 from .reporting import redact_sensitive_text, render_report, write_report
 from .validation import validate_test_paths
 from .worktree import assert_worktree_isolated, validate_changed_paths
@@ -78,7 +79,7 @@ def _invoke_pi(
     previous_result: str,
     round_number: int,
     pi_executable: Path,
-) -> tuple[RoundReport | None, str | None]:
+) -> tuple[RoundReport | None, str | None, PiFailureDiagnostic | None]:
     try:
         result = dependencies.run_pi_round(
             worktree,
@@ -90,14 +91,20 @@ def _invoke_pi(
             config.round_timeout_seconds,
             pi_executable,
         )
-    except PiRunnerTimeout:
-        return None, "pi_timeout"
-    except Exception:
-        return None, "pi_error"
+    except PiRunnerTimeout as exc:
+        diagnostic = exc.diagnostic or PiFailureDiagnostic(round_number, "pi_timeout", None, None, False)
+        return None, "pi_timeout", diagnostic
+    except Exception as exc:
+        diagnostic = getattr(exc, "diagnostic", None)
+        if not isinstance(diagnostic, PiFailureDiagnostic):
+            category = "runner_error" if isinstance(exc, PiRunnerError) else "unknown"
+            diagnostic = PiFailureDiagnostic(round_number, category, None, None, False)
+        return None, "pi_error", diagnostic
     try:
-        return _validate_round_report(result), None
+        return _validate_round_report(result), None, None
     except (TypeError, ValueError):
-        return None, "invalid_report"
+        diagnostic = PiFailureDiagnostic(round_number, "invalid_report", None, None, False)
+        return None, "invalid_report", diagnostic
 
 
 def _validate_result_shape(result: object) -> ValidationResult:
@@ -172,6 +179,7 @@ def _finish(
     round_changes: list[tuple[str, ...]],
     pi_usage: list[UsageRecord],
     validation_results: list[ValidationResult],
+    pi_failures: list[PiFailureDiagnostic],
 ) -> RunReport:
     report_path = worktree.parent / f"{worktree.name}-REPORT.md"
     pending_paths = _pending_paths(worktree)
@@ -188,6 +196,7 @@ def _finish(
         round_changes=tuple(round_changes),
         pi_usage=tuple(pi_usage),
         uncommitted_paths=uncommitted_paths,
+        pi_failures=tuple(pi_failures),
     )
     write_report(worktree, report_path, render_report(report, validation_results))
     return report
@@ -237,6 +246,7 @@ def run_improvement_loop(config: RunConfig, repo_root: Path, dependencies: LoopD
     round_changes: list[tuple[str, ...]] = []
     pi_usage: list[UsageRecord] = []
     validation_results: list[ValidationResult] = []
+    pi_failures: list[PiFailureDiagnostic] = []
 
     def record_round(report: RoundReport, paths: Sequence[str]) -> None:
         rounds.append(report)
@@ -246,11 +256,13 @@ def run_improvement_loop(config: RunConfig, repo_root: Path, dependencies: LoopD
     stop_reason = "max_rounds"
 
     for round_number in range(1, config.max_rounds + 1):
-        first_report, invoke_error = _invoke_pi(
+        first_report, invoke_error, invoke_diagnostic = _invoke_pi(
             dependencies, worktree, extension, config, previous_result, round_number, pi_executable
         )
+        if invoke_diagnostic is not None:
+            pi_failures.append(invoke_diagnostic)
         if first_report is None:
-            pi_usage.append(UsageRecord(None, None, None, "unknown"))
+            pi_usage.append(invoke_diagnostic.usage if invoke_diagnostic is not None else UsageRecord(None, None, None, "unknown"))
         else:
             pi_usage.append(first_report.usage)
         if invoke_error:
@@ -316,11 +328,13 @@ def run_improvement_loop(config: RunConfig, repo_root: Path, dependencies: LoopD
             break
 
         retry_context = _retry_context(first_report, initial_validation)
-        retry_report, retry_error = _invoke_pi(
+        retry_report, retry_error, retry_diagnostic = _invoke_pi(
             dependencies, worktree, extension, config, retry_context, round_number, pi_executable
         )
+        if retry_diagnostic is not None:
+            pi_failures.append(retry_diagnostic)
         if retry_report is None:
-            pi_usage.append(UsageRecord(None, None, None, "unknown"))
+            pi_usage.append(retry_diagnostic.usage if retry_diagnostic is not None else UsageRecord(None, None, None, "unknown"))
         else:
             pi_usage.append(retry_report.usage)
         if retry_error:
@@ -391,4 +405,5 @@ def run_improvement_loop(config: RunConfig, repo_root: Path, dependencies: LoopD
         round_changes,
         pi_usage,
         validation_results,
+        pi_failures,
     )

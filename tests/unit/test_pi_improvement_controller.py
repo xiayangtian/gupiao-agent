@@ -2,7 +2,7 @@ from dataclasses import replace
 import pytest
 
 from scripts.pi_improvement.controller import LoopDependencies, run_improvement_loop
-from scripts.pi_improvement.models import ValidationResult
+from scripts.pi_improvement.models import PiFailureDiagnostic, UsageRecord, ValidationResult
 from scripts.pi_improvement.pi_runner import PiRunnerError, PiRunnerTimeout
 from scripts.pi_improvement.reporting import render_report
 from tests.unit.pi_improvement_testkit import (
@@ -251,6 +251,41 @@ def test_controller_stops_on_pi_protocol_error_and_preserves_report(tmp_path):
     assert report.rounds == ()
     assert report.report_path.is_file()
     assert dependencies.worktree.is_dir()
+
+
+def test_pi_failure_diagnostic_rejects_untrusted_categories():
+    with pytest.raises(ValueError, match="allowlisted"):
+        PiFailureDiagnostic(1, "raw-provider-error", None, 1, True)
+
+
+def test_controller_includes_only_allowlisted_pi_failure_diagnostic_in_report(tmp_path):
+    repo, dependencies = make_fake_dependencies(tmp_path, [], [])
+    diagnostic = PiFailureDiagnostic(
+        round_number=1,
+        category="provider_authentication",
+        stop_reason="error",
+        exit_code=1,
+        stderr_present=True,
+        usage=UsageRecord(11, 3, 0.01, "reported"),
+    )
+
+    def fail_with_safe_diagnostic(*args):
+        raise PiRunnerError("provider failure", diagnostic=diagnostic)
+
+    dependencies.run_pi_round = fail_with_safe_diagnostic
+    report = run_improvement_loop(config(max_rounds=1), repo, dependencies)
+
+    assert report.stop_reason == "pi_error"
+    assert report.pi_failures == (diagnostic,)
+    assert report.pi_usage == (diagnostic.usage,)
+    report_text = report.report_path.read_text(encoding="utf-8")
+    assert "provider_authentication" in report_text
+    assert "stop_reason=error" in report_text
+    assert "stderr_present=yes" in report_text
+    assert "input tokens=11" in report_text
+    assert "cost USD=0.01" in report_text
+    assert "Authentication failed" not in report_text
+    assert "provider failure" not in report_text
 
 
 def test_controller_does_not_overwrite_an_existing_sidecar_report(tmp_path):

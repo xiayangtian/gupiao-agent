@@ -183,6 +183,61 @@ def test_runner_rejects_nonzero_exit_without_terminal_report(tmp_path):
         run_pi_round(tmp_path, fake_extension(tmp_path), "goal", (), "", 1, 30, fake_pi)
 
 
+def test_runner_classifies_provider_error_without_retaining_raw_text(tmp_path):
+    error_message = "Authentication failed for OPENAI_API_KEY=sk-test-secret"
+    fake_pi = make_fake_pi(
+        tmp_path,
+        events=[{
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "stopReason": "error",
+                "errorMessage": error_message,
+                "content": [],
+                "usage": {"input": 17, "output": 3, "cost": {"total": 0.001}},
+            },
+        }],
+        exit_code=1,
+        stderr_text=error_message,
+    )
+
+    with pytest.raises(PiRunnerError) as raised:
+        run_pi_round(tmp_path, fake_extension(tmp_path), "goal", (), "", 1, 30, fake_pi)
+
+    diagnostic = getattr(raised.value, "diagnostic", None)
+    assert diagnostic is not None
+    assert diagnostic.round_number == 1
+    assert diagnostic.category == "provider_authentication"
+    assert diagnostic.stop_reason == "error"
+    assert diagnostic.exit_code == 1
+    assert diagnostic.stderr_present is True
+    assert diagnostic.usage.status == "reported"
+    assert diagnostic.usage.input_tokens == 17
+    assert diagnostic.usage.output_tokens == 3
+    assert diagnostic.usage.cost_usd == 0.001
+    assert "sk-test-secret" not in str(raised.value)
+    assert "sk-test-secret" not in repr(diagnostic)
+
+
+def test_runner_classifies_stderr_only_failures_without_retaining_text(tmp_path):
+    fake_pi = make_fake_pi(
+        tmp_path,
+        events=[],
+        exit_code=1,
+        stderr_text="HTTP 429 rate limit; sk-test-secret",
+    )
+
+    with pytest.raises(PiRunnerError) as raised:
+        run_pi_round(tmp_path, fake_extension(tmp_path), "goal", (), "", 1, 30, fake_pi)
+
+    diagnostic = raised.value.diagnostic
+    assert diagnostic.category == "provider_rate_limit"
+    assert diagnostic.stop_reason is None
+    assert diagnostic.stderr_present is True
+    assert "sk-test-secret" not in str(raised.value)
+    assert "sk-test-secret" not in repr(diagnostic)
+
+
 def test_runner_stops_the_process_after_successful_terminal_report(tmp_path):
     fake_pi = make_fake_pi(tmp_path, events=valid_submit_round_report(), sleep_seconds=5)
     started = time.monotonic()

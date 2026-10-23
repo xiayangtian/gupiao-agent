@@ -1,6 +1,6 @@
 """Immutable value objects shared by the improvement-loop controller."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from pathlib import Path
 import re
@@ -61,6 +61,54 @@ class UsageRecord:
 
 
 @dataclass(frozen=True)
+class PiFailureDiagnostic:
+    round_number: int
+    category: Literal[
+        "provider_authentication",
+        "provider_quota",
+        "provider_rate_limit",
+        "model_unavailable",
+        "network_error",
+        "extension_error",
+        "provider_error",
+        "pi_cli_exit",
+        "pi_aborted",
+        "pi_timeout",
+        "protocol_error",
+        "runner_error",
+        "invalid_report",
+        "unknown",
+    ]
+    stop_reason: Literal["pending", "stop", "length", "toolUse", "error", "aborted", "deferred"] | None
+    exit_code: int | None
+    stderr_present: bool
+    usage: UsageRecord = field(default_factory=lambda: UsageRecord(None, None, None, "unknown"))
+
+    def __post_init__(self) -> None:
+        if isinstance(self.round_number, bool) or not isinstance(self.round_number, int) or not 1 <= self.round_number <= MAX_ROUNDS:
+            raise ValueError("round_number must be between 1 and MAX_ROUNDS")
+        if not isinstance(self.category, str) or self.category not in {
+            "provider_authentication", "provider_quota", "provider_rate_limit", "model_unavailable",
+            "network_error", "extension_error", "provider_error", "pi_cli_exit", "pi_aborted",
+            "pi_timeout", "protocol_error", "runner_error", "invalid_report", "unknown",
+        }:
+            raise ValueError("category is not an allowlisted Pi failure category")
+        if self.stop_reason is not None and (
+            not isinstance(self.stop_reason, str)
+            or self.stop_reason not in {"pending", "stop", "length", "toolUse", "error", "aborted", "deferred"}
+        ):
+            raise ValueError("stop_reason is not an allowlisted Pi stop reason")
+        if self.exit_code is not None and (
+            isinstance(self.exit_code, bool) or not isinstance(self.exit_code, int) or not -255 <= self.exit_code <= 255
+        ):
+            raise ValueError("exit_code must be a bounded integer or None")
+        if not isinstance(self.stderr_present, bool):
+            raise ValueError("stderr_present must be a bool")
+        if not isinstance(self.usage, UsageRecord):
+            raise ValueError("usage must be a UsageRecord")
+
+
+@dataclass(frozen=True)
 class RoundReport:
     status: Literal["improved", "no_issue", "blocked"]
     title: str
@@ -92,3 +140,4 @@ class RunReport:
     round_changes: tuple[tuple[str, ...], ...] = ()
     pi_usage: tuple[UsageRecord, ...] = ()
     uncommitted_paths: tuple[str, ...] | None = None
+    pi_failures: tuple[PiFailureDiagnostic, ...] = ()

@@ -53,6 +53,7 @@ def make_fake_pi(
     events: list[dict],
     exit_code: int = 0,
     sleep_seconds: float = 0,
+    stderr_text: str = "",
 ) -> Path:
     tmp_path.mkdir(parents=True, exist_ok=True)
     args_path = tmp_path / "fake-pi-argv.json"
@@ -67,12 +68,16 @@ def make_fake_pi(
         f"env_path = {str(env_path)!r}\n"
         f"sleep_seconds = {sleep_seconds!r}\n"
         f"exit_code = {exit_code!r}\n"
+        f"stderr_text = {stderr_text!r}\n"
         "with open(args_path, 'w', encoding='utf-8') as stream:\n"
         "    json.dump(sys.argv[1:], stream)\n"
         "with open(env_path, 'w', encoding='utf-8') as stream:\n"
         "    json.dump({key: os.environ.get(key) for key in ('PI_IMPROVEMENT_ROOT', 'PI_IMPROVEMENT_ROUND', 'PI_IMPROVEMENT_PYTHON', 'PI_IMPROVEMENT_GIT', 'PI_IMPROVEMENT_VALIDATION_SCRIPT', 'PI_SKIP_VERSION_CHECK', 'NODE_OPTIONS', 'NODE_PATH', 'OPENAI_API_KEY')}, stream)\n"
         "for event in events:\n"
         "    print(json.dumps(event, ensure_ascii=False, separators=(',', ':')), flush=True)\n"
+        "if stderr_text:\n"
+        "    sys.stderr.write(stderr_text)\n"
+        "    sys.stderr.flush()\n"
         "if sleep_seconds:\n"
         "    time.sleep(sleep_seconds)\n"
         "sys.exit(exit_code)\n",

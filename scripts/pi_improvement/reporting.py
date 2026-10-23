@@ -7,7 +7,7 @@ import re
 import tempfile
 from typing import Sequence
 
-from .models import RunReport, ValidationResult
+from .models import PiFailureDiagnostic, RunReport, ValidationResult
 
 _SECRET_PATTERNS = (
     re.compile(r"(?i)[\"'][A-Z0-9_]*(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD)[\"']\s*:\s*[\"'][^\"']*[\"']"),
@@ -36,6 +36,8 @@ def render_report(report: RunReport, validation_results: Sequence[ValidationResu
         raise TypeError("report must be a RunReport")
     if any(not isinstance(result, ValidationResult) for result in validation_results):
         raise TypeError("validation_results must contain ValidationResult values")
+    if not isinstance(report.pi_failures, tuple) or any(not isinstance(item, PiFailureDiagnostic) for item in report.pi_failures):
+        raise TypeError("report.pi_failures must contain PiFailureDiagnostic values")
 
     lines = [
         "# Pi Improvement Run Report",
@@ -114,6 +116,20 @@ def render_report(report: RunReport, validation_results: Sequence[ValidationResu
             )
         else:
             lines.append(f"- Call {index}: unknown")
+
+    lines.extend(["", "## Pi failure diagnostics"])
+    if report.pi_failures:
+        for failure in report.pi_failures:
+            stop_reason = failure.stop_reason if failure.stop_reason is not None else "unknown"
+            exit_code = failure.exit_code if failure.exit_code is not None else "unknown"
+            stderr_present = "yes" if failure.stderr_present else "no"
+            lines.append(
+                f"- Round {failure.round_number}: category={failure.category}, "
+                f"stop_reason={stop_reason}, exit_code={exit_code}, "
+                f"stderr_present={stderr_present}. Raw CLI/provider error text is intentionally not retained."
+            )
+    else:
+        lines.append("None.")
 
     lines.extend(["", "## Validation attempts"])
     if not validation_results:
