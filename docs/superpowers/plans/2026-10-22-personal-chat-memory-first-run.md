@@ -95,11 +95,11 @@ Actual: 控制器返回唯一目标branch/worktree/report上述路径，`stop_re
 
 Pi达到五轮上限而未返回`no_issue`；人工审查发现设计验收第3项“删除聊天记录不删除独立记忆”缺少直接集成回归，补充测试提交34602a4。最终host与OS sandbox聚焦测试同为175 passed，`git diff --check`通过。源码检索确认记忆服务只在智能问答流调用，不接入报告/导出。结合实现、测试及spec逐项核验，当前未发现其他实现阻塞；不能据离线测试声称真实模型语义准确率、provider隐私/实际成本或线上效果已验证。新branch/worktree/report保留供人工审查；未合并、push或重启服务，旧run artifacts保持完整。
 
-- [ ] **Step 6: 修复真实模型漏召回的全局回答偏好**
+- [x] **Step 6: 修复真实模型漏召回的全局回答偏好**
 
 合成数据真实Provider评估（model `deepseek-flash`）显示20个唯一场景中19个符合预期（95%），安全负例无误保存/误删；定向确认“忘记持仓”正确，但“解释市盈率”没有召回已存的`interaction_preference`，未达到预期。用户授权问题出现时可继续循环。不要修改已完成run `chat-memory-first-complete-20261023`；从其已验证交付HEAD创建独立base `agent/pi-improvement-chat-memory-recall-base-20261023`，旧run artifacts完整保留。
 
-目标run `chat-memory-recall-fix-20261023`，branch/worktree/report分别为`agent/pi-improvement-chat-memory-recall-20261023`、`.worktrees/pi-improvement-chat-memory-recall-20261023`、`.worktrees/pi-improvement-chat-memory-recall-20261023-REPORT.md`。最多5个Pi改进轮；重点让稳定回答风格偏好在答案生成请求中稳定召回，同时保持持仓等事实背景仅相关时选择，不改变证据/核验契约。先通过no-model preflight；Pi迭代仅在OS sandbox运行stub测试、不调用应用Provider。代码变更验证通过后，用最多4个合成数据定向Provider情境复测（普遍风格偏好、显式当轮覆写、无关持仓不召回、负例不新增记忆），只有全通过才报告效果已修复；所有请求使用临时存储，不启动服务、不用真实个人数据。真实Provider复测计入调用总量并记录可获取usage/成本；如未通过，报告差异与限制，不掩盖失败。
+目标run `chat-memory-recall-fix-20261023`，branch/worktree/report分别为`agent/pi-improvement-chat-memory-recall-fix-20261023`、`.worktrees/pi-improvement-chat-memory-recall-fix-20261023`、`.worktrees/pi-improvement-chat-memory-recall-fix-20261023-REPORT.md`。最多5个Pi改进轮；重点让稳定回答风格偏好在答案生成请求中稳定召回，同时保持持仓等事实背景仅相关时选择，不改变证据/核验契约。先通过no-model preflight；Pi迭代仅在OS sandbox运行stub测试、不调用应用Provider。代码变更验证通过后，用最多4个合成数据定向Provider情境复测（普遍风格偏好、显式当轮覆写、无关持仓不召回、负例不新增记忆），只有全通过才报告效果已修复；所有请求使用临时存储，不启动服务、不用真实个人数据。真实Provider复测计入调用总量并记录可获取usage/成本；如未通过，报告差异与限制，不掩盖失败。
 
 ### 召回修复 run 第 1 轮（2026-10-23）
 
@@ -108,6 +108,13 @@ Pi达到五轮上限而未返回`no_issue`；人工审查发现设计验收第3�
 - 最小实现：仅细化 `webapp/chat_memory_service.py` 的记忆模型提示；稳定交互偏好跨主题相关，当轮覆写不隐式更新长期偏好，纯管理不召回回答偏好；投资背景及持仓仍按问题相关性选择。未增加服务端全量召回或改变 schema、预算、证据、Scope、AnswerRun、fail-open 及报告/导出入口。
 - `run_validation` OS sandbox 离线验证：新回归、memory/service/store/wiring、RAG QA、context budget、AI client 共 166 passed；独立复核后另跑新回归、verifier、scope、execution、context budget 共 86 passed。两次 git diff --check 均通过；仅 stub/fixtures，无真实 Provider、网络或服务启动。
 - 限制：新增回归验证提示契约及固定语义决策回放，不证明模型语义准确率或真实答案质量。真实 Provider 效果仍待授权流程复测；本轮通过后由控制器继续后续独立复核，不宣称最终效果验收完成。
+
+### 召回修复 run 结束及真实效果复核（2026-10-23）
+
+- Pi run `chat-memory-recall-fix-20261023` 共2轮，`stop_reason=no_issue`，提交153c7d0；Pi usage input 89027/output 3821/cost USD 0.2785872。报告 `.worktrees/pi-improvement-chat-memory-recall-fix-20261023-REPORT.md` 保留。
+- 相关离线验证在宿主与OS sandbox均256 passed；`git diff --check`通过。仅修改模型提示契约，不添加全量召回兜底。3条依赖告警为既有弃用警告。
+- 真实应用Provider `deepseek-flash` 使用合成记忆和临时存储做4次定向复测，4/4通过：跨主题简洁偏好成功召回；当轮要求详细回答时未召回冲突偏好且不更新长期记忆；解释市盈率未召回无关持仓；股票问题未新增记忆。usage input 2951/output 101，API未返回完整USD成本。
+- 综合初始20个唯一情境和修复后复测：修复前经评测器ID映射复核为19/20（95%），关键误保存/误删负例全过；修复后4个相关情境全部通过。该评估只检查记忆管理决策与背景选择，未实际生成成对的个性化/基线答案，因此不证明用户可见回答质量提升或准确率。未调用真实个人数据，不启动服务，不合并、不push、不重启；隔离分支/worktree/report保留供审查。
 
 ## 停止条件
 
