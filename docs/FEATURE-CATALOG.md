@@ -23,6 +23,7 @@
 | [行情与 MCP 基本面](#market-mcp) | 实时行情、K 线、基本面/MCP 工具与 A 股日/周复盘 | `financial_report_fetcher/market/tencent.py`、`financial_report_fetcher/market/mcp_client.py`、`financial_report_fetcher/rag/mcp_tools.py`、`webapp/execution_executor.py`、`webapp/mcp_guard.py` | `test_market_*.py`、`test_mcp_*.py`、`test_execution_*recap.py` | `61135a2`：受控 A 股复盘市场概览 |
 | [投资资讯](#investment-news) | 本地市场与最多 20 只共享自选股资讯、原文回链、定时任务窗口自动刷新、分组筛选/排序（市场资讯无个股筛选；自选股资讯限已添加股票）、按日回看的 AI 综述、自选股资讯卡片突出展示关联股票名称 | `webapp/investment_news_store.py`、`investment_news_sources.py`、`investment_news.py`、`investment_news_scheduler.py`、`webapp/server.py`、`webapp/static/investment_news_polling.js`、`webapp/static/investment_news.js` | `test_investment_news_*.py`、`test_investment_news_polling_js.py`、`test_server_api.py`、`test_investment_news_status_ui.py`、browser QA fixture `investment_news_test_app.py` | `c1899a4`：定时运行按时窗轮询并自动刷新，修正筛选/排序布局；`956728a`：综述日期入口置顶、分开市场/自选股快捷日期，并服务端限制自选股要点引用范围；`21b3d2a`：采集后定位最新资讯日、自选股日期区间与历史综述回看；`53fc9e5`：突出显示最近成功运行时间并自动隐藏终态提示；`7df28fa`：单机投资资讯与独立综述流程；`ec9e7bd`：投资资讯分页导航、综述运行状态持久化和失败提示优化、自选股资讯卡片展示关联股票名称。相关单测/API 共 211 passed，资讯与聊天目标浏览器回归 21 passed |
 | [任务与运行可靠性](#runtime) | 分析任务后台执行、取消、恢复和 SSE/轮询 | `webapp/tasks.py`、`task_store.py`、`server.py` | `test_tasks.py`、`test_server_api.py` | 见设计台账登记证据 |
+| [本机 Pi 代码改进闭环](#pi-improvement-loop) | 开发者显式启动本机 Pi，在隔离 worktree 内最多 5 轮改进并逐轮离线验证；不参与在线应用请求，不自动合并/推送/重启 | `scripts/pi_improvement/cli.py`、`controller.py`、`pi_runner.py`、`pi_tools_core.mjs`、`validation.py`、`worktree.py`、`reporting.py` | `tests/unit/test_pi_improvement_cli.py`、`test_pi_improvement_controller.py`、`test_pi_improvement_validation.py`、`test_pi_improvement_worktree.py` | `3a52df1`：阶段 1 CLI、有界控制器、固定工具边界与 fail-closed sandbox 验证已快进合入；宿主聚焦回归 108 passed，clean-worktree sandbox 回归 106 passed / 2 skipped；无真实 Pi/Provider 请求 |
 
 ---
 
@@ -207,6 +208,22 @@
 - `472bb8b`：将“自选股关联”和当前关联股票名移到资讯卡片元信息下方，以独立、可换行的标签突出显示；去掉重复的“自选股关联”分类标签，未映射到自选股时保留代码回退。浏览器回归 12 passed；desktop/tablet/mobile Browser QA 无 console/page errors，已检查到的网络请求均成功。
 - `8e142d3`：综述状态改为反映是否已为目标日期生成；有综述即显示“已生成”，今日无综述时显示“今日待生成”，后续新增资讯不再触发“输入已变化”状态；移除摘要读取 API 中基于资讯指纹变化的过期标志字段。
 - `d542e13`：定时综述成功后切换日期的提示复用 5 秒终态提示自动清除逻辑；运行中状态和失败提示逻辑不变。
+
+<a id="pi-improvement-loop"></a>
+## 本机 Pi 代码改进闭环
+
+**开发者行为**：使用独立 CLI 为本地仓库指定一个明确目标；控制器最多运行 5 轮，验证通过的轮次才提交到隔离分支，最终保留报告与 worktree 供人工审查。
+
+| 项目 | 定位信息 |
+| --- | --- |
+| 核心代码 | `scripts/pi_improvement/cli.py`、`scripts/pi_improvement/controller.py`、`scripts/pi_improvement/models.py`、`scripts/pi_improvement/pi_runner.py`、`scripts/pi_improvement/pi_tools.ts`、`scripts/pi_improvement/pi_tools_core.mjs`、`scripts/pi_improvement/repo_path_guard.mjs`、`scripts/pi_improvement/validation.py`、`scripts/pi_improvement/worktree.py`、`scripts/pi_improvement/reporting.py` |
+| 关键不变量 | Pi 只使用固定仓库工具和结构化报告，不开放任意 shell/MCP/网络工具；测试只执行固定 allowlist，在 Provider 凭据剥离的 macOS sandbox 中运行；验证失败不提交、不清理 worktree；不自动合并、推送或重启。Pi CLI 本身仍继承宿主权限，工具边界不等于完整 OS 沙箱。该开发工具不接入 Web 请求或后台任务。 |
+| 验证 | `tests/unit/test_pi_improvement_cli.py`、`tests/unit/test_pi_improvement_controller.py`、`tests/unit/test_pi_improvement_validation.py`、`tests/unit/test_pi_improvement_worktree.py`、`tests/unit/test_pi_improvement_paths.py`、`tests/unit/test_pi_improvement_tools.py`、`tests/unit/test_pi_improvement_runner.py`、`tests/unit/test_design_registry.py` |
+| 设计与使用 | [用户指南](pi-improvement-loop.md)、[阶段 1 设计](superpowers/specs/2026-10-22-pi-improvement-loop-design.md)、[阶段 1 计划](superpowers/plans/2026-10-22-pi-improvement-loop.md) |
+
+**变更记录**
+
+- `3a52df1`：新增显式本机 Pi CLI、独立 worktree、最多五轮控制器、受限仓库工具、结构化脱敏报告与固定 offline sandbox 验证。合并后宿主聚焦回归 108 passed；干净目标 worktree 内 sandbox 回归 106 passed、2 skipped，另由宿主实际 sandbox smoke 覆盖嵌套限制项。开发测试使用 fake Pi/依赖，未请求真实 Provider；不改变线上应用逻辑。
 
 ## 维护规则
 

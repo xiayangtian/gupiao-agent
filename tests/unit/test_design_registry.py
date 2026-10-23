@@ -162,8 +162,9 @@ def test_pi_improvement_stages_remain_separate_and_manual_review_is_documented()
     stage_one = records["Pi CLI 有界代码改进闭环（阶段 1）"]
     stage_two = records["智能问答个人记忆首次迭代（阶段 2）"]
 
-    assert stage_one["status"] == "实施中"
+    assert stage_one["status"] == "已实现"
     assert stage_one["executability"] == "—"
+    assert "合并 3a52df1" in stage_one["evidence"]
     assert "plans/2026-10-22-pi-improvement-loop.md" in stage_one["plan"]
     assert stage_two["status"] == "待实现"
     assert stage_two["executability"] == "可直接执行"
@@ -200,6 +201,7 @@ def test_feature_catalog_maps_current_capabilities_to_implementation_and_tests()
         "RAG 知识库与检索",
         "行情与 MCP 基本面",
         "任务与运行可靠性",
+        "本机 Pi 代码改进闭环",
     ):
         assert requirement in text
 
@@ -208,6 +210,9 @@ def test_feature_catalog_maps_current_capabilities_to_implementation_and_tests()
         "webapp/chat_evidence.py",
         "financial_report_fetcher/rag/qa.py",
         "tests/browser/test_chat_trust_flow.py",
+        "scripts/pi_improvement/cli.py",
+        "scripts/pi_improvement/controller.py",
+        "tests/unit/test_pi_improvement_cli.py",
     ):
         assert path in text
 

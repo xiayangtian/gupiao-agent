@@ -162,8 +162,10 @@ def _emit_json(payload: dict, stream) -> None:
     print(json.dumps(payload, ensure_ascii=False, sort_keys=True), file=stream)
 
 
-def _preflight(repo_root: Path, base_ref: str, dependencies) -> list[dict[str, str | bool]]:
-    checks: list[dict[str, str | bool]] = []
+def _preflight(
+    repo_root: Path, base_ref: str, run_id: str | None, dependencies
+) -> list[dict[str, object]]:
+    checks: list[dict[str, object]] = []
 
     def check(name: str, operation) -> object | None:
         try:
@@ -185,10 +187,49 @@ def _preflight(repo_root: Path, base_ref: str, dependencies) -> list[dict[str, s
         common_root = check("git_repository", lambda: common_git_root(repo_root))
     if common_root is None:
         checks.append({"name": "base_ref", "ok": False, "error": "repository_unavailable"})
+        checks.append({"name": "main_worktree_status", "ok": False, "checked": False, "error": "repository_unavailable"})
+        checks.append({"name": "run_target", "ok": False, "checked": False, "error": "repository_unavailable"})
     else:
-        from .worktree import verify_base_ref
+        from .worktree import branch_worktree_path, inspect_run_target, verify_base_ref, worktree_status_summary
 
         check("base_ref", lambda: verify_base_ref(repo_root, base_ref))
+        try:
+            main_worktree = branch_worktree_path(repo_root, "main")
+            if main_worktree is None:
+                checks.append({
+                    "name": "main_worktree_status",
+                    "ok": True,
+                    "checked": False,
+                    "reason": "main_branch_not_checked_out",
+                })
+            else:
+                checks.append({
+                    "name": "main_worktree_status",
+                    "ok": True,
+                    "checked": True,
+                    "worktree": str(main_worktree),
+                    **worktree_status_summary(main_worktree),
+                })
+        except Exception as exc:
+            checks.append({"name": "main_worktree_status", "ok": False, "checked": False, "error": type(exc).__name__})
+
+        if run_id is None:
+            checks.append({"name": "run_target", "ok": True, "checked": False, "reason": "run_id_not_provided"})
+        else:
+            try:
+                target = inspect_run_target(repo_root, run_id)
+            except Exception as exc:
+                checks.append({"name": "run_target", "ok": False, "checked": True, "error": type(exc).__name__})
+            else:
+                checks.append({
+                    "name": "run_target",
+                    "ok": not target.conflicts,
+                    "checked": True,
+                    "branch": target.branch,
+                    "worktree": str(target.worktree),
+                    "report_path": str(target.report_path),
+                    "conflicts": list(target.conflicts),
+                })
 
     python_path = Path(sys.executable)
     check("python", lambda: python_path if python_path.is_file() and os.access(python_path, os.X_OK) else _raise("not_executable"))
@@ -217,6 +258,19 @@ def _preflight(repo_root: Path, base_ref: str, dependencies) -> list[dict[str, s
         return resolved
 
     check("trusted_extension", trusted_extension)
+
+    validation_script = repo_root / "scripts" / "pi_improvement" / "validation.py"
+
+    def trusted_validation_script():
+        root = repo_root.resolve(strict=True)
+        if any((root / part).is_symlink() for part in ("scripts", "scripts/pi_improvement", "scripts/pi_improvement/validation.py")):
+            raise ValueError("validation script path contains a symlink")
+        resolved = validation_script.resolve(strict=True)
+        if not resolved.is_file() or not resolved.is_relative_to(root):
+            raise ValueError("offline validation script is unavailable")
+        return resolved
+
+    check("validation_script", trusted_validation_script)
 
     def pi_cli():
         resolved = Path(dependencies.resolve_pi_cli()).resolve(strict=True)
@@ -252,7 +306,7 @@ def main(argv: Sequence[str] | None = None, *, repo_root: Path | None = None, de
     try:
         active_dependencies = dependencies if dependencies is not None else create_default_dependencies()
         if args.preflight:
-            checks = _preflight(root, args.base_ref, active_dependencies)
+            checks = _preflight(root, args.base_ref, args.run_id, active_dependencies)
             ok = all(check["ok"] is True for check in checks)
             _emit_json({"preflight": True, "ok": ok, "checks": checks}, sys.stdout)
             return 0 if ok else 1

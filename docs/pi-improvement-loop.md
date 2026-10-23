@@ -9,10 +9,10 @@
 从仓库根目录运行只读 preflight：
 
 ```bash
-python3 -m scripts.pi_improvement.cli --preflight --base-ref main
+python3 -m scripts.pi_improvement.cli --preflight --base-ref main --run-id preflight-check
 ```
 
-它检查当前目录是否属于 Git 仓库、基准 ref 是否为已提交对象、本机 Python/Git/Node、macOS `sandbox-exec`、固定工具扩展文件，以及 Pi CLI 可执行文件和版本。Pi 版本检查使用隔离临时 HOME，不会创建仓库 worktree，也不会调用模型。preflight **不验证 Provider 凭据、额度、网络可用性或模型质量**，也不证明实际 sandbox profile 一定可执行；实际验证时 profile 预检失败会 fail closed，不会退回无沙箱 pytest。
+它检查当前目录是否属于 Git 仓库、基准 ref 是否为已提交对象、本机 Python/Git/Node、macOS `sandbox-exec`、固定工具扩展及离线验证脚本，以及 Pi CLI 可执行文件和版本；提供 `--run-id` 时还只读检查目标分支、worktree 和报告 sidecar 是否冲突，并汇总当前 `main` worktree 的改动数量（不输出用户文件名）。Pi 版本检查使用隔离临时 HOME，不会创建仓库 worktree，也不会调用模型。preflight **不验证 Provider 凭据、额度、网络可用性或模型质量**，也不证明实际 sandbox profile 一定可执行；实际验证时 profile 预检失败会 fail closed，不会退回无沙箱 pytest。省略 `--run-id` 时，输出会明确标记运行目标未检查。
 
 本工具需要本机 `pi` 命令及其正常 Provider 配置。实际运行会产生模型 API 调用与费用；请先确认当前 Pi 配置、授权和预算。preflight 不会替你做这一步。
 

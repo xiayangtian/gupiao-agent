@@ -218,6 +218,8 @@ def test_cli_preflight_is_read_only_and_never_dispatches_controller(monkeypatch,
     extension = repo / "scripts" / "pi_improvement" / "pi_tools.ts"
     extension.parent.mkdir(parents=True)
     extension.write_text("// trusted fixture\n", encoding="utf-8")
+    validation_script = extension.with_name("validation.py")
+    validation_script.write_text("# test-only validator fixture\n", encoding="utf-8")
     fake_sandbox = tmp_path / "sandbox-exec"
     fake_sandbox.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     fake_sandbox.chmod(0o755)
@@ -232,17 +234,60 @@ def test_cli_preflight_is_read_only_and_never_dispatches_controller(monkeypatch,
     monkeypatch.setattr(cli, "create_default_dependencies", lambda: dependencies)
     monkeypatch.setattr(cli, "run_improvement_loop", lambda *args: pytest.fail("preflight invoked controller"))
 
-    assert cli.main(["--preflight", "--base-ref", "main"], repo_root=repo) == 0
+    assert cli.main(["--preflight", "--base-ref", "main", "--run-id", "preflight-check"], repo_root=repo) == 0
     output = json.loads(capsys.readouterr().out)
     assert output["preflight"] is True
     assert output["ok"] is True
-    assert {item["name"] for item in output["checks"]} == {
-        "git", "git_repository", "base_ref", "python", "node", "sandbox_exec", "trusted_extension", "pi_cli_version"
+    checks = {item["name"]: item for item in output["checks"]}
+    assert set(checks) == {
+        "git", "git_repository", "base_ref", "python", "node", "sandbox_exec", "trusted_extension",
+        "validation_script", "pi_cli_version", "run_target", "main_worktree_status",
     }
-    assert all(item["ok"] for item in output["checks"])
+    assert all(item["ok"] for item in checks.values())
+    assert checks["run_target"]["branch"] == "agent/pi-improvement-preflight-check"
+    assert checks["run_target"]["worktree"].endswith(".worktrees/pi-improvement-preflight-check")
+    assert checks["run_target"]["report_path"].endswith(".worktrees/pi-improvement-preflight-check-REPORT.md")
+    assert checks["main_worktree_status"]["dirty"] is True
+    assert checks["main_worktree_status"]["untracked_change_count"] == 2
+    assert "pi_tools.ts" not in json.dumps(checks["main_worktree_status"])
     assert not (repo / ".worktrees").exists()
     after = subprocess.run(("git", "status", "--porcelain"), cwd=repo, text=True, capture_output=True, check=True).stdout
     assert after == before
+
+
+def test_cli_preflight_fails_closed_when_run_target_already_exists(monkeypatch, tmp_path, capsys):
+    import sys
+
+    from scripts.pi_improvement import cli, validation
+    from tests.unit.pi_improvement_testkit import make_git_repo
+
+    repo = make_git_repo(tmp_path)
+    extension = repo / "scripts" / "pi_improvement" / "pi_tools.ts"
+    extension.parent.mkdir(parents=True)
+    extension.write_text("// trusted fixture\n", encoding="utf-8")
+    (extension.parent / "validation.py").write_text("# validator fixture\n", encoding="utf-8")
+    fake_sandbox = tmp_path / "sandbox-exec"
+    fake_sandbox.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_sandbox.chmod(0o755)
+    monkeypatch.setattr(validation, "SANDBOX_EXECUTABLE", fake_sandbox)
+
+    class Dependencies:
+        def resolve_pi_cli(self):
+            return Path(sys.executable)
+
+    target = repo / ".worktrees" / "pi-improvement-preflight-collision"
+    target.parent.mkdir()
+    target.mkdir()
+    (target.parent / "pi-improvement-preflight-collision-REPORT.md").write_text("preserve", encoding="utf-8")
+    subprocess.run(("git", "branch", "agent/pi-improvement-preflight-collision"), cwd=repo, check=True, capture_output=True)
+    monkeypatch.setattr(cli, "create_default_dependencies", lambda: Dependencies())
+
+    assert cli.main(["--preflight", "--run-id", "preflight-collision"], repo_root=repo) == 1
+    output = json.loads(capsys.readouterr().out)
+    check = next(item for item in output["checks"] if item["name"] == "run_target")
+    assert check["ok"] is False
+    assert set(check["conflicts"]) == {"worktree_exists", "branch_exists", "report_exists"}
+    assert (target.parent / "pi-improvement-preflight-collision-REPORT.md").read_text(encoding="utf-8") == "preserve"
 
 
 def test_cli_preflight_fails_closed_when_pi_cli_is_unavailable(monkeypatch, tmp_path, capsys):

@@ -1,5 +1,6 @@
 """Fixed-argument Git worktree and verified-round commit operations."""
 
+from dataclasses import dataclass
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -114,6 +115,92 @@ def _verify_ref(repo_root: Path, base_ref: str) -> str:
 def verify_base_ref(repo_root: Path, base_ref: str) -> str:
     """Read-only verification that a base ref resolves to a committed object."""
     return _verify_ref(Path(repo_root).resolve(strict=True), base_ref)
+
+
+@dataclass(frozen=True)
+class RunTargetInspection:
+    branch: str
+    worktree: Path
+    report_path: Path
+    conflicts: tuple[str, ...]
+
+
+def inspect_run_target(repo_root: Path, run_id: str) -> RunTargetInspection:
+    """Inspect future worktree, branch, and sidecar names without creating them."""
+    repo = Path(repo_root).resolve(strict=True)
+    if not isinstance(run_id, str) or _RUN_ID_RE.fullmatch(run_id) is None:
+        raise ValueError("run_id has an invalid format")
+    common_root = common_git_root(repo)
+    worktrees = common_root / ".worktrees"
+    branch = f"agent/pi-improvement-{run_id}"
+    target = worktrees / f"pi-improvement-{run_id}"
+    report_path = worktrees / f"pi-improvement-{run_id}-REPORT.md"
+    conflicts: list[str] = []
+    if worktrees.is_symlink() or (worktrees.exists() and not worktrees.is_dir()):
+        conflicts.append("worktree_root_invalid")
+        return RunTargetInspection(branch, target, report_path, tuple(conflicts))
+
+    if target.exists() or target.is_symlink():
+        conflicts.append("worktree_exists")
+    branch_check = _git(repo, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False)
+    if branch_check.returncode == 0:
+        conflicts.append("branch_exists")
+    elif branch_check.returncode != 1:
+        raise RuntimeError("could not inspect target implementation branch")
+    if report_path.exists() or report_path.is_symlink():
+        conflicts.append("report_exists")
+    return RunTargetInspection(branch, target, report_path, tuple(conflicts))
+
+
+def branch_worktree_path(repo_root: Path, branch_name: str) -> Path | None:
+    """Return the registered worktree path for a local branch, if checked out."""
+    if not isinstance(branch_name, str) or not branch_name or "\x00" in branch_name or branch_name.startswith("-"):
+        raise ValueError("branch_name must be a valid local branch name")
+    repo = Path(repo_root).resolve(strict=True)
+    result = _git(repo, "worktree", "list", "--porcelain")
+    expected = f"branch refs/heads/{branch_name}"
+    for record in result.stdout.strip().split("\n\n"):
+        lines = record.splitlines()
+        worktree_line = next((line for line in lines if line.startswith("worktree ")), None)
+        if worktree_line and expected in lines:
+            try:
+                return Path(worktree_line.removeprefix("worktree ")).resolve(strict=True)
+            except (OSError, RuntimeError) as exc:
+                raise RuntimeError("registered branch worktree path is unavailable") from exc
+    return None
+
+
+def worktree_status_summary(worktree: Path) -> dict[str, bool | int]:
+    """Summarize local changes without returning potentially sensitive file names."""
+    result = _git(
+        Path(worktree).resolve(strict=True),
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignored=matching",
+        "--no-renames",
+    )
+    tracked = untracked = ignored = 0
+    for entry in result.stdout.split("\0"):
+        if not entry:
+            continue
+        if len(entry) < 4 or entry[2] != " ":
+            raise RuntimeError("Git returned an unrecognized worktree status record")
+        status, path = entry[:2], entry[3:]
+        if status == "!!":
+            if path.rstrip("/") != ".worktrees":
+                ignored += 1
+        elif status == "??":
+            untracked += 1
+        else:
+            tracked += 1
+    return {
+        "dirty": bool(tracked or untracked or ignored),
+        "tracked_change_count": tracked,
+        "untracked_change_count": untracked,
+        "ignored_change_count": ignored,
+    }
 
 
 def create_worktree(repo_root: Path, base_ref: str, run_id: str) -> tuple[str, Path]:

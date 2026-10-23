@@ -61,6 +61,52 @@ def test_verify_base_ref_is_read_only_and_rejects_unknown_refs(tmp_path):
         _api().verify_base_ref(repo, "missing-ref")
 
 
+def test_inspect_run_target_detects_path_branch_and_report_collisions_without_writing(tmp_path):
+    repo = make_git_repo(tmp_path)
+    target = _api().inspect_run_target(repo, "target-check")
+
+    assert target.branch == "agent/pi-improvement-target-check"
+    assert target.worktree == repo / ".worktrees" / "pi-improvement-target-check"
+    assert target.report_path == repo / ".worktrees" / "pi-improvement-target-check-REPORT.md"
+    assert target.conflicts == ()
+    assert not (repo / ".worktrees").exists()
+
+    target.worktree.parent.mkdir()
+    target.worktree.mkdir()
+    target.report_path.write_text("keep", encoding="utf-8")
+    _run_git(repo, "branch", target.branch)
+    conflict = _api().inspect_run_target(repo, "target-check")
+    assert set(conflict.conflicts) == {"worktree_exists", "branch_exists", "report_exists"}
+    assert target.report_path.read_text(encoding="utf-8") == "keep"
+
+
+def test_branch_worktree_path_and_status_summary_are_read_only(tmp_path):
+    repo = make_git_repo(tmp_path)
+    linked_branch, linked = _api().create_worktree(repo, "main", "preflight-status")
+    assert linked_branch == "agent/pi-improvement-preflight-status"
+    assert _api().branch_worktree_path(linked, "main") == repo.resolve()
+    assert _api().branch_worktree_path(linked, "missing") is None
+
+    (repo / ".gitignore").write_text("ignored-data/\n", encoding="utf-8")
+    commit_all(repo)
+    (repo / "README.md").write_text("modified tracked file\n", encoding="utf-8")
+    (repo / "local-note.txt").write_text("untracked user file\n", encoding="utf-8")
+    ignored = repo / "ignored-data"
+    ignored.mkdir()
+    (ignored / "local.db").write_text("ignored user data\n", encoding="utf-8")
+    before = _run_git(repo, "status", "--porcelain=v1", "--ignored=matching")
+
+    summary = _api().worktree_status_summary(repo)
+
+    assert summary == {
+        "dirty": True,
+        "tracked_change_count": 1,
+        "untracked_change_count": 1,
+        "ignored_change_count": 1,
+    }
+    assert _run_git(repo, "status", "--porcelain=v1", "--ignored=matching") == before
+
+
 def test_create_worktree_fails_closed_on_existing_branch_or_path(tmp_path):
     repo = make_git_repo(tmp_path)
     _run_git(repo, "branch", "agent/pi-improvement-branch-conflict")
