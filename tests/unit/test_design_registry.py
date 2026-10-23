@@ -293,5 +293,9 @@ def test_project_workflow_requires_automatic_feature_documentation_updates():
         "必须自动更新",
         "README.md",
         "未合入分支",
+        "合入本地 `main` 后",
+        "必须自动重启服务",
+        "HTTP 200",
+        "用户明确要求不重启",
     ):
         assert requirement in policy
