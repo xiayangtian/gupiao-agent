@@ -37,7 +37,7 @@ python3 -m scripts.pi_improvement.cli \
   --run-id loop-review-1
 ```
 
-`--context-file` 可重复，所有目标/上下文文件必须是仓库内未受保护的常规文件；不接受符号链接逃逸、父目录遍历、`.env*`、`AGENTS.md`、控制器代码、数据目录或 Git/worktree 路径。上下文总量另受 runner 字节上限约束。`--run-id` 仅接受小写字母、数字和连字符；同名分支或 worktree 已存在时运行会停止，不覆盖旧内容。
+`--context-file` 可重复，所有目标/上下文文件必须是仓库内未受保护的常规文件；不接受符号链接逃逸、父目录遍历、`.env*`、`AGENTS.md`、控制器代码、数据目录或 Git/worktree 路径。CLI验证后只向控制器传递repo-relative context路径，新建目标worktree从指定base ref读取对应文件；若文件不在base中，会在启动Pi子进程前停止。上下文总量另受runner字节上限约束。`--run-id` 仅接受小写字母、数字和连字符；同名分支或 worktree 已存在时运行会停止，不覆盖旧内容。
 
 可用 `--help` 查看参数。`--max-rounds` 只接受 1–5，`--round-timeout-seconds` 必须为正整数；不提供任意 Pi 可执行文件或任意 shell 命令覆盖。
 
