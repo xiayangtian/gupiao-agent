@@ -12,7 +12,10 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Mapping
+from urllib.parse import urlparse
+
+from webapp.chat_policy import QuestionRouter
 
 from financial_report_fetcher.report_identity import build_report_id
 from webapp.chat_context_budget import BudgetPolicy, ContextSelection, build_chat_messages
@@ -759,6 +762,25 @@ class RagQA:
         if knowledge_mode and (context.sources or context.retrieval_hits or context.required_missing or allow_supplement):
             yield {"type": "error", "error": "knowledge_mode_requires_empty_context"}
             return
+        # A prompt is not a publication boundary: without citable event text,
+        # do not ask the model for market attribution (or stream its guesses).
+        if QuestionRouter.is_market_attribution(question):
+            citable_web = any(
+                source.category == "web" and source.status in {"success", "partial"}
+                and source.content.strip()
+                and isinstance(row, Mapping)
+                and isinstance(row.get("url"), str)
+                and urlparse(row["url"]).scheme in {"http", "https"}
+                and bool(urlparse(row["url"]).netloc)
+                and any(isinstance(row.get(key), str) and row[key].strip()
+                        for key in ("snippet", "content", "summary"))
+                for source in context.sources
+                for row in (source.payload if isinstance(source.payload, tuple) else ())
+            )
+            if not citable_web:
+                yield {"type": "done", "answer": "本轮没有可引用的新闻或公告事件证据，无法核验本次行情涨跌的原因，不能确认归因。价格序列不能单独证明原因。",
+                       "citations": [], "web_sources": [], "model": ""}
+                return
         market_mode = bool(market_analysis and not knowledge_mode and market_intent in _MARKET_ANSWER_INTENTS
                            and any(source.category == "market" for source in context.sources))
         evidence = self._context_evidence(list(context.retrieval_hits), question)
