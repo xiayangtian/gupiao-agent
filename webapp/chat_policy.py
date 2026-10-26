@@ -54,7 +54,7 @@ class QuestionRouter:
         text = question or ""
         return (
             any(term.casefold() in text.casefold() for term in (*cls._BROAD_MARKET, *cls._MARKET, "股市"))
-            and any(term in text for term in ("原因", "为何", "为什么", "驱动"))
+            and any(term in text for term in ("原因", "为何", "为什么", "驱动", "是什么导致"))
         )
 
     @classmethod

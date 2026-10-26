@@ -15,6 +15,7 @@ from webapp.chat_scope import ScopeRequest
     "大盘为什么上涨？",
     "为何两市下跌？",
     "是什么驱动了今天指数上涨？",
+    "是什么导致今天大盘大涨？",
 ])
 def test_explicit_market_causes_use_web_even_if_analysis_says_recap(question):
     result = resolve_chat_request(
