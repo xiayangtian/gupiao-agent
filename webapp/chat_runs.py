@@ -197,8 +197,10 @@ class ChatRunRegistry:
             except RuntimeError:
                 return False
             self._runs[control.run_id] = _RunEntry(control, future)
-            future.add_done_callback(lambda completed, run_id=control.run_id: self._worker_done(run_id, completed))
-            return True
+        # Already-completed futures invoke callbacks inline; _worker_done must
+        # acquire the registry lock, so register only after releasing it.
+        future.add_done_callback(lambda completed, run_id=control.run_id: self._worker_done(run_id, completed))
+        return True
 
     def _worker_done(self, run_id: str, future: Future[Any]) -> None:
         del future
