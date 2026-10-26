@@ -19,6 +19,13 @@
 - 不操作生产 Web 服务或 production-profile provider；账号 profile 必须可验证为 `non-production`，否则只跑离线验收并报告 live 部分阻塞。不得将真实回答/凭据完整写入仓库、UI history、报告或 stdout。
 - 现有 scope、来源/数值/引用核验、取消、请求时限和隐藏思维链保护是硬边界；不新增 provider、不自动交易、不把记忆当金融证据、不扩大用户授权的本地财报下载。
 
+## 离线基线版本与预备验证
+
+- 阶段 B 首次 run 在首轮被离线 ASGI startup 的默认 TaskManager 数据库路径阻塞；保留该 blocked run 与报告，不放宽 sandbox、不访问主工作区 `data/`。已消耗 1/20 轮及 1 次 Pi 调用；续跑使用新 run id `chat-analysis-coverage-resume-20261026`、`--max-rounds 19`，旧 run 不复用、不覆盖。
+- 基线隔离修复 `f246a7b` 只改评测 harness/fixture：每次 `OfflineChatHarness` 把 `TASK_DB_PATH` 指向本轮 workspace，并在退出时恢复原环境；版本标识更新为 suite/harness `chat-runtime-offline-v3`、provider fixture `fixed-offline-v2`。
+- 固定合成路由实际计数包含 intent、plan、answer 及研究/Web 工具轮次。19 个 case 的 `max_calls.model` 按隔离 fixture 的已观测物理调用上界更新；不放宽真实线上评测的 20 external / 10 answer-model 预算。suite fingerprint 变化，旧版本结果不得直接比较。
+- 在固定 OS sandbox、无 Provider 凭据下，评测 cases/runner/report 与任务库隔离聚焦验证 105 passed、3 warnings，`git diff --check` 通过。阶段 B loop 基线从含此评测基础修复、但尚无阶段 B 产品改动的 `main` (`f246a7b`) 开始。
+
 ---
 
 ## 文件与责任
