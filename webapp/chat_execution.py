@@ -210,8 +210,9 @@ def market_task_status(
         code = scope.companies[0].code
         matching = [source for source in sources
                     if source.operation == "kline" and _source_matches_company(source, code, window)]
-        if matching:
-            source = max(matching, key=lambda item: len(_source_rows(item)))
+        # Assess each source independently: raw row count may include duplicates
+        # or other companies and must not hide an already sufficient source.
+        for source in matching:
             rows = tuple(row for row in _source_rows(source)
                          if _company_symbol_matches(row, code) and _date_in_window(_source_date(source, row), window)
                          and _has_usable_close(row))
@@ -227,6 +228,8 @@ def market_task_status(
                 )
             else:
                 evidence_status = "completed" if source.status == "success" and dated else "partial"
+            if evidence_status == "completed":
+                break
     elif intent == "market_recap":
         if window is None:
             return "failed"

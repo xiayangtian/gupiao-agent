@@ -431,6 +431,42 @@ def test_market_trend_requires_two_distinct_dates_even_when_source_succeeds(wind
     ) == expected
 
 
+@pytest.mark.parametrize("window_kind", ["explicit", "rolling_trading_days"])
+@pytest.mark.parametrize("padding", ["duplicates", "other_company", "partial_source"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_market_trend_complete_source_is_not_masked_by_more_raw_rows(window_kind, padding, reverse):
+    from datetime import date
+
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    scope = Scope.company_only("600001", "合成公司")
+    window = MarketWindow(
+        "synthetic interval", window_kind,
+        None if window_kind == "rolling_trading_days" else date(2026, 10, 5),
+        date(2026, 10, 9), 2 if window_kind == "rolling_trading_days" else None,
+    )
+    rows = tuple({"symbol": "600001", "date": f"2026-10-0{day}", "close": 10 + day}
+                 for day in (5, 6))
+    complete = SourceResult("complete", "fixture", "kline", "market", "success", payload=rows)
+    if padding == "duplicates":
+        extra_rows = (rows[0],) * 3
+    elif padding == "other_company":
+        extra_rows = (rows[0],) + tuple({**rows[1], "symbol": "600002"} for _ in range(2))
+    else:
+        extra_rows = rows + (rows[0],)
+    weaker = SourceResult(
+        "weaker", "fixture", "kline", "market",
+        "partial" if padding == "partial_source" else "success", payload=extra_rows,
+    )
+    sources = [weaker, complete] if reverse else [complete, weaker]
+    assert market_task_status("market_trend", scope, window, [weaker], "passed") == "partial"
+    assert market_task_status("market_trend", scope, window, sources, "passed") == "completed"
+    assert market_task_status("market_trend", scope, window, sources, "failed") != "completed"
+
+
 @pytest.mark.parametrize("close, expected", [
     (None, "partial"), ("", "partial"), ("invalid", "partial"), (True, "partial"),
     (float("nan"), "partial"), (float("inf"), "partial"),
