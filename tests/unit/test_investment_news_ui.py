@@ -32,4 +32,14 @@ def test_news_renderer_uses_text_content_instead_of_api_html():
 
     assert ".textContent" in script
     assert ".innerHTML" not in script
+
+
+def test_digest_picker_limits_dates_to_recent_month_and_hides_meta_description():
+    script = (ROOT / "webapp/static/investment_news.js").read_text(encoding="utf-8")
+
+    assert "shiftDay(shanghaiToday(), -29)" in script
+    assert "day >= firstVisibleDay && day <= shanghaiToday()" in script
+    assert "setStatus(statusId, stateText" in script
+    assert "!isCollection && run.status === 'succeeded'" in script
+    assert "meta.textContent = '';" in script
     assert "noopener noreferrer" in script

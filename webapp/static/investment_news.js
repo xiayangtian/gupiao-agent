@@ -355,8 +355,10 @@
     if (!selector) return;
     try {
       var response = await requestJson('/api/investment-news/digest/days');
+      var firstVisibleDay = shiftDay(shanghaiToday(), -29);
       state.availableDigestDays = Array.isArray(response.days) ? response.days.filter(function (day) {
-        return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day);
+        return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+          day >= firstVisibleDay && day <= shanghaiToday();
       }) : [];
       selector.replaceChildren();
       state.availableDigestDays.forEach(function (day) {
@@ -390,7 +392,7 @@
     if (!state.digestDay) {
       if (digestTitle) digestTitle.textContent = 'AI 综述';
       if (badge) { badge.textContent = '暂无可用日期'; badge.className = 'badge badge-info'; }
-      if (meta) meta.textContent = '日期筛选仅显示已生成综述的日期。';
+      if (meta) meta.textContent = '';
       if (appendDigestFailureNotice(content, shanghaiToday(), null)) return;
       content.appendChild(node('p', 'news-empty', '尚无已生成的综述。生成后可在日期列表中查看。'));
       return;
@@ -418,15 +420,12 @@
       var hasLegacyMultidayWindow = payload.coverage_start_day && payload.coverage_end_day &&
         payload.coverage_start_day < payload.coverage_end_day;
       if (hasLegacyMultidayWindow) {
-        if (meta) meta.textContent = '该记录覆盖 ' + payload.coverage_start_day + ' 至 ' + payload.coverage_end_day + '，属于多日摘要。';
+        if (meta) meta.textContent = '';
         content.appendChild(node('p', 'news-empty', '该综述覆盖多日资讯（' + payload.coverage_start_day + ' 至 ' + payload.coverage_end_day + '），生成于 ' + formatTime(digest.generated_at) + '。记录仍保留；当前仅展示单日综述。请确保服务已重启至最新版本后重新生成。'));
         appendDigestFailureNotice(content, state.digestDay, digest.generated_at);
         return;
       }
-      if (meta) {
-        meta.textContent = '生成于 ' + formatTime(digest.generated_at) + ' · 覆盖 ' + digest.input_count +
-          ' 条资讯 · ' + digest.source_count + ' 个来源链接 · 数据截至 ' + formatTime(digest.data_through);
-      }
+      if (meta) meta.textContent = '';
       appendDigestSection(content, '市场主题', payload.market_themes);
       appendDigestSection(content, '政策与监管', payload.policy_regulatory);
       appendDigestSection(content, '自选股重点', payload.watchlist);
@@ -708,7 +707,8 @@
       }
       var terminal = ['succeeded', 'partial', 'failed', 'skipped'].indexOf(run.status) !== -1;
       var autoHide = terminal && (isCollection || run.status === 'failed');
-      setStatus(statusId, stateText, run.status === 'failed' ? 'error' : (run.status === 'succeeded' ? 'success' : ''), autoHide);
+      setStatus(statusId, stateText, run.status === 'failed' ? 'error' : (run.status === 'succeeded' ? 'success' : ''),
+        autoHide || (!isCollection && run.status === 'succeeded'));
       await loadStatus();
       if (isCollection && ['succeeded', 'partial'].indexOf(run.status) !== -1 && state.status && state.status.latest_news_day) {
         applyLatestCollectionDay();
