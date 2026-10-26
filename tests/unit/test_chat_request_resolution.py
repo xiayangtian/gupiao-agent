@@ -474,6 +474,30 @@ def test_contextual_display_followup_is_answer_only_but_market_causation_is_not(
     assert cause.context_only_followup is False
 
 
+def test_chart_referenced_attribution_keeps_authorized_web_evidence():
+    from webapp.chat_followups import PreviousTurnContext
+
+    previous = PreviousTurnContext(
+        question="分析今日A股指数走势", answer="合成行情背景。", run_id="synthetic-prior",
+        status="completed", source_mode="market_recap", steps=("market_indices",),
+        companies=(), facts=(), tools=(),
+    )
+    for question in (
+        "刚才图表中的A股指数上涨由什么驱动？",
+        "这次图表里的A股指数为何大涨？",
+        "上面的指数曲线变化有什么原因？",
+    ):
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "broad_market", "A股", "attribution", "今日"),
+            previous_context=previous,
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.context_only_followup is False, question
+        assert result.route.intent == "general_web", question
+        assert result.allowed_source_kinds == frozenset({"web_search"})
+
+
 def test_market_request_conflicting_with_whole_corpus_scope_clarifies():
     result = resolve_chat_request("分析福耀玻璃近期行情", ScopeRequest.whole_corpus(), None, NOW,
                                   analysis=_analysis("market_analysis", "equity", "福耀玻璃", "trend", "近期"))

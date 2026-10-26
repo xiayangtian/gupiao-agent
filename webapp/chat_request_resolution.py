@@ -301,8 +301,11 @@ def resolve_chat_request(
         route = QuestionRoute("general_web", False, False)
     else:
         route = _route_from_analysis(analysis)
+    # A validated attribution intent needs fresh evidence, even when the
+    # question refers to a chart or source from the previous answer.
     context_only_followup = (
-        not pending_fresh and is_context_only_followup(text, previous_context)
+        analysis.task_kind != "attribution"
+        and not pending_fresh and is_context_only_followup(text, previous_context)
     )
     if context_only_followup:
         route = QuestionRoute("general_knowledge", False, False)
