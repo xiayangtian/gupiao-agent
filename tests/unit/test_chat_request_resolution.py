@@ -67,7 +67,7 @@ def test_unspecified_equity_window_ignores_model_time_suggestions():
 
 
 def test_explicit_equity_analysis_is_not_downgraded_to_model_quote():
-    for question in ("分析600001的行情", "看看600001的股价走势"):
+    for question in ("分析600001的行情", "看看600001的股价走势", "分析600001的价格"):
         result = resolve_chat_request(
             question, ScopeRequest.auto(), None, NOW,
             analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
@@ -78,6 +78,33 @@ def test_explicit_equity_analysis_is_not_downgraded_to_model_quote():
         assert result.market_window.trading_days == 20
         assert result.window_origin == "default"
         assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_explicit_equity_price_analysis_preserves_user_window():
+    from webapp.chat_time import resolve_market_window
+
+    question = "分析600001近五交易日的价格"
+    result = resolve_chat_request(
+        question, ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                           "今日", stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_trend"
+    assert result.market_window == resolve_market_window(question, NOW)
+    assert result.window_origin == "explicit"
+    assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_explicit_equity_price_quote_stays_minimal():
+    result = resolve_chat_request(
+        "600001最新价格是多少", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                           stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_quote"
+    assert result.allowed_source_kinds == frozenset({"market_quote"})
 
 
 def test_explicit_equity_quote_stays_minimal():

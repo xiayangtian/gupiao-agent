@@ -308,7 +308,7 @@ def resolve_chat_request(
         route.intent == "market_quote" and analysis.subject_kind == "equity"
         and (
             any(term in text for term in ("走势", "趋势"))
-            or ("分析" in text and any(term in text for term in ("行情", "股价")))
+            or ("分析" in text and any(term in text for term in ("行情", "股价", "价格")))
         )
     ):
         route = QuestionRoute("market_trend", True, True)
