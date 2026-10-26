@@ -214,19 +214,69 @@ function listDirectory(context, requestedPath) {
   });
 }
 
+function assertNoSearchSymlinks(context, requestedPath) {
+  const candidate = path.resolve(context.root, requestedPath || ".");
+  const relative = path.relative(context.root, candidate);
+  let current = context.root;
+  for (const part of relative.split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    if (fs.lstatSync(current).isSymbolicLink()) {
+      throw new Error("repo_search does not follow symbolic links");
+    }
+  }
+}
+
 function searchFiles(context, query, requestedPath) {
   if (typeof query !== "string" || query.length === 0 || query.length > 200) {
     throw new Error("query must contain between 1 and 200 characters");
   }
   const start = resolvePath(context, requestedPath || ".", "read");
-  if (!fs.statSync(start).isDirectory()) throw new Error("repo_search path must be a directory");
-  const startRules = loadIgnoreRules(context.root, start);
+  assertNoSearchSymlinks(context, requestedPath);
+  const startStat = fs.statSync(start);
+  if (!startStat.isDirectory() && !startStat.isFile()) {
+    throw new Error("repo_search path must be a file or directory");
+  }
   const relativeStart = safeRelative(context.root, start);
   const matches = [];
-  if (relativeStart !== "." && isIgnored(relativeStart, startRules, true)) {
-    return textResult("(directory ignored)", { inspectedFiles: 0, truncated: false });
+  const startRules = loadIgnoreRules(
+    context.root,
+    startStat.isDirectory() ? start : path.dirname(start),
+  );
+  if (relativeStart !== "." && isIgnored(relativeStart, startRules, startStat.isDirectory())) {
+    const label = startStat.isDirectory() ? "directory" : "file";
+    return textResult(`(${label} ignored)`, { inspectedFiles: 0, truncated: false });
   }
   let inspected = 0;
+
+  function inspectFile(file, relative) {
+    if (inspected >= MAX_SEARCH_FILES || matches.length >= MAX_SEARCH_HITS) return;
+    try {
+      resolvePath(context, relative, "read");
+    } catch (error) {
+      if (error instanceof PathPolicyError) return;
+      throw error;
+    }
+    inspected += 1;
+    let buffer;
+    try {
+      buffer = fs.readFileSync(file);
+    } catch {
+      return;
+    }
+    if (buffer.length > MAX_SEARCH_FILE_BYTES || buffer.includes(0)) return;
+    let content;
+    try {
+      content = decodeUtf8(buffer);
+    } catch {
+      return;
+    }
+    const lines = content.split(/\r?\n/);
+    for (let index = 0; index < lines.length; index += 1) {
+      if (!lines[index].includes(query)) continue;
+      matches.push(`${relative}:${index + 1}: ${lines[index].slice(0, 400)}`);
+      if (matches.length >= MAX_SEARCH_HITS) break;
+    }
+  }
 
   function visit(directory, depth) {
     if (depth > MAX_LIST_DEPTH || inspected >= MAX_SEARCH_FILES || matches.length >= MAX_SEARCH_HITS) return;
@@ -252,31 +302,12 @@ function searchFiles(context, query, requestedPath) {
         visit(fullPath, depth + 1);
         continue;
       }
-      if (!entry.isFile()) continue;
-      inspected += 1;
-      let buffer;
-      try {
-        buffer = fs.readFileSync(fullPath);
-      } catch {
-        continue;
-      }
-      if (buffer.length > MAX_SEARCH_FILE_BYTES || buffer.includes(0)) continue;
-      let content;
-      try {
-        content = decodeUtf8(buffer);
-      } catch {
-        continue;
-      }
-      const lines = content.split(/\r?\n/);
-      for (let index = 0; index < lines.length; index += 1) {
-        if (!lines[index].includes(query)) continue;
-        matches.push(`${relative}:${index + 1}: ${lines[index].slice(0, 400)}`);
-        if (matches.length >= MAX_SEARCH_HITS) break;
-      }
+      if (entry.isFile()) inspectFile(fullPath, relative);
     }
   }
 
-  visit(start, 0);
+  if (startStat.isDirectory()) visit(start, 0);
+  else inspectFile(start, relativeStart);
   const bounded = truncateUtf8(matches.join("\n") || "(no matches)", MAX_SEARCH_OUTPUT_BYTES);
   return textResult(bounded.text, {
     inspectedFiles: inspected,
@@ -572,10 +603,10 @@ export function registerImprovementTools(pi, context, Type) {
   tool({
     name: "repo_search",
     label: "Search repository files",
-    description: "Search bounded UTF-8 text files without invoking shell commands or traversing symlinks.",
+    description: "Search bounded UTF-8 text in a repository-relative directory or one file, without invoking shell commands or traversing symlinks.",
     parameters: Type.Object({
       query: Type.String({ description: "Literal text to search for (1-200 characters)." }),
-      path: Type.Optional(Type.String({ description: "Repository-relative starting directory." })),
+      path: Type.Optional(Type.String({ description: "Repository-relative starting directory or file; defaults to the worktree root." })),
     }),
     execute: runSerialized(async (_id, params) => searchFiles(context, params.query, params.path)),
   });

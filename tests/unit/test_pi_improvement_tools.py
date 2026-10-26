@@ -363,6 +363,47 @@ def test_repo_search_skips_ignored_protected_oversized_and_symlinked_files(tmp_p
     assert len(text.encode("utf-8")) <= 16 * 1024
 
 
+def test_repo_search_accepts_a_specific_file_path(tmp_path):
+    root = make_git_repo(tmp_path)
+    (root / "src").mkdir()
+    (root / "src" / "match.py").write_text("target first", encoding="utf-8")
+
+    payload = _run_core(root, [{"name": "repo_search", "args": {"query": "target", "path": "src/match.py"}}])
+
+    assert _tool_result(payload)["ok"] is True
+    result = _tool_result(payload)["result"]
+    text = result["content"][0]["text"]
+    assert "src/match.py:1: target first" in text
+    assert result["details"]["inspectedFiles"] == 1
+
+
+def test_repo_search_applies_ignore_rules_to_explicit_file_paths(tmp_path):
+    root = make_git_repo(tmp_path)
+    (root / ".gitignore").write_text("src/ignored.py\n", encoding="utf-8")
+    (root / "src").mkdir()
+    (root / "src" / "ignored.py").write_text("target should stay hidden", encoding="utf-8")
+
+    payload = _run_core(root, [{"name": "repo_search", "args": {"query": "target", "path": "src/ignored.py"}}])
+
+    assert _tool_result(payload)["ok"] is True
+    result = _tool_result(payload)["result"]
+    assert result["content"][0]["text"] == "(file ignored)"
+    assert result["details"]["inspectedFiles"] == 0
+
+
+def test_repo_search_rejects_a_symlink_as_the_explicit_file_target(tmp_path):
+    root = make_git_repo(tmp_path)
+    (root / "src").mkdir()
+    target = root / "src" / "target.py"
+    target.write_text("target content", encoding="utf-8")
+    (root / "src" / "alias.py").symlink_to(target)
+
+    payload = _run_core(root, [{"name": "repo_search", "args": {"query": "target", "path": "src/alias.py"}}])
+
+    assert _tool_result(payload)["ok"] is False
+    assert "symbolic link" in _tool_result(payload)["error"]
+
+
 def test_run_validation_rejects_non_allowlisted_paths_before_launching_script(tmp_path):
     root = make_git_repo(tmp_path)
     marker = tmp_path / "validation-was-run"
