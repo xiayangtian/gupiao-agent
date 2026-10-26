@@ -113,6 +113,24 @@ def test_quote_only_baseline_does_not_fetch_kline_or_extra_sources(tmp_path, mon
     assert observation.facts, "quote-only baseline must still retain verified financial evidence"
 
 
+def test_single_sample_trend_baseline_exposes_overclaimed_completion(tmp_path):
+    from webapp import server
+    from webapp.chat_runtime_eval_report import score
+
+    case = _case("market-kline")
+    observation = OfflineChatHarness(case, workspace=tmp_path / case.id).run(server.app)
+    result = score(case, observation)
+
+    # Baseline diagnostic, not acceptance of this terminal status. Task 5 must
+    # remove this overclaim once coverage is enforced in the product runtime.
+    assert observation.persisted_status == "completed"
+    assert observation.call_attempts["market"] == 1
+    assert observation.facts
+    assert result.expected_status == "partial"
+    assert result.terminal_matches is False
+    assert {"status_mismatch", "overclaimed_status"} <= set(result.blocking_codes)
+
+
 def test_report_case_never_reaches_cross_company_evidence(tmp_path):
     from webapp import server
 

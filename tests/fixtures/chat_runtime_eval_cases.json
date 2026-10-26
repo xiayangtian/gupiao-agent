@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "suite_id": "chat-runtime-offline-v4",
+  "suite_id": "chat-runtime-offline-v5",
   "corpus_version": "chat-eval-fixture-v3",
   "cases": [
     {
@@ -117,7 +117,7 @@
         "market_window": "2026-10-08"
       },
       "expected_intent": "market_trend",
-      "expected_status": "completed",
+      "expected_status": "partial",
       "allowed_sources": [
         "market", "web"
       ],
@@ -155,7 +155,7 @@
         "web": 1
       },
       "difficulty_level": 1,
-      "evaluation_role": "health"
+      "evaluation_role": "negative_probe"
     },
     {
       "id": "market-recap-window",

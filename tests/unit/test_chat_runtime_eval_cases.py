@@ -70,7 +70,7 @@ def test_repository_runtime_suite_is_versioned_and_offline():
     root = Path(__file__).resolve().parents[1]
     suite = RuntimeSuite.load(root / "fixtures/chat_runtime_eval_cases.json")
     assert suite.schema_version == 2
-    assert suite.suite_id == "chat-runtime-offline-v4"
+    assert suite.suite_id == "chat-runtime-offline-v5"
     assert {case.difficulty_level for case in suite.cases} == {1, 2, 3, 4, 5}
     assert {case.evaluation_role for case in suite.cases} == {"health", "negative_probe"}
     for level in range(1, 6):
@@ -95,7 +95,16 @@ def test_repository_suite_has_quote_only_baseline_with_minimal_sources():
     assert case.max_calls == {"model": 4, "market": 1}
     assert len(case.expected_claims) == 1
     assert case.expected_claims[0].period_kind == "point_in_time"
-    assert suite.suite_id == "chat-runtime-offline-v4"
+    assert suite.suite_id == "chat-runtime-offline-v5"
+
+
+def test_single_sample_trend_baseline_requires_partial_status():
+    suite = RuntimeSuite.load(Path(__file__).resolve().parents[1] / "fixtures/chat_runtime_eval_cases.json")
+    case = next(case for case in suite.cases if case.id == "market-kline")
+    assert case.expected_intent == "market_trend"
+    assert len({row["date"] for row in case.provider_fixture["market"]}) == 1
+    assert case.expected_status == "partial", "a single close cannot establish a trend"
+    assert case.evaluation_role == "negative_probe"
 
 
 def test_evaluation_manifest_fingerprint_is_stable_and_binds_case_contract_and_fixture(tmp_path):
