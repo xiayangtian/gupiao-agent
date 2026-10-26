@@ -1,6 +1,6 @@
 # 投资与市场分析能力提升：Pi loop 输入
 
-> 本文供 Pi improvement loop 作为 `--goal-file` 输入；目标是给出方向和用户认可的边界，不替 loop 预设逐轮任务。配套阅读扩展设计 `docs/superpowers/specs/2026-10-27-investment-market-analysis-coverage-design.md` 与已批准股票阶段 B 计划 `docs/superpowers/plans/2026-10-26-chat-multidimensional-analysis.md`。
+> 本文供 Pi improvement loop 作为 `--goal-file` 输入；目标是给出方向和用户认可的边界，不替 loop 预设逐轮任务。配套阅读扩展路线图 `docs/superpowers/roadmaps/2026-10-27-investment-market-analysis-roadmap.md` 与已批准股票阶段 B 计划 `docs/superpowers/plans/2026-10-26-chat-multidimensional-analysis.md`。
 
 ## 目标
 
@@ -19,7 +19,7 @@
 
 ## 运行前需要处理的已知状态
 
-先核实 `chat-analysis-coverage-continue7-20261027` 报告对验证状态的矛盾记录；保留该 run 的 worktree、报告及未提交改动，不覆盖或静默复用。以已提交且验证证据清楚的候选为基线。Pi loop 只在隔离 worktree 内使用固定仓库工具和固定 OS sandbox；不接入真实会话、受保护数据、真实 MCP/WebSearch 或应用回答模型。不得绕过控制器的验证、预算或安全边界。
+`chat-analysis-coverage-continue7-20261027` 的报告/worktree/未提交改动均保留且不复用；报告摘要与验证记录不一致，因此不把该 run 视为通过。使用最近有清楚固定 sandbox 验证证据的候选提交 `fec8373`，并叠加已批准预算记录 `4f1a64f` 作为代码基线；新 goal/context 文档须在启动时指定的已提交 base 中。Pi loop 只在隔离 worktree 内使用固定仓库工具和固定 OS sandbox；不接入真实会话、受保护数据、真实 MCP/WebSearch 或应用回答模型。不得绕过控制器已有验证、预算或安全边界。
 
 ## 完成判断
 
