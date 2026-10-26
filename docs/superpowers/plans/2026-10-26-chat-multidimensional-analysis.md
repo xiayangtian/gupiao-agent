@@ -30,7 +30,9 @@
 - 后续 `chat-analysis-coverage-continue3-20261026` 的首轮因 `repo_search` 收到文件路径而返回 `path must be a directory`，无提交、无验证。启动命令中反引号触发 shell command substitution，意图中的合成例句未传给 Pi；该次仍消耗1次 Pi 调用。报告/worktree保留。
 - 用户再次授权后，`chat-analysis-coverage-continue4-20261026` 完成2个 Pi 提交轮；第3轮的验证工具输入被拒绝。父级使用同一固定 OS sandbox validator、仅传规范测试路径复验 `test_chat_time.py`、`test_chat_request_resolution.py`、`test_chat_horizon_matrix.py`，89 passed、`git diff --check` 通过，并将该最小修复提交为 `0328bbd`；未读取原始错误或会话日志。Pi run 原报告仍标记 blocked，未合并。
 - 累计16/20轮尝试、16/40 Pi调用；剩余最多4轮、8次调用。下一续跑必须从已验证提交 `0328bbd` 开始，并在任何工具/验证错误后停止。
-- `chat-analysis-coverage-continue5-20261026` 首轮新增复合目标回归后，单次修复验证仍有1 failed、37 passed：第三季度报告时间污染行情窗口。按续跑约束停止；该轮无提交，未提交测试/实现与报告保留。累计17/20轮尝试、17/40 Pi调用；仅剩3轮/6次Pi调用，等待用户决定，不自动重试。
+- `chat-analysis-coverage-continue5-20261026` 首轮新增复合目标回归后，单次修复验证仍有1 failed、37 passed：第三季度报告时间污染行情窗口。该run无提交，未提交改动与报告保留。
+- 用户批准后，父级在隔离候选分支按TDD修复：先复现6 failed、54 passed，再提交 `e1f936a`。通过固定OS sandbox的 `test_chat_time.py`、`test_chat_request_resolution.py`、`test_chat_horizon_matrix.py`：96 passed，`git diff --check`通过。修复将报告季度词从行情期限扫描中排除，保留明确滚动窗口与20交易日趋势默认。该提交仅在阶段B候选分支，未合入main。
+- 续跑 `chat-analysis-coverage-continue6-20261026` 使用剩余3轮：前两轮分别提交 `09d06b7`（走势请求不降级报价，103 passed、3 warnings）和 `fec8373`（趋势覆盖要求至少两个不同日期，53 passed），均通过固定OS sandbox；第3轮因 `repo_search` 把文件路径当目录导致工具拒绝，按约束停止。报告/worktree保留。累计20/20轮尝试、20/40次Pi调用计数（历史一调用usage仍未知）；真实来源/应用回答模型请求为0。阶段B仍未完成，候选代码未合入main；预算已耗尽，不再自动续跑。
 
 ---
 
