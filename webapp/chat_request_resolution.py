@@ -205,11 +205,11 @@ def _previous_market_route(context: PreviousTurnContext | None) -> QuestionRoute
 def _route_from_analysis(analysis: ChatIntentAnalysis) -> QuestionRoute:
     if analysis.category == "market_analysis":
         if analysis.subject_kind == "broad_market":
-            if analysis.task_kind == "attribution":
+            if analysis.task_kind in {"attribution", "event"}:
                 return QuestionRoute("general_web", False, False)
             return QuestionRoute("market_recap", False, True)
         if analysis.subject_kind == "equity":
-            if analysis.task_kind == "attribution":
+            if analysis.task_kind in {"attribution", "event"}:
                 return QuestionRoute("general_web", True, False)
             if analysis.task_kind == "trend":
                 return QuestionRoute("market_trend", True, True)
@@ -292,7 +292,7 @@ def resolve_chat_request(
 
     if default_a_share:
         route = (QuestionRoute("general_web", False, False)
-                 if analysis.task_kind == "attribution"
+                 if analysis.task_kind in {"attribution", "event"}
                  else QuestionRoute("market_recap", False, True))
     elif contextual_window_update and previous_market_route is not None:
         route = (QuestionRoute("market_trend", True, True)
@@ -302,7 +302,7 @@ def resolve_chat_request(
     else:
         route = _route_from_analysis(analysis)
     attribution = analysis.category == "market_analysis" and (
-        analysis.task_kind == "attribution" or QuestionRouter.is_market_attribution(text)
+        analysis.task_kind in {"attribution", "event"} or QuestionRouter.is_market_attribution(text)
     )
     if attribution:
         # Keep explicit causes on the approved web-only path even if the model
@@ -310,7 +310,7 @@ def resolve_chat_request(
         route = QuestionRoute("general_web", route.requires_company, False)
     # Attribution needs fresh evidence even when referring to a previous chart.
     context_only_followup = (
-        not attribution and analysis.task_kind != "attribution"
+        not attribution and analysis.task_kind not in {"attribution", "event"}
         and not pending_fresh and is_context_only_followup(text, previous_context)
     )
     if context_only_followup:

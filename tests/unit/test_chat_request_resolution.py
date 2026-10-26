@@ -49,6 +49,30 @@ def test_model_time_cannot_bypass_over_limit_user_market_window():
     assert "安全查询上限" in result.message
 
 
+def test_versioned_event_task_preserves_web_only_route():
+    from webapp.chat_intent import parse_chat_intent_analysis
+
+    for subject_kind, subject_name, code, question in (
+        ("equity", "合成公司", "600001", "600001有哪些重要事件需要核实？"),
+        ("broad_market", "A股", "", "A股有哪些重要事件需要核实？"),
+        ("none", "", "", "有哪些市场事件需要核实？"),
+    ):
+        analysis = parse_chat_intent_analysis({
+            "version": 1, "category": "market_analysis",
+            "subject_kind": subject_kind, "subject_name": subject_name,
+            "stock_code": code, "task_kinds": ["event"],
+            "time_expression": "", "needs_clarification": False,
+            "clarification_question": "",
+        })
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW, analysis=analysis,
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "general_web"
+        assert result.allowed_source_kinds == frozenset({"web_search"})
+        assert result.context_only_followup is False
+
+
 def test_broad_market_attribution_preserves_web_evidence_route():
     cases = (
         ("今天A股指数显著上涨的原因是什么？", "broad_market", "A股"),
