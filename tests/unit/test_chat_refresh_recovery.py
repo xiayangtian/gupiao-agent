@@ -62,10 +62,17 @@ def test_disconnect_keeps_worker_alive_and_saves_answer_once(tmp_path, monkeypat
         await iterator.aclose()
         assert not controls[0].cancelled, "transport disconnect must not cancel the run"
         assert registry.active_count == 1
+        # A new page has only its session ID, not the old SSE run identity.
+        recovered_active = server.get_chat_session(controls[0].session_id)
+        assert recovered_active["active_runs"] == [{"run_id": controls[0].run_id}]
+        other = store.get_or_create(None)
+        assert server.get_chat_session(other["id"])["active_runs"] == []
+        assert calls == ["synthetic question"]
         release.set()
         assert await asyncio.to_thread(finished.wait, 1)
         assert await asyncio.to_thread(registry.wait, controls[0].run_id, 1)
         assert registry.active_count == 0
+        assert server.get_chat_session(controls[0].session_id)["active_runs"] == []
         # Reopening the synthetic session recovers the completed answer, without replay.
         recovered = ChatStore(store.path).get_session(controls[0].session_id)
         assert recovered["messages"][-1]["content"] == "synthetic verified answer"

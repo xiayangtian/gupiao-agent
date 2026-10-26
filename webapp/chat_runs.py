@@ -220,6 +220,12 @@ class ChatRunRegistry:
             if entry is not None and entry.finish_requested:
                 self._runs.pop(run_id, None)
 
+    def active_runs(self, session_id: str) -> list[dict[str, str]]:
+        """Expose only admitted, still-running identities belonging to this session."""
+        with self._lock:
+            return [{"run_id": run_id} for run_id, entry in self._runs.items()
+                    if entry.control.session_id == session_id and not entry.future.done()]
+
     def cancel(self, session_id: str, run_id: str) -> bool:
         with self._lock:
             entry = self._runs.get(run_id)

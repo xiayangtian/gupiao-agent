@@ -4932,10 +4932,13 @@ def list_chat_sessions() -> Dict[str, Any]:
 @app.get("/api/chat/sessions/{sid}")
 def get_chat_session(sid: str) -> Dict[str, Any]:
     """会话详情（含完整消息），用于跳转历史会话继续问答"""
+    # Snapshot identity before reading persisted messages: if a worker finishes
+    # between these reads, the client polls once more rather than missing its answer.
+    active_runs = chat_run_registry.active_runs(sid)
     session = chat_store.get_session(sid)
     if session is None:
         raise HTTPException(404, f"未知会话：{sid}")
-    return session
+    return {**session, "active_runs": active_runs}
 
 
 @app.post("/api/chat/sessions")

@@ -2652,6 +2652,32 @@ async function deleteChatSession(sid) {
   } catch (_) { /* 失败保持原状 */ }
 }
 
+// Reattach by observing the admitted worker, never by resubmitting its question.
+async function recoverActiveChatRun(sid, activeRuns) {
+  if (!activeRuns || !activeRuns.length || chatStreams[sid]) return;
+  var recovery = { runId: activeRuns[0].run_id, recovering: true, answerText: '' };
+  chatStreams[sid] = recovery;
+  updateChatSendBtn();
+  while (chatStreams[sid] === recovery) {
+    await new Promise(function (resolve) { setTimeout(resolve, 1000); });
+    if (chatStreams[sid] !== recovery) return;
+    try {
+      var response = await fetch('/api/chat/sessions/' + encodeURIComponent(sid));
+      if (!response.ok && response.status !== 404) continue;
+      var data = response.ok ? await response.json() : { active_runs: [] };
+      if (chatStreams[sid] !== recovery) return;
+      if (data.active_runs && data.active_runs.length) {
+        recovery.runId = data.active_runs[0].run_id;
+        continue;
+      }
+      delete chatStreams[sid];
+      updateChatSendBtn();
+      if (response.ok && chatSessionId === sid) await openChatSession(sid);
+      return;
+    } catch (_) { /* transient read failure: retain identity and retry, never replay */ }
+  }
+}
+
 async function openChatSession(sid) {
   chatSessionId = sid;
   renderChatSessionList();
@@ -2677,6 +2703,11 @@ async function openChatSession(sid) {
     var res = await fetch('/api/chat/sessions/' + sid);
     if (res.ok) {
       var data = await res.json();
+      if (chatSessionId !== sid) return;
+      if (!chatStreams[sid] && data.active_runs && data.active_runs.length) {
+        appendThinkingBubble('#chat-history');
+        recoverActiveChatRun(sid, data.active_runs);
+      }
       for (var messageIndex = 0; messageIndex < (data.messages || []).length; messageIndex++) {
         var m = data.messages[messageIndex];
         if (!m || !m.role) continue;
