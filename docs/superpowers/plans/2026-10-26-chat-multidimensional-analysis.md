@@ -1,6 +1,6 @@
 # 智能问答多维分析覆盖与受控效果评测实施计划
 
-> **For agentic workers:** 本阶段由 20 轮 Pi improvement loop 执行；每轮先写失败测试、聚焦实现并通过固定 OS sandbox 后才提交。真实外部评测由父级运行受限 harness，不属于 Pi/sandbox 能力。
+> **For agentic workers:** 本阶段初始最多20轮 Pi improvement loop；用户于2026-10-27追加授权再执行最多20轮，累计上限40轮（每轮先写失败测试、聚焦实现并通过固定 OS sandbox 后才提交）。真实外部评测由父级运行受限 harness，不属于 Pi/sandbox 能力。
 
 **目标：** 对问题中的多个分析目标分别授权来源、取证、核算和报告完成度；缺证据明确 partial/unavailable，不以股价替代业务、财报日期或其它问题。
 
@@ -12,7 +12,7 @@
 
 ## 全局约束
 
-- Pi run 使用 `--base-ref main --max-rounds 20`，每轮最多一次原始调用与一次验证修复；遇 `no_issue` 提前停止。报告 usage 未知时保持 unknown。所有既有 Pi run 分支/worktree/report 保留。
+- 初始 Pi run 使用 `--base-ref main --max-rounds 20`；追加续跑使用经验证的候选 base、单run仍最多20轮，累计最多40轮/80次调用，每轮最多一次原始调用与一次验证修复；遇 `no_issue` 提前停止。报告 usage 未知时保持 unknown。所有既有 Pi run 分支/worktree/report 保留。每次 `repo_search` 的 `path` 必须为目录（优先仓库根目录 `.`）；查询单文件内容使用 `repo_read`，禁止把文件路径交给 `repo_search`。
 - Pi 工具及其 OS sandbox保持无网络/无 Provider 凭据；不把真实 MCP/WebSearch/应用模型调用配置给 Pi。Pi 测试缺网络 stub 即失败，sandbox 不可用即停止。
 - 使用固定合成问题和填充文本；绝不复制私有会话的原问句、回答、数字、长文本、搜索词或身份到 cases、spec、report、日志。真实线上评测只使用公开 A 股代码和合成问题，隔离临时会话/索引，不读写用户真实 `data/`、`reports/` 或记忆。
 - 真实线上验证只可由独立外层固定评测器执行：真实外部行情/财务 MCP/Tencent/AkShare/WebSearch**物理请求合计 ≤20 次**，真实应用回答模型**物理请求 ≤10 次**；包括 list-tools、失败、重试和所有网络 attempts。评测前必须以进程内原子预算账本拦截超限请求，重试不能复位计数；无法在请求发出前硬拦截时不得启动 live 请求。
@@ -32,7 +32,8 @@
 - 累计16/20轮尝试、16/40 Pi调用；剩余最多4轮、8次调用。下一续跑必须从已验证提交 `0328bbd` 开始，并在任何工具/验证错误后停止。
 - `chat-analysis-coverage-continue5-20261026` 首轮新增复合目标回归后，单次修复验证仍有1 failed、37 passed：第三季度报告时间污染行情窗口。该run无提交，未提交改动与报告保留。
 - 用户批准后，父级在隔离候选分支按TDD修复：先复现6 failed、54 passed，再提交 `e1f936a`。通过固定OS sandbox的 `test_chat_time.py`、`test_chat_request_resolution.py`、`test_chat_horizon_matrix.py`：96 passed，`git diff --check`通过。修复将报告季度词从行情期限扫描中排除，保留明确滚动窗口与20交易日趋势默认。该提交仅在阶段B候选分支，未合入main。
-- 续跑 `chat-analysis-coverage-continue6-20261026` 使用剩余3轮：前两轮分别提交 `09d06b7`（走势请求不降级报价，103 passed、3 warnings）和 `fec8373`（趋势覆盖要求至少两个不同日期，53 passed），均通过固定OS sandbox；第3轮因 `repo_search` 把文件路径当目录导致工具拒绝，按约束停止。报告/worktree保留。累计20/20轮尝试、20/40次Pi调用计数（历史一调用usage仍未知）；真实来源/应用回答模型请求为0。阶段B仍未完成，候选代码未合入main；预算已耗尽，不再自动续跑。
+- 续跑 `chat-analysis-coverage-continue6-20261026` 使用原预算剩余3轮：前两轮分别提交 `09d06b7`（走势请求不降级报价，103 passed、3 warnings）和 `fec8373`（趋势覆盖要求至少两个不同日期，53 passed），均通过固定OS sandbox；第3轮因 `repo_search` 把文件路径当目录导致工具拒绝，按约束停止。报告/worktree保留。原20轮预算已耗尽；调用统计20/40（历史一调用usage仍未知）；真实来源/应用回答模型请求为0。阶段B仍未完成，候选代码未合入main。
+- 用户于2026-10-27授权在原20轮之外追加最多20轮（累计最多40轮/80次调用）。对当前候选能力的代码/测试检查显示：AnalysisCoverage严格数据契约、AnswerRun可选序列化、复合任务解析元数据、20交易日默认与至少双日期趋势门槛已存在；但server终态尚未生成AnalysisCoverage，任务维度未驱动来源授权/执行计划/答案综合；fixture中缺少复合披露日期/经营/估值等目标，尚无可量化的端到端多维覆盖评测。因此能力为“安全脚手架和行情趋势子集部分完成”，不满足设计目标。追加run应先建立合成多维基线，再优先完成 coverage 到来源执行/答案终态的离线闭环；不调用真实来源/回答模型，直到离线门槛通过。
 
 ---
 
