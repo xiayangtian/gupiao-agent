@@ -1,6 +1,6 @@
 # 智能问答多维分析覆盖与受控效果评测实施计划
 
-> **For agentic workers:** 本阶段由 20 轮 Pi improvement loop 执行；每轮先写失败测试、聚焦实现并通过固定 OS sandbox 后才提交。真实外部评测由父级运行受限 harness，不属于 Pi/sandbox 能力。
+> **For agentic workers:** 本阶段初始最多20轮 Pi improvement loop；用户于2026-10-27追加授权再执行最多20轮，累计上限40轮（每轮先写失败测试、聚焦实现并通过固定 OS sandbox 后才提交）。真实外部评测由父级运行受限 harness，不属于 Pi/sandbox 能力。
 
 **目标：** 对问题中的多个分析目标分别授权来源、取证、核算和报告完成度；缺证据明确 partial/unavailable，不以股价替代业务、财报日期或其它问题。
 
@@ -12,7 +12,7 @@
 
 ## 全局约束
 
-- Pi run 使用 `--base-ref main --max-rounds 20`，每轮最多一次原始调用与一次验证修复；遇 `no_issue` 提前停止。报告 usage 未知时保持 unknown。所有既有 Pi run 分支/worktree/report 保留。
+- 初始 Pi run 使用 `--base-ref main --max-rounds 20`；追加续跑使用经验证的候选 base、单run仍最多20轮，累计最多40轮/80次调用，每轮最多一次原始调用与一次验证修复；遇 `no_issue` 提前停止。报告 usage 未知时保持 unknown。所有既有 Pi run 分支/worktree/report 保留。每次 `repo_search` 的 `path` 必须为目录（优先仓库根目录 `.`）；查询单文件内容使用 `repo_read`，禁止把文件路径交给 `repo_search`。
 - Pi 工具及其 OS sandbox保持无网络/无 Provider 凭据；不把真实 MCP/WebSearch/应用模型调用配置给 Pi。Pi 测试缺网络 stub 即失败，sandbox 不可用即停止。
 - 使用固定合成问题和填充文本；绝不复制私有会话的原问句、回答、数字、长文本、搜索词或身份到 cases、spec、report、日志。真实线上评测只使用公开 A 股代码和合成问题，隔离临时会话/索引，不读写用户真实 `data/`、`reports/` 或记忆。
 - 真实线上验证只可由独立外层固定评测器执行：真实外部行情/财务 MCP/Tencent/AkShare/WebSearch**物理请求合计 ≤20 次**，真实应用回答模型**物理请求 ≤10 次**；包括 list-tools、失败、重试和所有网络 attempts。评测前必须以进程内原子预算账本拦截超限请求，重试不能复位计数；无法在请求发出前硬拦截时不得启动 live 请求。
@@ -25,6 +25,7 @@
 - 基线隔离修复 `f246a7b` 只改评测 harness/fixture：每次 `OfflineChatHarness` 把 `TASK_DB_PATH` 指向本轮 workspace，并在退出时恢复原环境；版本标识更新为 suite/harness `chat-runtime-offline-v3`、provider fixture `fixed-offline-v2`。
 - 固定合成路由实际计数包含 intent、plan、answer 及研究/Web 工具轮次。19 个 case 的 `max_calls.model` 按隔离 fixture 的已观测物理调用上界更新；不放宽真实线上评测的 20 external / 10 answer-model 预算。suite fingerprint 变化，旧版本结果不得直接比较。
 - 在固定 OS sandbox、无 Provider 凭据下，评测 cases/runner/report 与任务库隔离聚焦验证 105 passed、3 warnings，`git diff --check` 通过。阶段 B loop 基线从含此评测基础修复、但尚无阶段 B 产品改动的 `main` (`f246a7b`) 开始。
+- 用户2026-10-27授权追加最多20轮。当前候选基线 fec8373已完成：严格AnalysisCoverage合同/AnswerRun字段/版本化任务意图、20交易日默认、报告季度解析隔离、走势不能降级报价、趋势至少两个不同日期；固定sandbox单项验证均有记录。尚未实现coverage按任务绑定来源、复合执行及答案前终态检查；也没有覆盖趋势+披露日期/业务/估值的固定端到端合成基线。因此本续跑先补合成基线与baseline记录，再推进Task 4–6离线闭环；真实来源/回答模型继续为0，未通过离线门槛前禁止live评测。
 
 ---
 
