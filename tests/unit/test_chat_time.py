@@ -19,6 +19,14 @@ SH = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 10, 5, 10, 0, tzinfo=SH)
 
 
+@pytest.mark.parametrize("period", ["最近0交易日", "最近零天", "最近0个月"])
+def test_zero_duration_never_falls_back_to_recent_window(period):
+    api = _api()
+    question = f"分析600001的股价走势，{period}"
+    assert api.has_market_period_expression(question)
+    assert api.resolve_market_window(question, NOW) is None
+
+
 def test_last_week_is_previous_calendar_week_in_shanghai():
     api = _api()
     window = api.resolve_market_window("A股上周复盘", NOW)

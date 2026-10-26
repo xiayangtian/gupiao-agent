@@ -39,7 +39,8 @@ def test_explicit_market_window_wins_over_conflicting_model_time():
 
 
 def test_unparseable_explicit_equity_window_never_defaults_or_uses_model_time():
-    for user_time in ("未来", "2026-02-30", "2026-10-09至2026-10-01"):
+    for user_time in ("未来", "2026-02-30", "2026-10-09至2026-10-01",
+                      "最近0交易日", "最近零天", "最近0个月"):
         question = f"分析600001的股价走势，{user_time}"
         for model_time in ("", question, user_time, "今日"):
             result = resolve_chat_request(

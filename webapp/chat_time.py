@@ -317,6 +317,10 @@ def resolve_market_window(question: str, now: datetime | None = None) -> MarketW
         return MarketWindow(f"近{count}{'季度' if unit == 'quarter' else '年' if unit == 'year' else '个月'}",
                             "explicit", _subtract_months(today, months), today, None)
 
+    # An explicit but invalid duration (e.g. zero days) is not vague recency.
+    if _MARKET_DURATION_RE.search(text):
+        return None
+
     fuzzy = next((term for term in _FUZZY_MARKET_HORIZONS if term in text), None)
     if fuzzy:
         if fuzzy in {"短期", "短线"}:
