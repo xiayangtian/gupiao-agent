@@ -23,7 +23,7 @@
 | [行情与 MCP 基本面](#market-mcp) | 实时行情、K 线、基本面/MCP 工具与 A 股日/周复盘 | `financial_report_fetcher/market/tencent.py`、`financial_report_fetcher/market/mcp_client.py`、`financial_report_fetcher/rag/mcp_tools.py`、`webapp/execution_executor.py`、`webapp/mcp_guard.py` | `test_market_*.py`、`test_mcp_*.py`、`test_execution_*recap.py` | `61135a2`：受控 A 股复盘市场概览 |
 | [投资资讯](#investment-news) | 本地市场与最多 20 只共享自选股资讯、原文回链、定时任务窗口自动刷新、分组筛选/排序（市场资讯无个股筛选；自选股资讯限已添加股票）、按日回看的 AI 综述、自选股资讯卡片突出展示关联股票名称 | `webapp/investment_news_store.py`、`investment_news_sources.py`、`investment_news.py`、`investment_news_scheduler.py`、`webapp/server.py`、`webapp/static/investment_news_polling.js`、`webapp/static/investment_news.js` | `test_investment_news_*.py`、`test_investment_news_polling_js.py`、`test_server_api.py`、`test_investment_news_status_ui.py`、browser QA fixture `investment_news_test_app.py` | `c1899a4`：定时运行按时窗轮询并自动刷新，修正筛选/排序布局；`956728a`：综述日期入口置顶、分开市场/自选股快捷日期，并服务端限制自选股要点引用范围；`21b3d2a`：采集后定位最新资讯日、自选股日期区间与历史综述回看；`53fc9e5`：突出显示最近成功运行时间并自动隐藏终态提示；`7df28fa`：单机投资资讯与独立综述流程；`ec9e7bd`：投资资讯分页导航、综述运行状态持久化和失败提示优化、自选股资讯卡片展示关联股票名称。相关单测/API 共 211 passed，资讯与聊天目标浏览器回归 21 passed |
 | [任务与运行可靠性](#runtime) | 分析任务后台执行、取消、恢复和 SSE/轮询 | `webapp/tasks.py`、`task_store.py`、`server.py` | `test_tasks.py`、`test_server_api.py` | 见设计台账登记证据 |
-| [本机 Pi 代码改进闭环](#pi-improvement-loop) | 开发者显式启动本机 Pi，在隔离 worktree 内最多 5 轮改进并逐轮离线验证；不参与在线应用请求，不自动合并/推送/重启 | `scripts/pi_improvement/cli.py`、`controller.py`、`pi_runner.py`、`pi_tools_core.mjs`、`validation.py`、`worktree.py`、`reporting.py` | `tests/unit/test_pi_improvement_cli.py`、`test_pi_improvement_controller.py`、`test_pi_improvement_validation.py`、`test_pi_improvement_worktree.py` | `3a52df1`：阶段 1 CLI、有界控制器、固定工具边界与 fail-closed sandbox 验证已快进合入；宿主聚焦回归 108 passed，clean-worktree sandbox 回归 106 passed / 2 skipped；无真实 Pi/Provider 请求。`c86b85d`：preflight 增加 run-id 目标唯一性与 main worktree 改动数量检查，报告路径与 controller sidecar 对齐；仅本地只读检查。`add1345`：将 `setActiveTools` 延后到 Pi `session_start`，修复当前 Pi CLI 的扩展加载失败；宿主111 passed、sandbox 109 passed / 2 skipped，PI_OFFLINE 无 prompt RPC 扩展加载 smoke 成功。`a7a3c1c`：runner新增allowlist失败分类与usage保留，原始stderr/provider错误仅在进程内分类、不写入报告；聚焦回归115 passed。`a4519cc`：CLI验证context-file后传递相对路径，供新建目标worktree读取基线文件；宿主聚焦回归116 passed，sandbox 60 passed。`f5df4a9`：repo_read支持有界1-based `start_line`/`max_lines` 分块读取大文件（4 MiB文件/24 KiB响应上限），路径保护不变，`repo_edit`文件上限320 KiB、`repo_write`保持128 KiB；宿主聚焦121 passed、sandbox 31 passed。`9559c8b`：repo_edit对既有常规文件支持≤320 KiB唯一精确替换，repo_write仍128 KiB；host suite 124 passed，sandbox 34 passed |
+| [本机 Pi 代码改进闭环](#pi-improvement-loop) | 开发者显式启动本机 Pi，在隔离 worktree 内默认/最多 20 轮改进并逐轮离线验证；不参与在线应用请求，不自动合并/推送/重启 | `scripts/pi_improvement/cli.py`、`controller.py`、`pi_runner.py`、`pi_tools_core.mjs`、`validation.py`、`worktree.py`、`reporting.py` | `tests/unit/test_pi_improvement_cli.py`、`test_pi_improvement_controller.py`、`test_pi_improvement_validation.py`、`test_pi_improvement_worktree.py` | `3a52df1`：阶段 1 CLI、有界控制器、固定工具边界与 fail-closed sandbox 验证已快进合入；宿主聚焦回归 108 passed，clean-worktree sandbox 回归 106 passed / 2 skipped；无真实 Pi/Provider 请求。`c86b85d`：preflight 增加 run-id 目标唯一性与 main worktree 改动数量检查，报告路径与 controller sidecar 对齐；仅本地只读检查。`add1345`：将 `setActiveTools` 延后到 Pi `session_start`，修复当前 Pi CLI 的扩展加载失败；宿主111 passed、sandbox 109 passed / 2 skipped，PI_OFFLINE 无 prompt RPC 扩展加载 smoke 成功。`a7a3c1c`：runner新增allowlist失败分类与usage保留，原始stderr/provider错误仅在进程内分类、不写入报告；聚焦回归115 passed。`a4519cc`：CLI验证context-file后传递相对路径，供新建目标worktree读取基线文件；宿主聚焦回归116 passed，sandbox 60 passed。`f5df4a9`：repo_read支持有界1-based `start_line`/`max_lines` 分块读取大文件（4 MiB文件/24 KiB响应上限），路径保护不变，`repo_edit`文件上限320 KiB、`repo_write`保持128 KiB；宿主聚焦121 passed、sandbox 31 passed。`9559c8b`：repo_edit对既有常规文件支持≤320 KiB唯一精确替换，repo_write仍128 KiB；host suite 124 passed，sandbox 34 passed |
 
 ---
 
@@ -227,14 +227,14 @@
 <a id="pi-improvement-loop"></a>
 ## 本机 Pi 代码改进闭环
 
-**开发者行为**：使用独立 CLI 为本地仓库指定一个明确目标；控制器最多运行 5 轮，验证通过的轮次才提交到隔离分支，最终保留报告与 worktree 供人工审查。
+**开发者行为**：使用独立 CLI 为本地仓库指定一个明确目标；默认最多运行 20 轮（`--max-rounds` 1–20），验证通过的轮次才提交到隔离分支，最终保留报告与 worktree 供人工审查。每轮最多一次初始 Pi 调用和一次验证修复，潜在最多 40 次 Pi 调用；`no_issue` 等状态可提前结束。
 
 | 项目 | 定位信息 |
 | --- | --- |
 | 核心代码 | `scripts/pi_improvement/cli.py`、`scripts/pi_improvement/controller.py`、`scripts/pi_improvement/models.py`、`scripts/pi_improvement/pi_runner.py`、`scripts/pi_improvement/pi_tools.ts`、`scripts/pi_improvement/pi_tools_core.mjs`、`scripts/pi_improvement/repo_path_guard.mjs`、`scripts/pi_improvement/validation.py`、`scripts/pi_improvement/worktree.py`、`scripts/pi_improvement/reporting.py` |
 | 关键不变量 | Pi 只使用固定仓库工具和结构化报告，不开放任意 shell/MCP/网络工具；测试只执行固定 allowlist，在 Provider 凭据剥离的 macOS sandbox 中运行；验证失败不提交、不清理 worktree；不自动合并、推送或重启。Pi CLI 本身仍继承宿主权限，工具边界不等于完整 OS 沙箱。该开发工具不接入 Web 请求或后台任务。 |
-| 验证 | `tests/unit/test_pi_improvement_cli.py`、`tests/unit/test_pi_improvement_controller.py`、`tests/unit/test_pi_improvement_validation.py`、`tests/unit/test_pi_improvement_worktree.py`、`tests/unit/test_pi_improvement_paths.py`、`tests/unit/test_pi_improvement_tools.py`、`tests/unit/test_pi_improvement_runner.py`、`tests/unit/test_design_registry.py` |
-| 设计与使用 | [用户指南](pi-improvement-loop.md)、[阶段 1 设计](superpowers/specs/2026-10-22-pi-improvement-loop-design.md)、[阶段 1 计划](superpowers/plans/2026-10-22-pi-improvement-loop.md) |
+| 验证 | `tests/unit/test_pi_improvement_cli.py`、`tests/unit/test_pi_improvement_controller.py`、`tests/unit/test_pi_improvement_models.py`、`tests/unit/test_pi_improvement_validation.py`、`tests/unit/test_pi_improvement_worktree.py`、`tests/unit/test_pi_improvement_paths.py`、`tests/unit/test_pi_improvement_tools.py`、`tests/unit/test_pi_improvement_runner.py`、`tests/unit/test_design_registry.py` |
+| 设计与使用 | [用户指南](pi-improvement-loop.md)、[阶段 1 设计](superpowers/specs/2026-10-22-pi-improvement-loop-design.md)、[阶段 1 计划](superpowers/plans/2026-10-22-pi-improvement-loop.md)、[20 轮容量设计](superpowers/specs/2026-10-26-pi-loop-20-round-capacity-design.md)、[阶段 A 实施计划](superpowers/plans/2026-10-26-pi-loop-20-round-capacity.md) |
 
 **变更记录**
 
@@ -243,6 +243,7 @@
 - `a7a3c1c`：runner从Pi最终assistant错误事件和bounded stderr中只映射固定类别（认证、额度、速率限制、模型不可用、网络、扩展等），报告不保留原始错误文本；错误事件若提供usage则照常记录。fake-Pi回归覆盖敏感字符串不泄露；聚焦套件115 passed。
 - `a4519cc`：CLI在调用worktree控制器前校验context文件，但把路径转换为repo-relative再传入；Pi从新建的main目标worktree读取对应基线文件，而不访问启动工具worktree的绝对路径。宿主聚焦套件116 passed；OS sandbox CLI/runner/controller 60 passed。
 - `c86b85d`：preflight 增加目标 branch/worktree/report 冲突只读检查、当前 main worktree 改动数量摘要及验证脚本路径检查；修正阶段 2 计划中的 sidecar 报告路径，不改变 Web 在线逻辑。
+- `3a723f7`：默认值与硬上限扩至 20 轮，统一 models/CLI/runner prompt/round commit 的边界，使用说明同步；每轮一次验证修复、OS sandbox、工具权限与提交流程不变。固定 OS sandbox 聚焦回归 91 passed，无真实 Pi/Provider 请求。
 
 ## 维护规则
 
