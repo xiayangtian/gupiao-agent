@@ -186,6 +186,32 @@ def test_answer_run_coverage_constructor_and_legacy_compatibility():
         assert run.to_dict()["analysis_coverage"] is None
 
 
+@pytest.mark.parametrize("status", ["partial", "unavailable", "needs_clarification"])
+def test_answer_run_cannot_complete_with_missing_required_task(status):
+    from webapp.chat_models import AnswerRun
+
+    raw = payload()
+    raw["items"][1]["status"] = status
+    run = AnswerRun(content="synthetic answer", status="completed", analysis_coverage=parse(raw))
+    assert run.status == "partial"
+    assert run.to_dict()["status"] == "partial"
+    restored = AnswerRun.from_dict({"status": "completed", "analysis_coverage": raw})
+    assert restored.status == "partial"
+    assert restored.analysis_coverage.to_dict() == raw
+
+
+def test_answer_run_preserves_complete_and_non_success_statuses():
+    from webapp.chat_models import AnswerRun
+
+    raw = payload()
+    raw["items"][1]["required"] = False
+    raw["complete"] = True
+    assert AnswerRun(content="", status="completed", analysis_coverage=parse(raw)).status == "completed"
+    for status in ("partial", "failed", "stopped", "waiting_consent"):
+        run = AnswerRun(content="", status=status, analysis_coverage=parse(payload()))
+        assert run.status == status
+
+
 def test_closed_task_set_matches_approved_contract():
     from webapp.chat_analysis_coverage import AnalysisTaskKind, CoverageStatus
     assert {v.value for v in AnalysisTaskKind} == {

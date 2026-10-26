@@ -949,6 +949,10 @@ class AnswerRun:
             raise ValueError("plan_status must be a string")
         if self.analysis_coverage is not None and not isinstance(self.analysis_coverage, AnalysisCoverage):
             raise ValueError("analysis_coverage must be an AnalysisCoverage or null")
+        if self.status == "completed" and self.analysis_coverage is not None and not self.analysis_coverage.complete:
+            # Missing required tasks cannot be reported as a complete answer,
+            # including when restoring persisted runs. Preserve usable content.
+            object.__setattr__(self, "status", "partial")
         if self.knowledge_basis not in {"", "model_knowledge_unretrieved"}:
             raise ValueError("knowledge_basis is unsupported")
         if self.knowledge_basis and (self.facts or self.artifacts or self.tool_artifacts):
