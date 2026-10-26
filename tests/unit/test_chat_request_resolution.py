@@ -96,12 +96,42 @@ def test_explicit_market_subject_and_time_are_preserved_while_missing_time_defau
 
     assert isinstance(equity, ResolvedRequest)
     assert equity.route.intent == "market_trend"
-    assert equity.market_window.label == "今日"
-    assert "默认时间：今日" in equity.effective_question
+    assert equity.market_window.trading_days == 20
+    assert "默认时间：近20交易日" in equity.effective_question
     assert isinstance(broad_explicit_window, ResolvedRequest)
     assert broad_explicit_window.market_window.trading_days == 5
     assert broad_explicit_window.window_origin == "explicit"
     assert "默认时间：今日" not in broad_explicit_window.effective_question
+
+
+def test_synthetic_equity_trend_default_freezes_twenty_trading_days():
+    result = resolve_chat_request(
+        "分析合成甲公司走势", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成甲公司", "trend"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_trend"
+    assert result.market_window.trading_days == 20
+    assert result.market_window.label == "近20交易日"
+    assert result.window_origin == "default"
+    assert "默认时间：近20交易日" in result.effective_question
+    assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_synthetic_equity_explicit_windows_and_quote_do_not_inherit_trend_default():
+    for text, task, time, expected_days in (
+        ("合成甲公司今日走势", "trend", "今日", None),
+        ("合成甲公司近5交易日走势", "trend", "近5交易日", 5),
+        ("合成甲公司现价多少", "quote", "", None),
+    ):
+        result = resolve_chat_request(
+            text, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成甲公司", task, time),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.market_window.trading_days == expected_days
+        assert "近20交易日" not in result.effective_question
+        assert result.route.intent == ("market_quote" if task == "quote" else "market_trend")
 
 
 def test_unparseable_market_time_still_requires_clarification():
@@ -341,7 +371,7 @@ def test_broad_market_request_does_not_require_a_company():
     assert recent.market_window.trading_days == 5
 
 
-def test_company_market_request_without_period_defaults_to_today():
+def test_company_market_request_without_period_defaults_to_twenty_trading_days():
     result = resolve_chat_request(
         "分析福耀玻璃股价走势", ScopeRequest.auto(), None, NOW,
         analysis=_analysis("market_analysis", "equity", "福耀玻璃", "trend"),
@@ -349,9 +379,9 @@ def test_company_market_request_without_period_defaults_to_today():
 
     assert isinstance(result, ResolvedRequest)
     assert result.route.intent == "market_trend"
-    assert result.market_window.label == "今日"
+    assert result.market_window.trading_days == 20
     assert result.window_origin == "default"
-    assert result.effective_question.endswith("默认时间：今日）")
+    assert result.effective_question.endswith("默认时间：近20交易日）")
 
 
 def test_company_recent_market_request_defaults_to_five_trading_days():

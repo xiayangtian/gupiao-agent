@@ -376,11 +376,16 @@ def resolve_chat_request(
         and (not analysis.time_expression.strip() or analysis.time_expression.strip() == text)
         and not has_market_period_expression(time_text)
     ):
-        window = resolve_market_window("今日", now)
+        default_horizon = (
+            "近20交易日"
+            if route.intent == "market_trend" and analysis.subject_kind == "equity"
+            else "今日"
+        )
+        window = resolve_market_window(default_horizon, now)
         if window is not None:
             default_market_window = True
             window_origin = "default"
-            effective_question = f"{text} 今日"
+            effective_question = f"{text} {window.label}"
 
     if isinstance(pending, Mapping) and _pending_is_fresh(pending, now):
         pending_route = _route_for_pending(str(pending.get("intent") or ""))
@@ -451,8 +456,8 @@ def resolve_chat_request(
     defaults = []
     if default_a_share and not _has_explicit_market_subject(text, analysis):
         defaults.append("默认范围：A股大盘")
-    if default_market_window:
-        defaults.append("默认时间：今日")
+    if default_market_window and window is not None:
+        defaults.append(f"默认时间：{window.label}")
     if defaults:
         effective_question = f"{text}（{ '；'.join(defaults) }）"
     return ResolvedRequest(
