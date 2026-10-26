@@ -2941,13 +2941,15 @@ async def chat_stream(body: StreamChatRequest, request: Request) -> StreamingRes
 
     async def events():
         yield _sse("session", {"session_id": sid})
-        yield _sse("run_started", {"run_id": run_id})
-        yield _sse("reasoning_stage", {"stage": "planning", "message": "正在准备分析步骤…"})
         if not chat_run_registry.start(control, run_worker):
             channel.close()
             yield _sse("error", {"error": "当前问答任务较多，请稍后重试。", "run_id": run_id})
             return
         try:
+            # Publish only admitted identities, and cover these early yields with
+            # detach cleanup so an immediate disconnect cannot strand the worker.
+            yield _sse("run_started", {"run_id": run_id})
+            yield _sse("reasoning_stage", {"stage": "planning", "message": "正在准备分析步骤…"})
             while True:
                 if control.expired and not control.cancelled:
                     control.cancel("deadline")
