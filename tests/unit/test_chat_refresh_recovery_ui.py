@@ -24,6 +24,48 @@ def _function_source(source, name):
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_session_switch_during_research_read_does_not_render_old_answers():
+    source = (Path(__file__).parents[2] / "webapp/static/app.js").read_text()
+    script = _function_source(source, "openChatSession") + """
+let chatSessionId = null;
+const chatStreams = {}, rendered = [];
+const $ = () => null;
+const renderChatSessionList = () => {};
+const clearChatHistory = () => {};
+const updateChatSendBtn = () => {};
+const scrollChatToBottom = () => {};
+const appendAssistantRun = (target, message) => rendered.push(message.content);
+const appendChatMsg = (target, role, content) => rendered.push(content);
+let releaseResearch, researchStarted;
+const started = new Promise(resolve => { researchStarted = resolve; });
+const fetch = async url => {
+  if (url.includes('/research/')) {
+    researchStarted();
+    return new Promise(resolve => { releaseResearch = () => resolve({ok: true,
+      json: async () => ({run: {}})}); });
+  }
+  return {ok: true, json: async () => ({messages: url.endsWith('/old') ? [
+    {role: 'assistant', content: 'old research answer', run: {research_run_id: 'synthetic-run'}},
+    {role: 'user', content: 'old followup'},
+  ] : [{role: 'user', content: 'new session question'}]})};
+};
+(async () => {
+  const oldLoad = openChatSession('old');
+  await started;
+  await openChatSession('new');
+  releaseResearch();
+  await oldLoad;
+  console.log(JSON.stringify({chatSessionId, rendered}));
+})().catch(err => { console.error(err); process.exit(1); });
+"""
+    result = subprocess.run([shutil.which("node"), "-e", script], check=True,
+                            capture_output=True, text=True)
+    assert json.loads(result.stdout) == {
+        "chatSessionId": "new", "rendered": ["new session question"],
+    }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_recovery_polls_original_session_then_loads_persisted_answer():
     source = (Path(__file__).parents[2] / "webapp/static/app.js").read_text()
     assert "recoverActiveChatRun(sid, data.active_runs)" in _function_source(source, "openChatSession")

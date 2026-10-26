@@ -2723,6 +2723,8 @@ async function openChatSession(sid) {
               if (researchResponse.ok) researchRun = (await researchResponse.json()).run;
             } catch (_) { /* answer remains readable if a historic research record is unavailable */ }
           }
+          // Research reads may finish after navigation; never render into another session.
+          if (chatSessionId !== sid) return;
           appendAssistantRun('#chat-history', { content: m.content, run: m.run, research_run: researchRun,
             created_at: m.created_at });
         }
