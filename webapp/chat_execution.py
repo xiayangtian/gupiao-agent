@@ -205,7 +205,10 @@ def market_task_status(
                          if _company_symbol_matches(row, code) and _date_in_window(_source_date(source, row), window))
             dated = {_source_date(source, row) for row in rows}
             dated.discard(None)
-            if window and window.kind == "rolling_trading_days":
+            # A successful source (or duplicate rows) cannot turn one date into a trend.
+            if len(dated) < 2:
+                evidence_status = "partial"
+            elif window and window.kind == "rolling_trading_days":
                 evidence_status = (
                     "completed" if len(dated) >= (window.trading_days or 5) and source.status == "success"
                     else "partial"

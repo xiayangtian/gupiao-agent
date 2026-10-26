@@ -405,6 +405,32 @@ def test_market_task_requires_matching_dated_bars_and_never_trusts_empty_verific
     assert market_task_status("market_trend", scope, window, [], "passed") == "failed"
 
 
+@pytest.mark.parametrize("window_kind", ["explicit", "calendar_week", "rolling_trading_days"])
+@pytest.mark.parametrize("sample_days, expected", [((5,), "partial"), ((5, 5), "partial"), ((5, 6), "completed")])
+def test_market_trend_requires_two_distinct_dates_even_when_source_succeeds(window_kind, sample_days, expected):
+    from datetime import date
+
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow(
+        "synthetic interval", window_kind,
+        None if window_kind == "rolling_trading_days" else date(2026, 10, 5),
+        date(2026, 10, 9), 1 if window_kind == "rolling_trading_days" else None,
+    )
+    source = SourceResult(
+        "synthetic-kline", "fixture", "kline", "market", "success",
+        as_of="2026-10-09",
+        payload=tuple({"symbol": "600001", "date": f"2026-10-{day:02d}", "close": 10 + day}
+                      for day in sample_days),
+    )
+    assert market_task_status(
+        "market_trend", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == expected
+
+
 def test_market_quote_requires_matching_company_and_timestamp():
     from datetime import date
 
