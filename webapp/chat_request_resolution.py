@@ -8,7 +8,7 @@ from typing import Any, Literal, Mapping
 
 from webapp.chat_followups import PreviousTurnContext, is_context_only_followup
 from webapp.chat_intent import ChatIntentAnalysis
-from webapp.chat_policy import QuestionRoute
+from webapp.chat_policy import QuestionRoute, QuestionRouter
 from webapp.chat_scope import ScopeRequest
 from webapp.chat_time import (
     MarketWindow, has_market_period_expression, is_fuzzy_market_horizon,
@@ -301,10 +301,16 @@ def resolve_chat_request(
         route = QuestionRoute("general_web", False, False)
     else:
         route = _route_from_analysis(analysis)
-    # A validated attribution intent needs fresh evidence, even when the
-    # question refers to a chart or source from the previous answer.
+    attribution = analysis.category == "market_analysis" and (
+        analysis.task_kind == "attribution" or QuestionRouter.is_market_attribution(text)
+    )
+    if attribution:
+        # Keep explicit causes on the approved web-only path even if the model
+        # labels them recap, or a previous market turn would otherwise win.
+        route = QuestionRoute("general_web", route.requires_company, False)
+    # Attribution needs fresh evidence even when referring to a previous chart.
     context_only_followup = (
-        analysis.task_kind != "attribution"
+        not attribution and analysis.task_kind != "attribution"
         and not pending_fresh and is_context_only_followup(text, previous_context)
     )
     if context_only_followup:
