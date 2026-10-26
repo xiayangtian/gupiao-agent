@@ -96,8 +96,9 @@ def _source_rows(source: SourceResult) -> tuple[Mapping[str, object], ...]:
     return ()
 
 
-def _source_date(source: SourceResult, row: Mapping[str, object] | None = None) -> date | None:
-    raw = source.as_of or ""
+def _source_date(source: SourceResult, row: Mapping[str, object] | None = None, *,
+                 allow_source_fallback: bool = True) -> date | None:
+    raw = (source.as_of or "") if allow_source_fallback else ""
     if row is not None:
         raw = str(row.get("date") or row.get("trade_date") or row.get("as_of") or row.get("time") or raw)
     try:
@@ -228,10 +229,12 @@ def market_task_status(
         # Assess each source independently: raw row count may include duplicates
         # or other companies and must not hide an already sufficient source.
         for source in matching:
+            # Source as_of describes the response, not an undated bar's sample day.
             rows = tuple(row for row in _source_rows(source)
-                         if _company_symbol_matches(row, code) and _date_in_window(_source_date(source, row), window)
+                         if _company_symbol_matches(row, code)
+                         and _date_in_window(_source_date(source, row, allow_source_fallback=False), window)
                          and _has_usable_close(row))
-            dated = {_source_date(source, row) for row in rows}
+            dated = {_source_date(source, row, allow_source_fallback=False) for row in rows}
             dated.discard(None)
             # A successful source (or duplicate rows) cannot turn one date into a trend.
             if len(dated) < 2:

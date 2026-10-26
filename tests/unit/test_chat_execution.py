@@ -498,6 +498,35 @@ def test_market_trend_counts_only_dates_with_usable_close(close, expected, windo
     ) == expected
 
 
+@pytest.mark.parametrize("window_kind", ["explicit", "rolling_trading_days"])
+@pytest.mark.parametrize("date_field", [None, "date", "trade_date", "as_of", "time"])
+def test_market_trend_requires_row_dates_not_source_as_of(window_kind, date_field):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow(
+        "synthetic interval", window_kind,
+        None if window_kind == "rolling_trading_days" else date(2026, 10, 8),
+        date(2026, 10, 9), 2 if window_kind == "rolling_trading_days" else None,
+    )
+    second_row = {"symbol": "600001", "close": 11}
+    if date_field is not None:
+        second_row[date_field] = "2026-10-09"
+    source = SourceResult(
+        "synthetic-undated", "fixture", "kline", "market", "success",
+        as_of="2026-10-09", payload=(
+            {"symbol": "600001", "date": "2026-10-08", "close": 10},
+            second_row,
+        ),
+    )
+    assert market_task_status(
+        "market_trend", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == ("partial" if date_field is None else "completed")
+
+
 def test_market_quote_requires_matching_company_and_timestamp():
     from datetime import date
 
