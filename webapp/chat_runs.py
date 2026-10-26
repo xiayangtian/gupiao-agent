@@ -89,6 +89,7 @@ class ChatEventChannel:
         self._queue: queue.Queue[Any] = queue.Queue(maxsize=maxsize)
         self._lock = threading.Lock()
         self._closed = False
+        self._detached = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._wake: asyncio.Event | None = None
 
@@ -104,6 +105,10 @@ class ChatEventChannel:
     def publish(self, event: Any, control: ChatRunControl, *, terminal: bool = False) -> bool:
         while True:
             with self._lock:
+                # A disconnected transport no longer needs event delivery, but
+                # the worker must still reach its normal persistence path.
+                if self._detached:
+                    return True
                 if self._closed:
                     return False
             try:
@@ -153,6 +158,12 @@ class ChatEventChannel:
                 await asyncio.wait_for(wake.wait(), timeout=remaining)
             except asyncio.TimeoutError:
                 return None
+
+    def detach(self) -> None:
+        """Discard future delivery without stopping the producer or retaining events."""
+        with self._lock:
+            self._detached = True
+        self.close()
 
     def close(self) -> None:
         with self._lock:

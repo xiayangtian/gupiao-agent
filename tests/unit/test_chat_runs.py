@@ -89,6 +89,29 @@ def test_event_channel_cancel_unblocks_a_producer_waiting_on_full_queue():
     asyncio.run(scenario())
 
 
+def test_detach_releases_backpressure_without_cancelling_worker():
+    control = ChatRunControl("s", "r", timeout_seconds=2)
+    channel = ChatEventChannel(maxsize=1)
+    assert channel.publish({"event": 1}, control)
+    results = []
+    publisher = threading.Thread(target=lambda: results.append(
+        channel.publish({"event": 2}, control)
+    ))
+    publisher.start()
+    try:
+        channel.detach()
+        publisher.join(timeout=1)
+        assert not publisher.is_alive()
+        assert results == [True]
+        assert not control.cancelled
+        for i in range(10):
+            assert channel.publish({"event": i}, control, terminal=True)
+        assert channel.qsize <= 1
+    finally:
+        channel.close()
+        publisher.join(timeout=1)
+
+
 def test_close_wakes_async_consumer_and_rejects_new_events():
     async def scenario():
         channel = ChatEventChannel(maxsize=1)
