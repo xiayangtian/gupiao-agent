@@ -54,6 +54,23 @@ def test_recent_five_trading_days_requires_actual_returned_bars():
     assert window.end_date == date(2026, 10, 5)
 
 
+@pytest.mark.parametrize("phrase", ["近7自然日", "近7个自然日"])
+def test_natural_days_do_not_become_years(phrase):
+    window = _api().resolve_market_window(f"000001股价走势{phrase}", NOW)
+
+    assert window is not None
+    assert window.kind == "explicit"
+    assert window.start_date == date(2026, 9, 29)
+    assert window.end_date == date(2026, 10, 5)
+    assert window.trading_days is None
+
+
+@pytest.mark.parametrize("phrase", ["近24801自然日", "近24801个自然日"])
+def test_natural_days_share_the_calendar_day_limit(phrase):
+    assert _api().market_window_error(phrase) == "market_window_too_long"
+    assert _api().resolve_market_window(f"000001股价走势{phrase}", NOW) is None
+
+
 def test_explicit_date_range_is_inclusive():
     window = _api().resolve_market_window("2026-09-29至2026-10-02股价", NOW)
 

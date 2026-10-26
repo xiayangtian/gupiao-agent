@@ -82,7 +82,7 @@ def _parse_market_duration(text: str) -> tuple[int, str] | None:
         return count, "trading_day"
     if unit_text == "日" and count == 5:
         return count, "trading_day"  # Keep the existing "近五日/近5日" five-trading-day contract.
-    if unit_text in {"日", "天", "个自然日"}:
+    if unit_text in {"日", "天", "自然日", "个自然日"}:
         return count, "day"
     if "周" in unit_text or "星期" in unit_text:
         return count, "week"
