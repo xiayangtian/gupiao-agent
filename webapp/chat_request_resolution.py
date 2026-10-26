@@ -316,7 +316,12 @@ def resolve_chat_request(
     if context_only_followup:
         route = QuestionRoute("general_knowledge", False, False)
 
-    time_text = f"{text} {analysis.time_expression}".strip()
+    # Equity trend windows are frozen from the user turn, never model guesses.
+    time_expression = (
+        "" if route.intent == "market_trend" and analysis.subject_kind == "equity"
+        else analysis.time_expression
+    )
+    time_text = f"{text} {time_expression}".strip()
     window = resolve_market_window(text, now) if market_request else None
     # Model suggestions must not override an explicit user window, including
     # recognized but over-limit durations that must remain on clarification.
@@ -377,7 +382,7 @@ def resolve_chat_request(
         effective_question = f"分析{text}市场行情 {window.label if window else '今日'}"
     elif (
         market_request and not pending_fresh and window is None
-        and (not analysis.time_expression.strip() or analysis.time_expression.strip() == text)
+        and (not time_expression.strip() or time_expression.strip() == text)
         and not has_market_period_expression(time_text)
     ):
         default_horizon = (

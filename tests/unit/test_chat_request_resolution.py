@@ -38,6 +38,33 @@ def test_explicit_market_window_wins_over_conflicting_model_time():
         assert result.allowed_source_kinds == frozenset({"market_kline"})
 
 
+def test_unparseable_explicit_equity_window_never_defaults_or_uses_model_time():
+    for user_time in ("未来", "2026-02-30", "2026-10-09至2026-10-01"):
+        question = f"分析600001的股价走势，{user_time}"
+        for model_time in ("", question, user_time, "今日"):
+            result = resolve_chat_request(
+                question, ScopeRequest.auto(), None, NOW,
+                analysis=_analysis("market_analysis", "equity", "合成公司", "trend",
+                                   model_time, stock_code="600001"),
+            )
+            assert isinstance(result, Clarification), (user_time, model_time)
+            assert result.missing_field == "window"
+            assert result.market_window is None
+
+
+def test_unspecified_equity_window_ignores_model_time_suggestions():
+    for model_time in ("", "今日", "近五交易日", "未来"):
+        result = resolve_chat_request(
+            "分析600001的股价走势", ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "trend",
+                               model_time, stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.market_window.trading_days == 20
+        assert result.window_origin == "default"
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
 def test_model_time_cannot_bypass_over_limit_user_market_window():
     result = resolve_chat_request(
         "分析600001近801交易日股价走势", ScopeRequest.auto(), None, NOW,

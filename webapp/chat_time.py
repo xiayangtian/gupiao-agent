@@ -94,9 +94,12 @@ def _parse_market_duration(text: str) -> tuple[int, str] | None:
 
 
 def has_market_period_expression(question: str) -> bool:
-    """Recognize explicit horizon syntax, including a validly recognized but over-limit span."""
+    """Recognize horizon syntax even when its value cannot resolve to a safe window."""
     text = question or ""
-    return bool(_HALF_YEAR_RE.search(text) or _MARKET_DURATION_RE.search(text))
+    return bool(
+        _HALF_YEAR_RE.search(text) or _MARKET_DURATION_RE.search(text)
+        or _SINGLE_DATE_RE.search(text) or "未来" in text
+    )
 
 
 def is_fuzzy_market_horizon(question: str) -> bool:
