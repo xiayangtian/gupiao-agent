@@ -14,6 +14,7 @@ from numbers import Real
 from typing import Any, ClassVar, Literal, Mapping, Sequence
 from urllib.parse import urlparse
 
+from webapp.chat_analysis_coverage import AnalysisCoverage
 from webapp.evidence_identity import make_fact_id
 
 ScopeMode = Literal["company_only", "company_industry", "whole_corpus"]
@@ -887,6 +888,8 @@ class AnswerRun:
     source_summary: Mapping[str, str] = field(default_factory=dict, hash=False)
     plan_status: str = ""
     knowledge_basis: str = ""
+    # Safe structural metadata only; provenance is checked by the runtime.
+    analysis_coverage: AnalysisCoverage | None = None
 
     def __post_init__(self) -> None:
         _string(self.content, "content", required=False)
@@ -944,6 +947,8 @@ class AnswerRun:
         object.__setattr__(self, "source_summary", dict(self.source_summary))
         if not isinstance(self.plan_status, str):
             raise ValueError("plan_status must be a string")
+        if self.analysis_coverage is not None and not isinstance(self.analysis_coverage, AnalysisCoverage):
+            raise ValueError("analysis_coverage must be an AnalysisCoverage or null")
         if self.knowledge_basis not in {"", "model_knowledge_unretrieved"}:
             raise ValueError("knowledge_basis is unsupported")
         if self.knowledge_basis and (self.facts or self.artifacts or self.tool_artifacts):
@@ -976,6 +981,7 @@ class AnswerRun:
             "source_summary": dict(self.source_summary),
             "plan_status": self.plan_status,
             "knowledge_basis": self.knowledge_basis,
+            "analysis_coverage": self.analysis_coverage.to_dict() if self.analysis_coverage is not None else None,
         }
 
     @classmethod
@@ -1020,6 +1026,7 @@ class AnswerRun:
             source_summary=_mapping(data.get("source_summary", {}), "source_summary"),
             plan_status=_string(data.get("plan_status", ""), "plan_status", required=False),
             knowledge_basis=_string(data.get("knowledge_basis", ""), "knowledge_basis", required=False),
+            analysis_coverage=AnalysisCoverage.from_dict(data["analysis_coverage"]) if data.get("analysis_coverage") is not None else None,
         )
 
 

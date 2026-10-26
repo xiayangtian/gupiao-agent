@@ -1,4 +1,4 @@
-"""Synthetic coverage contract tests; no providers or storage."""
+"""Synthetic coverage and persistence contract tests; no providers or storage."""
 
 from copy import deepcopy
 
@@ -135,6 +135,55 @@ def test_bounds_and_missing_envelope_fields():
     raw["items"] *= 6
     with pytest.raises(ValueError):
         parse(raw)
+
+
+def test_answer_run_preserves_coverage_across_json_roundtrip():
+    import json
+    from webapp.chat_models import AnswerRun
+
+    raw = {"content": "synthetic answer", "status": "partial",
+           "analysis_coverage": payload()}
+    run = AnswerRun.from_dict(raw)
+    assert run.analysis_coverage == parse(payload())
+    assert run.to_dict()["analysis_coverage"] == payload()
+    restored = AnswerRun.from_dict(json.loads(json.dumps(run.to_dict())))
+    assert restored == run
+    exported = run.to_dict()
+    exported["analysis_coverage"]["items"][0]["evidence_ids"].clear()
+    assert run.to_dict()["analysis_coverage"] == payload()
+
+
+@pytest.mark.parametrize("field", ["reasoning", "prompt", "session_id", "path"])
+@pytest.mark.parametrize("nested", [False, True])
+def test_answer_run_rejects_unsafe_coverage_fields(field, nested):
+    from webapp.chat_models import AnswerRun
+
+    coverage = payload()
+    target = coverage["items"][0] if nested else coverage
+    target[field] = "synthetic forbidden value"
+    with pytest.raises(ValueError):
+        AnswerRun.from_dict({"status": "partial", "analysis_coverage": coverage})
+
+
+@pytest.mark.parametrize("coverage", [[], "synthetic", 1, {"version": 1}])
+def test_answer_run_rejects_malformed_coverage(coverage):
+    from webapp.chat_models import AnswerRun
+
+    with pytest.raises(ValueError):
+        AnswerRun.from_dict({"status": "partial", "analysis_coverage": coverage})
+
+
+def test_answer_run_coverage_constructor_and_legacy_compatibility():
+    from webapp.chat_models import AnswerRun
+
+    coverage = parse(payload())
+    assert AnswerRun(content="", status="partial", analysis_coverage=coverage).analysis_coverage == coverage
+    with pytest.raises(ValueError):
+        AnswerRun(content="", status="partial", analysis_coverage=payload())
+    for raw in ({"status": "completed"}, {"status": "completed", "analysis_coverage": None}):
+        run = AnswerRun.from_dict(raw)
+        assert run.analysis_coverage is None
+        assert run.to_dict()["analysis_coverage"] is None
 
 
 def test_closed_task_set_matches_approved_contract():
