@@ -17,6 +17,38 @@ def _analysis(category, subject_kind="none", subject_name="", task_kind="none", 
     )
 
 
+def test_explicit_market_window_wins_over_conflicting_model_time():
+    from webapp.chat_time import resolve_market_window
+
+    cases = (
+        ("近20交易日", "今日"),
+        ("今日", "2026-09-01至2026-09-10"),
+        ("近五交易日", "近半年"),
+    )
+    for user_time, model_time in cases:
+        question = f"分析600001的股价走势，{user_time}"
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "trend",
+                               model_time, stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.market_window == resolve_market_window(question, NOW)
+        assert result.window_origin == "explicit"
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_model_time_cannot_bypass_over_limit_user_market_window():
+    result = resolve_chat_request(
+        "分析600001近801交易日股价走势", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "trend", "今日",
+                           stock_code="600001"),
+    )
+    assert isinstance(result, Clarification)
+    assert result.missing_field == "window"
+    assert "安全查询上限" in result.message
+
+
 def test_broad_market_attribution_preserves_web_evidence_route():
     cases = (
         ("今天A股指数显著上涨的原因是什么？", "broad_market", "A股"),

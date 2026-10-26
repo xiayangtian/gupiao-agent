@@ -317,7 +317,11 @@ def resolve_chat_request(
         route = QuestionRoute("general_knowledge", False, False)
 
     time_text = f"{text} {analysis.time_expression}".strip()
-    window = resolve_market_window(time_text, now) if market_request else None
+    window = resolve_market_window(text, now) if market_request else None
+    # Model suggestions must not override an explicit user window, including
+    # recognized but over-limit durations that must remain on clarification.
+    if market_request and window is None and not has_market_period_expression(text):
+        window = resolve_market_window(time_text, now)
     financial_period = resolve_financial_period(time_text) if analysis.category == "financial_report" else None
     effective_question = text
     default_market_window = False
