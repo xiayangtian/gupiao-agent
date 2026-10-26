@@ -66,6 +66,31 @@ def test_unspecified_equity_window_ignores_model_time_suggestions():
         assert result.allowed_source_kinds == frozenset({"market_kline"})
 
 
+def test_explicit_equity_analysis_is_not_downgraded_to_model_quote():
+    for question in ("分析600001的行情", "看看600001的股价走势"):
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                               "今日", stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend"
+        assert result.market_window.trading_days == 20
+        assert result.window_origin == "default"
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_explicit_equity_quote_stays_minimal():
+    result = resolve_chat_request(
+        "600001现价多少", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                           stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_quote"
+    assert result.allowed_source_kinds == frozenset({"market_quote"})
+
+
 def test_model_time_cannot_bypass_over_limit_user_market_window():
     result = resolve_chat_request(
         "分析600001近801交易日股价走势", ScopeRequest.auto(), None, NOW,

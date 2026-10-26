@@ -301,6 +301,17 @@ def resolve_chat_request(
         route = QuestionRoute("general_web", False, False)
     else:
         route = _route_from_analysis(analysis)
+    # A quote suggestion cannot erase an explicit request for price analysis.
+    # Keep this scoped to an already resolved equity market request; ordinary
+    # quotes and financial-report analysis do not gain K-line authorization.
+    if (
+        route.intent == "market_quote" and analysis.subject_kind == "equity"
+        and (
+            any(term in text for term in ("走势", "趋势"))
+            or ("分析" in text and any(term in text for term in ("行情", "股价")))
+        )
+    ):
+        route = QuestionRoute("market_trend", True, True)
     attribution = analysis.category == "market_analysis" and (
         analysis.task_kind in {"attribution", "event"} or QuestionRouter.is_market_attribution(text)
     )
