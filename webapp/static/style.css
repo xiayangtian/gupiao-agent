@@ -3325,9 +3325,9 @@ details.citation-card .citation-snippet { margin-top: 6px; }
 .news-page-jump { gap: 8px; }
 .news-page-jump label { color: #536a80; font-size: 13px; font-weight: 600; }
 .news-page-input-group { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 10px; border: 1px solid #cbd7e3; border-radius: 9px; background: #fff; }
-.news-page-number { width: 48px; min-height: 40px; padding: 6px 2px; border: 0; border-radius: 5px; background: transparent; box-shadow: none; text-align: center; font-variant-numeric: tabular-nums; }
+.news-page-number { flex: none; width: 48px; min-height: 40px; padding: 6px 2px; border: 0; border-radius: 5px; background: transparent; box-shadow: none; text-align: center; font-variant-numeric: tabular-nums; }
 .news-page-number:focus-visible { outline: 2px solid rgb(36 85 138 / 45%); outline-offset: 1px; }
-.news-page-jump-suffix { color: #697c8e; font-size: 13px; }
+.news-page-jump-suffix { flex: none; order: 0; width: auto; color: #697c8e; font-size: 13px; text-align: left; }
 .news-page-jump .btn { min-height: 44px; padding: 8px 13px; border-radius: 9px; font-weight: 600; }
 @media (max-width: 760px) {
   .news-digest-section-market-themes { grid-template-columns: 1fr; }

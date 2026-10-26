@@ -16,6 +16,7 @@ def test_index_has_investment_news_route_and_separate_actions():
     assert 'id="news-digest-day"' in html
     assert '<label for="news-page-number">跳至</label>' in html
     assert 'class="news-page-input-group"' in html
+    assert 'id="news-page-number" class="news-page-number"' in html
     assert 'class="news-page-jump-suffix" aria-hidden="true">页</span>' in html
     assert '>确定</button>' in html
     assert 'id="news-digest-day-help"' not in html
@@ -39,6 +40,7 @@ def test_investment_news_controls_have_consistent_accessible_visual_states():
     assert ".news-kind-button.active" in css
     assert ".news-date-shortcuts .btn[aria-pressed=\"true\"]" in css
     assert ".news-digest-controls .badge { align-self: end; margin-bottom: 7px; }" in css
+    assert ".news-page-jump-suffix { flex: none; order: 0;" in css
     assert ".news-digest-section-market-themes" in css
     assert "@media (prefers-reduced-motion: reduce)" in css
 
