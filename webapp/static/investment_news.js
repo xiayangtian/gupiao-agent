@@ -328,8 +328,12 @@
 
   function appendDigestSection(container, title, points) {
     if (!Array.isArray(points) || !points.length) return;
-    var section = node('section', 'news-digest-section');
-    section.appendChild(node('h3', '', title));
+    var isMarketThemes = title === '市场主题';
+    var section = node('section', 'news-digest-section' + (isMarketThemes ? ' news-digest-section-market-themes' : ''));
+    var heading = node('div', 'news-digest-section-heading');
+    heading.appendChild(node('h3', '', isMarketThemes ? '今日市场主线' : title));
+    if (isMarketThemes) heading.appendChild(node('span', 'news-digest-section-count', points.length + ' 个观察点'));
+    section.appendChild(heading);
     points.forEach(function (point) {
       var article = node('article', 'news-digest-point');
       article.appendChild(node('p', '', safeText(point.text, '')));

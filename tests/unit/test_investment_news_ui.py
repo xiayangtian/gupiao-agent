@@ -14,6 +14,10 @@ def test_index_has_investment_news_route_and_separate_actions():
     assert 'id="news-collect"' in html
     assert 'id="news-generate-digest"' in html
     assert 'id="news-digest-day"' in html
+    assert '<label for="news-page-number">跳至</label>' in html
+    assert 'class="news-page-input-group"' in html
+    assert 'class="news-page-jump-suffix" aria-hidden="true">页</span>' in html
+    assert '>确定</button>' in html
     assert 'id="news-digest-day-help"' not in html
     assert 'id="news-market-day-controls"' in html
     assert 'data-news-window="market-today"' in html
@@ -34,6 +38,8 @@ def test_investment_news_controls_have_consistent_accessible_visual_states():
     assert ".investment-news-actions .btn, .news-watchlist-add-row .btn { min-height: 44px; }" in css
     assert ".news-kind-button.active" in css
     assert ".news-date-shortcuts .btn[aria-pressed=\"true\"]" in css
+    assert ".news-digest-controls .badge { align-self: end; margin-bottom: 7px; }" in css
+    assert ".news-digest-section-market-themes" in css
     assert "@media (prefers-reduced-motion: reduce)" in css
 
 
@@ -42,6 +48,8 @@ def test_news_renderer_uses_text_content_instead_of_api_html():
 
     assert ".textContent" in script
     assert ".innerHTML" not in script
+    assert "市场主线" in script
+    assert "news-digest-section-market-themes" in script
 
 
 def test_digest_picker_limits_dates_to_recent_month_and_hides_meta_description():
