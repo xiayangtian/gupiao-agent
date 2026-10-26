@@ -49,6 +49,18 @@ class QuestionRouter:
     _CONCEPTS = ("市盈率", "市净率", "市销率", "毛利率", "净利润", "现金流", "资产负债率", "ROE")
 
     @classmethod
+    def is_market_attribution(cls, question: str) -> bool:
+        """Explicit market-cause questions need event evidence, not a price recap."""
+        text = question or ""
+        return (
+            any(term.casefold() in text.casefold() for term in (
+                *cls._BROAD_MARKET, *cls._MARKET, "股市", "港股", "美股", "恒生", "纳指",
+                "创业板", "上证综指", "深证成指", "沪深300", "中证500", "科创50",
+            ))
+            and any(term in text for term in ("原因", "为何", "为什么", "驱动", "是什么导致"))
+        )
+
+    @classmethod
     def is_knowledge_question(cls, question: str) -> bool:
         """Only stand-alone stable concept definitions may skip retrieval and numeric fact checks."""
         terms = "|".join(re.escape(term) for term in cls._CONCEPTS)
@@ -57,6 +69,8 @@ class QuestionRouter:
 
     def classify(self, question: str) -> QuestionRoute:
         text = question or ""
+        if self.is_market_attribution(text):
+            return QuestionRoute("general_web", False, False)
         broad_market = any(word in text for word in self._BROAD_MARKET) or bool(
             re.fullmatch(r"\s*(?:(?:分析|看看|查看|复盘)\s*)?(?:(?:今日|今天|近期|最近|近五交易日|近5日)\s*)?(?:股票|股市)?行情\s*[？?。]?", text)
         )

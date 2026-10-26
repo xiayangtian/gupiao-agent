@@ -89,6 +89,7 @@ class ChatEventChannel:
         self._queue: queue.Queue[Any] = queue.Queue(maxsize=maxsize)
         self._lock = threading.Lock()
         self._closed = False
+        self._detached = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._wake: asyncio.Event | None = None
 
@@ -104,6 +105,10 @@ class ChatEventChannel:
     def publish(self, event: Any, control: ChatRunControl, *, terminal: bool = False) -> bool:
         while True:
             with self._lock:
+                # A disconnected transport no longer needs event delivery, but
+                # the worker must still reach its normal persistence path.
+                if self._detached:
+                    return True
                 if self._closed:
                     return False
             try:
@@ -154,6 +159,12 @@ class ChatEventChannel:
             except asyncio.TimeoutError:
                 return None
 
+    def detach(self) -> None:
+        """Discard future delivery without stopping the producer or retaining events."""
+        with self._lock:
+            self._detached = True
+        self.close()
+
     def close(self) -> None:
         with self._lock:
             if self._closed:
@@ -197,8 +208,10 @@ class ChatRunRegistry:
             except RuntimeError:
                 return False
             self._runs[control.run_id] = _RunEntry(control, future)
-            future.add_done_callback(lambda completed, run_id=control.run_id: self._worker_done(run_id, completed))
-            return True
+        # Already-completed futures invoke callbacks inline; _worker_done must
+        # acquire the registry lock, so register only after releasing it.
+        future.add_done_callback(lambda completed, run_id=control.run_id: self._worker_done(run_id, completed))
+        return True
 
     def _worker_done(self, run_id: str, future: Future[Any]) -> None:
         del future
@@ -206,6 +219,12 @@ class ChatRunRegistry:
             entry = self._runs.get(run_id)
             if entry is not None and entry.finish_requested:
                 self._runs.pop(run_id, None)
+
+    def active_runs(self, session_id: str) -> list[dict[str, str]]:
+        """Expose only admitted, still-running identities belonging to this session."""
+        with self._lock:
+            return [{"run_id": run_id} for run_id, entry in self._runs.items()
+                    if entry.control.session_id == session_id and not entry.future.done()]
 
     def cancel(self, session_id: str, run_id: str) -> bool:
         with self._lock:

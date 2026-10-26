@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import Future
 import threading
 import time
 
@@ -88,6 +89,29 @@ def test_event_channel_cancel_unblocks_a_producer_waiting_on_full_queue():
     asyncio.run(scenario())
 
 
+def test_detach_releases_backpressure_without_cancelling_worker():
+    control = ChatRunControl("s", "r", timeout_seconds=2)
+    channel = ChatEventChannel(maxsize=1)
+    assert channel.publish({"event": 1}, control)
+    results = []
+    publisher = threading.Thread(target=lambda: results.append(
+        channel.publish({"event": 2}, control)
+    ))
+    publisher.start()
+    try:
+        channel.detach()
+        publisher.join(timeout=1)
+        assert not publisher.is_alive()
+        assert results == [True]
+        assert not control.cancelled
+        for i in range(10):
+            assert channel.publish({"event": i}, control, terminal=True)
+        assert channel.qsize <= 1
+    finally:
+        channel.close()
+        publisher.join(timeout=1)
+
+
 def test_close_wakes_async_consumer_and_rejects_new_events():
     async def scenario():
         channel = ChatEventChannel(maxsize=1)
@@ -123,6 +147,35 @@ def test_registry_enforces_capacity_and_releases_it_when_run_finishes():
     registry.finish("r2")
     assert registry.active_count == 0
     registry.shutdown()
+
+
+def test_registry_immediate_completion_does_not_register_callback_under_lock(monkeypatch):
+    registry = ChatRunRegistry(max_workers=1)
+    calls = []
+
+    class CompletedFuture(Future):
+        def add_done_callback(self, callback):
+            # A completed Future invokes its callback synchronously. Fail before
+            # entering _worker_done rather than hanging the test on its lock.
+            assert not registry._lock.locked(), "completed callback would deadlock start()"
+            return super().add_done_callback(callback)
+
+    def immediate_submit(target, control):
+        future = CompletedFuture()
+        future.set_result(target(control))
+        return future
+
+    monkeypatch.setattr(registry._executor, "submit", immediate_submit)
+    try:
+        for run_id in ("run-a", "run-b"):
+            control = ChatRunControl("session-a", run_id, timeout_seconds=2)
+            assert registry.start(control, lambda item: calls.append(item.run_id))
+            assert registry.wait(run_id, timeout=0.1)
+            registry.finish(run_id)
+            assert registry.active_count == 0
+        assert calls == ["run-a", "run-b"]
+    finally:
+        registry.shutdown()
 
 
 def test_registry_cancel_requires_matching_session_and_active_run():

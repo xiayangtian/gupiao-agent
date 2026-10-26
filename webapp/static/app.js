@@ -2652,7 +2652,36 @@ async function deleteChatSession(sid) {
   } catch (_) { /* 失败保持原状 */ }
 }
 
-async function openChatSession(sid) {
+// Reattach by observing the admitted worker, never by resubmitting its question.
+async function recoverActiveChatRun(sid, activeRuns) {
+  if (!activeRuns || !activeRuns.length || chatStreams[sid]) return;
+  var recovery = { runId: activeRuns[0].run_id, recovering: true, answerText: '' };
+  chatStreams[sid] = recovery;
+  updateChatSendBtn();
+  while (chatStreams[sid] === recovery) {
+    await new Promise(function (resolve) { setTimeout(resolve, 1000); });
+    if (chatStreams[sid] !== recovery) return;
+    try {
+      var response = await fetch('/api/chat/sessions/' + encodeURIComponent(sid));
+      if (!response.ok && response.status !== 404) continue;
+      var data = response.ok ? await response.json() : { active_runs: [] };
+      if (chatStreams[sid] !== recovery) return;
+      if (data.active_runs && data.active_runs.length) {
+        recovery.runId = data.active_runs[0].run_id;
+        continue;
+      }
+      delete chatStreams[sid];
+      updateChatSendBtn();
+      if (response.ok && chatSessionId === sid) await openChatSession(sid, data);
+      return;
+    } catch (_) { /* transient read failure: retain identity and retry, never replay */ }
+  }
+}
+
+var chatSessionLoadSequence = 0;
+
+async function openChatSession(sid, recoveredSession) {
+  var loadSequence = ++chatSessionLoadSequence;
   chatSessionId = sid;
   renderChatSessionList();
   var box = $('#chat-history');
@@ -2674,9 +2703,19 @@ async function openChatSession(sid) {
     }
   }
   try {
-    var res = await fetch('/api/chat/sessions/' + sid);
-    if (res.ok) {
-      var data = await res.json();
+    // The completion poll already read persisted history; do not discard it in
+    // favor of a redundant request that could fail after recovery has ended.
+    var data = recoveredSession;
+    if (!data) {
+      var res = await fetch('/api/chat/sessions/' + sid);
+      if (res.ok) data = await res.json();
+    }
+    if (data) {
+      if (chatSessionId !== sid || loadSequence !== chatSessionLoadSequence) return;
+      if (!chatStreams[sid] && data.active_runs && data.active_runs.length) {
+        appendThinkingBubble('#chat-history');
+        recoverActiveChatRun(sid, data.active_runs);
+      }
       for (var messageIndex = 0; messageIndex < (data.messages || []).length; messageIndex++) {
         var m = data.messages[messageIndex];
         if (!m || !m.role) continue;
@@ -2692,6 +2731,8 @@ async function openChatSession(sid) {
               if (researchResponse.ok) researchRun = (await researchResponse.json()).run;
             } catch (_) { /* answer remains readable if a historic research record is unavailable */ }
           }
+          // Reads may finish after navigation or a recovery reload of the same session.
+          if (chatSessionId !== sid || loadSequence !== chatSessionLoadSequence) return;
           appendAssistantRun('#chat-history', { content: m.content, run: m.run, research_run: researchRun,
             created_at: m.created_at });
         }
@@ -3506,6 +3547,11 @@ async function submitQuestion(q, key) {
   } finally {
     clearTransientStage();
     delete chatStreams[key];
+    // A lost transport does not stop the admitted worker. Observe its original
+    // run until the persisted answer is available; never resubmit the question.
+    if (!done && !st.stopped && st.runId) {
+      recoverActiveChatRun(key, [{ run_id: st.runId }]);
+    }
     updateChatSendBtn();
     renderDraftBar();
     // 对话正常结束后：暂存内容自动合并提交（用户打断/中断时不自动提交）

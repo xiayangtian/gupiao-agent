@@ -2937,16 +2937,19 @@ async def chat_stream(body: StreamChatRequest, request: Request) -> StreamingRes
             channel.publish(_sse("error", {"error": safe, "run_id": run_id}), run_control)
         finally:
             channel.close()
+            chat_run_registry.finish(run_id)
 
     async def events():
         yield _sse("session", {"session_id": sid})
-        yield _sse("run_started", {"run_id": run_id})
-        yield _sse("reasoning_stage", {"stage": "planning", "message": "正在准备分析步骤…"})
         if not chat_run_registry.start(control, run_worker):
             channel.close()
             yield _sse("error", {"error": "当前问答任务较多，请稍后重试。", "run_id": run_id})
             return
         try:
+            # Publish only admitted identities, and cover these early yields with
+            # detach cleanup so an immediate disconnect cannot strand the worker.
+            yield _sse("run_started", {"run_id": run_id})
+            yield _sse("reasoning_stage", {"stage": "planning", "message": "正在准备分析步骤…"})
             while True:
                 if control.expired and not control.cancelled:
                     control.cancel("deadline")
@@ -2956,10 +2959,10 @@ async def chat_stream(body: StreamChatRequest, request: Request) -> StreamingRes
                 elif channel.closed and channel.qsize == 0:
                     break
         finally:
-            if not channel.closed:
-                control.cancel("disconnect")
-            channel.close()
-            chat_run_registry.finish(run_id)
+            # Losing SSE is not an explicit stop. Let the admitted worker finish
+            # and persist its verified result for the session history; discard
+            # transport events so an absent consumer cannot backpressure it.
+            channel.detach()
 
     return StreamingResponse(events(), media_type="text/event-stream")
 
@@ -4929,10 +4932,13 @@ def list_chat_sessions() -> Dict[str, Any]:
 @app.get("/api/chat/sessions/{sid}")
 def get_chat_session(sid: str) -> Dict[str, Any]:
     """会话详情（含完整消息），用于跳转历史会话继续问答"""
+    # Snapshot identity before reading persisted messages: if a worker finishes
+    # between these reads, the client polls once more rather than missing its answer.
+    active_runs = chat_run_registry.active_runs(sid)
     session = chat_store.get_session(sid)
     if session is None:
         raise HTTPException(404, f"未知会话：{sid}")
-    return session
+    return {**session, "active_runs": active_runs}
 
 
 @app.post("/api/chat/sessions")
