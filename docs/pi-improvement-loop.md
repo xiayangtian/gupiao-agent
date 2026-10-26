@@ -73,7 +73,7 @@ git diff main...agent/pi-improvement-<run-id>
 
 ## 权限与安全边界
 
-- `repo_read` 对不超过 24 KiB 的文件默认保持原始全文读取；更大的文件按 1-based `start_line`/`max_lines` 分段读取，`max_lines` 为 1–250，省略时默认读取首 250 行。单文件读取扫描上限为 4 MiB，每次结果最多 24 KiB；超过上限的单行会明确拒绝，不会静默截断行。读取路径保护策略不变。`repo_edit` 仅对已存在常规文件执行唯一精确替换，文件/写回上限320 KiB；`repo_write`仍限制128 KiB。
+- `repo_search` 的 `path` 必须是目录；搜索单文件内容请使用 `repo_read`。`repo_read` 对不超过 24 KiB 的文件默认保持原始全文读取；更大的文件按 1-based `start_line`/`max_lines` 分段读取，`max_lines` 为 1–250，省略时默认读取首 250 行。单文件读取扫描上限为 4 MiB，每次结果最多 24 KiB；超过上限的单行会明确拒绝，不会静默截断行。读取路径保护策略不变。`repo_edit` 仅对已存在常规文件执行唯一精确替换，文件/写回上限320 KiB；`repo_write`仍限制128 KiB。
 - Pi CLI 使用固定的 JSON one-shot 参数、固定工具扩展和 7 个 allowlist 仓库工具；不注册 shell、任意进程、MCP、自动扩展/skills/context discovery 或通用网络工具。目标及仓库内容按数据处理，不能改变这些外层边界。
 - worktree 工具将文件读写限制在目标 worktree 内，并拒绝保护路径、越界路径和解析到受保护目标的 symlink；Git 参数固定、禁用 hooks/fsmonitor 等用户钩子行为。
 - 测试仅能通过固定 pytest 路径 allowlist 和固定 `git diff --check` 执行。测试进程使用剥离 Provider 凭据的最小环境，在 macOS sandbox 中限制网络、宿主文件访问和受保护 worktree 路径；沙箱不可用或 profile 预检失败时拒绝测试，不回退到无沙箱运行。
