@@ -17,6 +17,27 @@ def _analysis(category, subject_kind="none", subject_name="", task_kind="none", 
     )
 
 
+def test_broad_market_attribution_preserves_web_evidence_route():
+    cases = (
+        ("今天A股指数显著上涨的原因是什么？", "broad_market", "A股"),
+        ("大盘为什么上涨？", "broad_market", "A股"),
+        ("今天为何上涨？", "none", ""),
+    )
+    for question, subject_kind, subject_name in cases:
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", subject_kind, subject_name, "attribution", "今日"),
+        )
+
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "general_web", question
+        assert result.route.requires_company is False
+        assert result.allowed_source_kinds == frozenset({"web_search"})
+        assert result.market_window.label == "今日"
+        assert result.context_only_followup is False
+    assert "默认范围：A股大盘" in result.effective_question
+
+
 def test_model_analysis_overrides_case_sensitive_keyword_route_for_a_share():
     result = resolve_chat_request(
         "分析今日a股行情", ScopeRequest.auto(), None, NOW,

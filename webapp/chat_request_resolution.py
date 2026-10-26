@@ -205,6 +205,8 @@ def _previous_market_route(context: PreviousTurnContext | None) -> QuestionRoute
 def _route_from_analysis(analysis: ChatIntentAnalysis) -> QuestionRoute:
     if analysis.category == "market_analysis":
         if analysis.subject_kind == "broad_market":
+            if analysis.task_kind == "attribution":
+                return QuestionRoute("general_web", False, False)
             return QuestionRoute("market_recap", False, True)
         if analysis.subject_kind == "equity":
             if analysis.task_kind == "attribution":
@@ -289,7 +291,9 @@ def resolve_chat_request(
     market_request = analysis.category == "market_analysis" or default_a_share or default_overseas or contextual_window_update or contextual_market_update
 
     if default_a_share:
-        route = QuestionRoute("market_recap", False, True)
+        route = (QuestionRoute("general_web", False, False)
+                 if analysis.task_kind == "attribution"
+                 else QuestionRoute("market_recap", False, True))
     elif contextual_window_update and previous_market_route is not None:
         route = (QuestionRoute("market_trend", True, True)
                  if previous_market_route.intent == "market_trend" else previous_market_route)
