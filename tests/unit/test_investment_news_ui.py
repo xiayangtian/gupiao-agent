@@ -28,6 +28,15 @@ def test_index_has_investment_news_route_and_separate_actions():
     assert "/static/investment_news.js?v=" in html
 
 
+def test_investment_news_controls_have_consistent_accessible_visual_states():
+    css = (ROOT / "webapp/static/style.css").read_text(encoding="utf-8")
+
+    assert ".investment-news-actions .btn, .news-watchlist-add-row .btn { min-height: 44px; }" in css
+    assert ".news-kind-button.active" in css
+    assert ".news-date-shortcuts .btn[aria-pressed=\"true\"]" in css
+    assert "@media (prefers-reduced-motion: reduce)" in css
+
+
 def test_news_renderer_uses_text_content_instead_of_api_html():
     script = (ROOT / "webapp/static/investment_news.js").read_text(encoding="utf-8")
 
