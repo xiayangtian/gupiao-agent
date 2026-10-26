@@ -149,6 +149,40 @@ const fetch = async () => ({ok: true, body: {getReader: () => ({read: async () =
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_recovery_renders_completed_snapshot_without_another_history_request():
+    source = (Path(__file__).parents[2] / "webapp/static/app.js").read_text()
+    script = (_function_source(source, "recoverActiveChatRun") + "\n"
+              + _function_source(source, "openChatSession") + """
+const chatStreams = {}, rendered = [], requests = [];
+let chatSessionId = 'synthetic-session', chatSessionLoadSequence = 0;
+const $ = () => null;
+const updateChatSendBtn = () => {}, renderChatSessionList = () => {};
+const clearChatHistory = () => { rendered.length = 0; };
+const scrollChatToBottom = () => {};
+const appendAssistantRun = (target, message) => rendered.push(message.content);
+const appendChatMsg = () => {};
+const setTimeout = fn => fn();
+const fetch = async url => {
+  requests.push(url);
+  if (requests.length > 1) throw new Error('synthetic transient read failure');
+  return {ok: true, json: async () => ({active_runs: [], messages: [
+    {role: 'assistant', content: 'persisted answer', run: {}}
+  ]})};
+};
+(async () => {
+  await recoverActiveChatRun('synthetic-session', [{run_id: 'original-run'}]);
+  console.log(JSON.stringify({rendered, requests, remaining: Object.keys(chatStreams)}));
+})().catch(err => { console.error(err); process.exit(1); });
+""")
+    result = subprocess.run([shutil.which("node"), "-e", script], check=True,
+                            capture_output=True, text=True)
+    assert json.loads(result.stdout) == {
+        "rendered": ["persisted answer"],
+        "requests": ["/api/chat/sessions/synthetic-session"], "remaining": [],
+    }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_recovery_polls_original_session_then_loads_persisted_answer():
     source = (Path(__file__).parents[2] / "webapp/static/app.js").read_text()
     assert "recoverActiveChatRun(sid, data.active_runs)" in _function_source(source, "openChatSession")

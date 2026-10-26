@@ -2672,7 +2672,7 @@ async function recoverActiveChatRun(sid, activeRuns) {
       }
       delete chatStreams[sid];
       updateChatSendBtn();
-      if (response.ok && chatSessionId === sid) await openChatSession(sid);
+      if (response.ok && chatSessionId === sid) await openChatSession(sid, data);
       return;
     } catch (_) { /* transient read failure: retain identity and retry, never replay */ }
   }
@@ -2680,7 +2680,7 @@ async function recoverActiveChatRun(sid, activeRuns) {
 
 var chatSessionLoadSequence = 0;
 
-async function openChatSession(sid) {
+async function openChatSession(sid, recoveredSession) {
   var loadSequence = ++chatSessionLoadSequence;
   chatSessionId = sid;
   renderChatSessionList();
@@ -2703,9 +2703,14 @@ async function openChatSession(sid) {
     }
   }
   try {
-    var res = await fetch('/api/chat/sessions/' + sid);
-    if (res.ok) {
-      var data = await res.json();
+    // The completion poll already read persisted history; do not discard it in
+    // favor of a redundant request that could fail after recovery has ended.
+    var data = recoveredSession;
+    if (!data) {
+      var res = await fetch('/api/chat/sessions/' + sid);
+      if (res.ok) data = await res.json();
+    }
+    if (data) {
       if (chatSessionId !== sid || loadSequence !== chatSessionLoadSequence) return;
       if (!chatStreams[sid] && data.active_runs && data.active_runs.length) {
         appendThinkingBubble('#chat-history');
