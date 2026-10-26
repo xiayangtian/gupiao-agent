@@ -2678,7 +2678,10 @@ async function recoverActiveChatRun(sid, activeRuns) {
   }
 }
 
+var chatSessionLoadSequence = 0;
+
 async function openChatSession(sid) {
+  var loadSequence = ++chatSessionLoadSequence;
   chatSessionId = sid;
   renderChatSessionList();
   var box = $('#chat-history');
@@ -2703,7 +2706,7 @@ async function openChatSession(sid) {
     var res = await fetch('/api/chat/sessions/' + sid);
     if (res.ok) {
       var data = await res.json();
-      if (chatSessionId !== sid) return;
+      if (chatSessionId !== sid || loadSequence !== chatSessionLoadSequence) return;
       if (!chatStreams[sid] && data.active_runs && data.active_runs.length) {
         appendThinkingBubble('#chat-history');
         recoverActiveChatRun(sid, data.active_runs);
@@ -2723,8 +2726,8 @@ async function openChatSession(sid) {
               if (researchResponse.ok) researchRun = (await researchResponse.json()).run;
             } catch (_) { /* answer remains readable if a historic research record is unavailable */ }
           }
-          // Research reads may finish after navigation; never render into another session.
-          if (chatSessionId !== sid) return;
+          // Reads may finish after navigation or a recovery reload of the same session.
+          if (chatSessionId !== sid || loadSequence !== chatSessionLoadSequence) return;
           appendAssistantRun('#chat-history', { content: m.content, run: m.run, research_run: researchRun,
             created_at: m.created_at });
         }

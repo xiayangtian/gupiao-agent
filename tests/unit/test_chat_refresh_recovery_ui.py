@@ -27,7 +27,7 @@ def _function_source(source, name):
 def test_session_switch_during_research_read_does_not_render_old_answers():
     source = (Path(__file__).parents[2] / "webapp/static/app.js").read_text()
     script = _function_source(source, "openChatSession") + """
-let chatSessionId = null;
+let chatSessionId = null, chatSessionLoadSequence = 0;
 const chatStreams = {}, rendered = [];
 const $ = () => null;
 const renderChatSessionList = () => {};
@@ -63,6 +63,50 @@ const fetch = async url => {
     assert json.loads(result.stdout) == {
         "chatSessionId": "new", "rendered": ["new session question"],
     }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+@pytest.mark.parametrize("pending_read", ["session", "research"])
+def test_same_session_reload_discards_older_pending_history(pending_read):
+    source = (Path(__file__).parents[2] / "webapp/static/app.js").read_text()
+    script = _function_source(source, "openChatSession") + """
+let chatSessionId = null, chatSessionLoadSequence = 0;
+const chatStreams = {}, rendered = [];
+const $ = () => null;
+const renderChatSessionList = () => {}, updateChatSendBtn = () => {};
+const clearChatHistory = () => { rendered.length = 0; };
+const scrollChatToBottom = () => {};
+const appendAssistantRun = (target, message) => rendered.push(message.content);
+const appendChatMsg = (target, role, content) => rendered.push(content);
+let release, signalStarted, sessionReads = 0;
+const started = new Promise(resolve => { signalStarted = resolve; });
+const pause = () => { signalStarted(); return new Promise(resolve => { release = resolve; }); };
+const fetch = async url => {
+  if (url.includes('/research/')) {
+    await pause();
+    return {ok: true, json: async () => ({run: {}})};
+  }
+  const firstRead = sessionReads++ === 0;
+  return {ok: true, json: async () => {
+    if (firstRead && PENDING_READ === 'session') await pause();
+    return {messages: [{role: 'assistant', content: firstRead ? 'stale answer' : 'persisted answer',
+      run: firstRead && PENDING_READ === 'research' ? {research_run_id: 'synthetic-run'} : {}}]};
+  }};
+};
+(async () => {
+  const oldLoad = openChatSession('synthetic-session');
+  await started;
+  // Recovery completion reloads the same session while its older read is pending.
+  await openChatSession('synthetic-session');
+  release();
+  await oldLoad;
+  console.log(JSON.stringify(rendered));
+})().catch(err => { console.error(err); process.exit(1); });
+"""
+    script = "const PENDING_READ = " + json.dumps(pending_read) + ";\n" + script
+    result = subprocess.run([shutil.which("node"), "-e", script], check=True,
+                            capture_output=True, text=True)
+    assert json.loads(result.stdout) == ["persisted answer"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
