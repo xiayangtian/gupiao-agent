@@ -40,7 +40,7 @@ def test_investment_news_controls_have_consistent_accessible_visual_states():
     assert ".news-kind-button.active" in css
     assert ".news-date-shortcuts .btn[aria-pressed=\"true\"]" in css
     assert ".news-digest-controls .badge { align-self: end; margin-bottom: 7px; }" in css
-    assert ".news-page-input-group .news-page-jump-suffix { flex: none; order: 0;" in css
+    assert ".news-page-input-group .news-page-jump-suffix { flex: none; order: 0; min-width: 0;" in css
     assert ".news-digest-section-market-themes" in css
     assert "@media (prefers-reduced-motion: reduce)" in css
 
