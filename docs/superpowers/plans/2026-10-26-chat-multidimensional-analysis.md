@@ -26,6 +26,8 @@
 - 固定合成路由实际计数包含 intent、plan、answer 及研究/Web 工具轮次。19 个 case 的 `max_calls.model` 按隔离 fixture 的已观测物理调用上界更新；不放宽真实线上评测的 20 external / 10 answer-model 预算。suite fingerprint 变化，旧版本结果不得直接比较。
 - 在固定 OS sandbox、无 Provider 凭据下，评测 cases/runner/report、任务库隔离及设计注册表聚焦验证 115 passed、3 warnings，`git diff --check` 通过。阶段 B loop 基线从含此评测基础修复、但尚无阶段 B 产品改动的 `main` (`5e564b7`，含 `f246a7b` 与本计划基线记录) 开始。
 - 续跑 `chat-analysis-coverage-resume-20261026` 在该基线上完成 5 个提交轮；第 6 轮报 `extension_error` / `pi_error`，调用 usage 未知。加上首次 blocked run 后累计 7/20 轮尝试、7/40 Pi 调用；按每轮最多两次调用，剩余最多 13 轮且至多 26 次额外调用。分支/worktree/report 保留，未合并；原因未明前不自动重试。
+- 用户要求继续后，`chat-analysis-coverage-followup-20261026` 完成4个提交轮；第5轮因回归失败停止。固定 OS sandbox 复现：模型建议时间应被忽略时，候选修改同时把用户明确但不可解析的时间误当作“未指定”，破坏澄清行为；未提交候选与报告保留。
+- 后续 `chat-analysis-coverage-continue3-20261026` 的首轮因 `repo_search` 收到文件路径而返回 `path must be a directory`，无提交、无验证。启动命令中反引号触发 shell command substitution，意图中的合成例句未传给 Pi；该次仍消耗1次 Pi 调用。报告/worktree保留，不切换工具或自动重试。累计13/20轮尝试、13/40 Pi调用；剩余最多7轮且至多14次调用。
 
 ---
 
