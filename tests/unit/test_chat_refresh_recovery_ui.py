@@ -66,6 +66,45 @@ const fetch = async url => {
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+@pytest.mark.parametrize("disconnect", ["eof", "error", "stop"])
+def test_admitted_stream_disconnect_retains_read_only_recovery(disconnect):
+    source = (Path(__file__).parents[2] / "webapp/static/app.js").read_text()
+    script = _function_source(source, "submitQuestion") + """
+const chatStreams = {}, recovered = [];
+let chatSessionId = 'synthetic-session';
+const STATE = {}, chatDrafts = [];
+const $ = () => null;
+const appendChatMsg = () => {}, renderDraftBar = () => {};
+const appendThinkingBubble = () => null;
+const currentScopeMode = () => 'auto';
+const isCurrentChatStream = () => true;
+const appendAssistantRun = () => {}, scrollChatToBottom = () => {};
+const loadChatSessions = () => {}, updateChatSendBtn = () => {};
+const recoverActiveChatRun = (sid, runs) => recovered.push({sid, runs});
+const parseSseFrame = frame => JSON.parse(frame);
+let reads = 0;
+const fetch = async () => ({ok: true, body: {getReader: () => ({read: async () => {
+  if (!reads++) return {value: new TextEncoder().encode(JSON.stringify({
+    event: 'run_started', data: {run_id: 'original-run'}
+  }) + '\\n\\n'), done: false};
+  if (DISCONNECT === 'error') throw new Error('synthetic transport failure');
+  if (DISCONNECT === 'stop') chatStreams['synthetic-session'].stopped = true;
+  return {done: true};
+}})}});
+(async () => {
+  await submitQuestion('synthetic question', 'synthetic-session');
+  console.log(JSON.stringify(recovered));
+})().catch(err => { console.error(err); process.exit(1); });
+"""
+    script = "const DISCONNECT = " + json.dumps(disconnect) + ";\n" + script
+    result = subprocess.run([shutil.which("node"), "-e", script], check=True,
+                            capture_output=True, text=True)
+    assert json.loads(result.stdout) == ([] if disconnect == "stop" else [{
+        "sid": "synthetic-session", "runs": [{"run_id": "original-run"}],
+    }])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_recovery_polls_original_session_then_loads_persisted_answer():
     source = (Path(__file__).parents[2] / "webapp/static/app.js").read_text()
     assert "recoverActiveChatRun(sid, data.active_runs)" in _function_source(source, "openChatSession")

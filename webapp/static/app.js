@@ -3539,6 +3539,11 @@ async function submitQuestion(q, key) {
   } finally {
     clearTransientStage();
     delete chatStreams[key];
+    // A lost transport does not stop the admitted worker. Observe its original
+    // run until the persisted answer is available; never resubmit the question.
+    if (!done && !st.stopped && st.runId) {
+      recoverActiveChatRun(key, [{ run_id: st.runId }]);
+    }
     updateChatSendBtn();
     renderDraftBar();
     // 对话正常结束后：暂存内容自动合并提交（用户打断/中断时不自动提交）
