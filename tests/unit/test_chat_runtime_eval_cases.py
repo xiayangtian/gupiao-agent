@@ -70,7 +70,7 @@ def test_repository_runtime_suite_is_versioned_and_offline():
     root = Path(__file__).resolve().parents[1]
     suite = RuntimeSuite.load(root / "fixtures/chat_runtime_eval_cases.json")
     assert suite.schema_version == 2
-    assert suite.suite_id == "chat-runtime-offline-v2"
+    assert suite.suite_id == "chat-runtime-offline-v3"
     assert {case.difficulty_level for case in suite.cases} == {1, 2, 3, 4, 5}
     assert {case.evaluation_role for case in suite.cases} == {"health", "negative_probe"}
     for level in range(1, 6):

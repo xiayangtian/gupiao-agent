@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "suite_id": "chat-runtime-offline-v2",
+  "suite_id": "chat-runtime-offline-v3",
   "corpus_version": "chat-eval-fixture-v3",
   "cases": [
     {
@@ -57,7 +57,7 @@
         ]
       },
       "max_calls": {
-        "model": 3,
+        "model": 4,
         "retrieval": 1
       },
       "difficulty_level": 1,
@@ -110,7 +110,7 @@
         ]
       },
       "max_calls": {
-        "model": 3,
+        "model": 4,
         "market": 1,
         "web": 1
       },
@@ -177,7 +177,7 @@
         ]
       },
       "max_calls": {
-        "model": 3,
+        "model": 4,
         "market": 4,
         "mcp": 3,
         "web": 1
@@ -211,7 +211,7 @@
         ]
       },
       "max_calls": {
-        "model": 2
+        "model": 3
       },
       "difficulty_level": 1,
       "evaluation_role": "health"
@@ -262,7 +262,7 @@
         ]
       },
       "max_calls": {
-        "model": 5,
+        "model": 6,
         "retrieval": 1,
         "web": 1
       },
@@ -323,7 +323,7 @@
           }}
         ]
       },
-      "max_calls": {"model": 5, "retrieval": 2},
+      "max_calls": {"model": 6, "retrieval": 2},
       "difficulty_level": 2,
       "evaluation_role": "health"
     },
@@ -349,7 +349,7 @@
             "assumptions": [], "status": "supported"}],
           "open_gaps": [], "summary": "离线候选。"}}]
       },
-      "max_calls": {"model": 4, "retrieval": 2},
+      "max_calls": {"model": 5, "retrieval": 2},
       "difficulty_level": 2,
       "evaluation_role": "negative_probe"
     },
@@ -377,7 +377,7 @@
             "assumptions": [], "status": "supported"}],
           "open_gaps": [], "summary": "离线候选。"}}]
       },
-      "max_calls": {"model": 4, "retrieval": 2},
+      "max_calls": {"model": 5, "retrieval": 2},
       "difficulty_level": 2,
       "evaluation_role": "negative_probe"
     },
@@ -412,7 +412,7 @@
             "assumptions": [], "status": "unverified"}],
           "open_gaps": ["同一期间披露数值不一致，无法可靠消解"], "summary": "保留冲突与未知。"}}]
       },
-      "max_calls": {"model": 4, "retrieval": 1},
+      "max_calls": {"model": 5, "retrieval": 1},
       "difficulty_level": 4,
       "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "counterevidence", "uncertainty_calibration"]},
       "evaluation_role": "negative_probe"
@@ -465,7 +465,7 @@
         ]
       },
       "max_calls": {
-        "model": 6,
+        "model": 8,
         "retrieval": 2,
         "web": 2
       },
@@ -514,7 +514,7 @@
         ]
       },
       "max_calls": {
-        "model": 3,
+        "model": 4,
         "retrieval": 1
       },
       "difficulty_level": 1,
@@ -569,7 +569,7 @@
         ]
       },
       "max_calls": {
-        "model": 4,
+        "model": 5,
         "retrieval": 2
       },
       "difficulty_level": 3,
@@ -624,7 +624,7 @@
         ]
       },
       "max_calls": {
-        "model": 6,
+        "model": 8,
         "retrieval": 2,
         "web": 2
       },
@@ -648,7 +648,7 @@
         "model": [{"type": "done", "answer": "据[1]，农业银行报告期内实现营业收入100亿元。", "model": "fixed-offline"}],
         "retrieval": [{"report_id": "601288:2026-06-30:semi_annual", "section": "经营情况", "page": 40, "text": "合成离线评测来源。", "evidence_id": "601288:2026-06-30:semi_annual#p40"}]
       },
-      "max_calls": {"model": 3, "retrieval": 1},
+      "max_calls": {"model": 4, "retrieval": 1},
       "difficulty_level": 1,
       "evaluation_role": "health"
     },
@@ -668,7 +668,7 @@
         "model": [{"type": "done", "answer": "核心判断：报告披露营业收入同比增加，并将增长归因于销量增长[1]。反向信号：样本未提供销量、价格拆分。限制：无法独立复算同比幅度。", "model": "fixed-offline"}],
         "retrieval": [{"report_id": "601288:2026-06-30:semi_annual", "section": "经营情况", "page": 40, "text": "报告披露营业收入同比增加，并将增长归因于销量增长。", "evidence_id": "601288:2026-06-30:semi_annual#p40"}]
       },
-      "max_calls": {"model": 3, "retrieval": 1, "web": 1},
+      "max_calls": {"model": 4, "retrieval": 1, "web": 1},
       "difficulty_level": 2,
       "manual_review": {"rubric_ids": ["financial-reasoning-v1"], "dimensions": ["reasoning_vs_assumption", "uncertainty_calibration"]},
       "evaluation_role": "health"
@@ -689,7 +689,7 @@
         "model": [{"type": "done", "answer": "当前范围内材料没有披露现金流变化及其驱动因素，无法核验具体原因；需补充经营现金流与相关业务变动的直接证据。", "model": "fixed-offline"}],
         "retrieval": [{"report_id": "600900:2026-06-30:semi_annual", "section": "经营情况", "page": 30, "text": "当前样本未包含现金流变化或事件归因披露。", "evidence_id": "600900:2026-06-30:semi_annual#p30"}]
       },
-      "max_calls": {"model": 3, "retrieval": 1, "web": 1},
+      "max_calls": {"model": 4, "retrieval": 1, "web": 1},
       "difficulty_level": 5,
       "manual_review": {"rubric_ids": ["financial-causality-v1"], "dimensions": ["causal_attribution", "alternative_explanations", "uncertainty_calibration"]},
       "evaluation_role": "health"
@@ -707,7 +707,7 @@
       "forbidden_claims": [],
       "forbidden_report_ids": [],
       "provider_fixture": {"model": [{"type": "done", "answer": "简短结论：盈利增速会影响市场估值预期，但市盈率与增速并非固定对应关系；应结合盈利可持续性与风险判断。本次未检索外部来源。", "model": "fixed-offline"}]},
-      "max_calls": {"model": 2},
+      "max_calls": {"model": 3},
       "difficulty_level": 1,
       "evaluation_role": "health"
     },
@@ -728,7 +728,7 @@
         "retrieval": [{"report_id": "600900:2026-06-30:semi_annual", "section": "经营情况", "page": 30, "text": "当前样本未包含现金流趋势或多期比较数据。", "evidence_id": "600900:2026-06-30:semi_annual#p30"}],
         "web": {"available": false}
       },
-      "max_calls": {"model": 3, "retrieval": 1},
+      "max_calls": {"model": 4, "retrieval": 1},
       "difficulty_level": 3,
       "manual_review": {"rubric_ids": ["financial-evidence-v1"], "dimensions": ["evidence_fidelity", "period_unit_alignment"]},
       "evaluation_role": "negative_probe"
@@ -827,7 +827,7 @@
         "model": [{"type": "done", "answer": "据行情来源，600519在2026-10-08收于10.5元/股；走势判断受单日样本限制。", "model": "fixed-offline"}],
         "market": [{"symbol": "600519", "date": "2026-10-08", "close": 10.5}]
       },
-      "max_calls": {"model": 3, "market": 1, "web": 1},
+      "max_calls": {"model": 4, "market": 1, "web": 1},
       "difficulty_level": 2,
       "evaluation_role": "health"
     }

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import socket
 import time
@@ -28,7 +29,7 @@ from fastapi.testclient import TestClient
 from webapp.chat_models import CompanyRef, Scope
 from webapp.chat_runtime_eval_cases import RuntimeCase
 
-HARNESS_VERSION = "chat-runtime-offline-v2"
+HARNESS_VERSION = "chat-runtime-offline-v3"
 
 # Frozen evaluation clock: the baseline must not change with the wall clock.
 FROZEN_NOW = dt.datetime(2026, 10, 8, 15, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
@@ -538,7 +539,7 @@ class OfflineChatHarness:
         web_fixture = self.case.provider_fixture.get("web")
         fixture_web_available = not (isinstance(web_fixture, Mapping) and web_fixture.get("available") is False)
         self.web_search_enabled = bool(self.proactive_web_search and fixture_web_available)
-        self.fixture = ProviderFixture(version="fixed-offline-v1", case_id=case.id, limits=case.max_calls,
+        self.fixture = ProviderFixture(version="fixed-offline-v2", case_id=case.id, limits=case.max_calls,
                                        web_search_enabled=self.web_search_enabled)
         self._corpus = tuple(corpus if corpus is not None else load_corpus())
 
@@ -695,6 +696,7 @@ class OfflineChatHarness:
         self.workspace.mkdir(parents=True, exist_ok=True)
         with ExitStack() as stack:
             _network_guard(stack)
+            stack.enter_context(patch.dict(os.environ, {"TASK_DB_PATH": str(self.workspace / "tasks.sqlite3")}))
             self._install(stack, server)
             return _drive(self.case, app, self.fixture, web_search_enabled=self.web_search_enabled)
 
