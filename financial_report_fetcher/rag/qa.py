@@ -809,6 +809,12 @@ class RagQA:
                 "根据服务端选定的答案深度组织内容，不要为凑长度重复。"
                 + (" 本轮服务端限制：" + knowledge_notice if knowledge_notice else "")
             )
+            if market_analysis:
+                system += (
+                    "用户若询问涨跌原因，必须明确说明本轮没有可核验的新闻/公告证据，不能确认归因；"
+                    "价格序列不能单独证明原因。一般分析框架不代表本次涨跌的实际原因，"
+                    "不得把可能的影响因素表述为本次行情已发生的催化事件。"
+                )
         selected_depth = answer_depth or resolve_answer_depth(question)
         selected_brief = is_brief_answer_requested(question) if brief_requested is None else brief_requested
         system += "\n" + answer_depth_instruction(selected_depth, brief_requested=selected_brief)
