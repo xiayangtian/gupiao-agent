@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from math import isfinite
 from typing import Mapping, Sequence
 
 from webapp.chat_evidence import EvidenceNormalizer
@@ -179,6 +180,16 @@ def _matching_index_sources(
     return matches
 
 
+def _has_usable_close(row: Mapping[str, object]) -> bool:
+    value = row.get("close")
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return False
+    try:
+        return isfinite(float(value))
+    except (ValueError, OverflowError):
+        return False
+
+
 def market_task_status(
     intent: str, scope: Scope, window: MarketWindow | None,
     sources: Sequence[SourceResult], verification: str | None,
@@ -202,7 +213,8 @@ def market_task_status(
         if matching:
             source = max(matching, key=lambda item: len(_source_rows(item)))
             rows = tuple(row for row in _source_rows(source)
-                         if _company_symbol_matches(row, code) and _date_in_window(_source_date(source, row), window))
+                         if _company_symbol_matches(row, code) and _date_in_window(_source_date(source, row), window)
+                         and _has_usable_close(row))
             dated = {_source_date(source, row) for row in rows}
             dated.discard(None)
             # A successful source (or duplicate rows) cannot turn one date into a trend.
