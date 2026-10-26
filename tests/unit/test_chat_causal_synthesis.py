@@ -65,13 +65,17 @@ def test_general_web_causal_no_event_evidence_never_calls_or_streams_model(sourc
     assert events[0]["web_sources"] == []
 
 
-def test_citable_web_events_still_reach_synthesis(recording_ai):
+@pytest.mark.parametrize("question", [
+    "今天A股指数显著上涨的原因是什么？",
+    "创业板为何走强？",
+])
+def test_citable_web_events_still_reach_synthesis(recording_ai, question):
     source = normalize_source(SourceCall("web", "web_search", "web"), [
         {"url": "https://example.test/event", "title": "合成公告",
          "snippet": "合成事件：交易所发布公告。"},
     ])
     events = list(RagQA(object(), recording_ai).answer_from_context(
-        "今天A股指数显著上涨的原因是什么？",
+        question,
         context=AnswerContext(sources=(source,)), market_analysis=True,
     ))
     assert recording_ai.calls == 1

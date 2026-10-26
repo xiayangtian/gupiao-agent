@@ -20,6 +20,13 @@ from webapp.chat_scope import ScopeRequest
     "美股下跌的原因是什么？",
     "恒生为何下跌？",
     "是什么驱动了纳指上涨？",
+    "创业板为何走强？",
+    "上证综指走弱的原因是什么？",
+    "深证成指为什么回落？",
+    "沪深300为何走强？",
+    "中证500走弱的原因是什么？",
+    "科创50为什么回落？",
+    "创业板指数为何走强？",
 ])
 def test_explicit_market_causes_use_web_even_if_analysis_says_recap(question):
     result = resolve_chat_request(
