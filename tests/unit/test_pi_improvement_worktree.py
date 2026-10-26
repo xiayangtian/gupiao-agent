@@ -202,6 +202,21 @@ def test_commit_round_stages_only_allowed_files_and_bypasses_user_hooks(tmp_path
     assert "\n" not in _run_git(worktree, "log", "-1", "--format=%s")
 
 
+def test_commit_round_accepts_round_twenty_and_rejects_round_twenty_one(tmp_path):
+    repo = make_git_repo(tmp_path)
+    _, worktree = _api().create_worktree(repo, "main", "twenty-round-boundary")
+    baseline = _run_git(worktree, "rev-parse", "HEAD")
+    (worktree / "feature.txt").write_text("verified change\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="1 and 20"):
+        _api().commit_round(worktree, 21, "must reject round twenty-one")
+    assert _run_git(worktree, "rev-parse", "HEAD") == baseline
+
+    commit = _api().commit_round(worktree, 20, "safe round twenty")
+    assert len(commit) >= 7
+    assert _run_git(worktree, "log", "-1", "--format=%s") == "improvement round 20: safe round twenty"
+
+
 def test_commit_round_rejects_whitespace_errors_without_creating_a_commit(tmp_path):
     repo = make_git_repo(tmp_path)
     _, worktree = _api().create_worktree(repo, "main", "whitespace-error")

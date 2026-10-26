@@ -1,6 +1,6 @@
 # Pi CLI 有界代码改进闭环
 
-本工具由 gp-agent 的外层控制器调用本机 Pi CLI，在独立 Git worktree 中做最多 5 轮小型代码改进。每一轮都必须提交结构化问题报告；改动只在固定离线测试沙箱通过后才提交到本地运行分支。它不会自动合并到 `main`、推送远端或重启服务。
+本工具由 gp-agent 的外层控制器调用本机 Pi CLI，在独立 Git worktree 中做最多 20 轮小型代码改进。每一轮都必须提交结构化问题报告；改动只在固定离线测试沙箱通过后才提交到本地运行分支。它不会自动合并到 `main`、推送远端或重启服务。
 
 > **阶段边界：** 本工具只提供阶段 1 的执行机制；智能问答个人记忆（阶段 2）属于独立实现，开始和后续真实 Pi 调用均须有用户授权。当前阶段状态、授权和运行产物以 [`DESIGN-REGISTRY.md`](superpowers/DESIGN-REGISTRY.md) 为准。
 
@@ -18,14 +18,14 @@ python3 -m scripts.pi_improvement.cli --preflight --base-ref main --run-id prefl
 
 ## 启动改进闭环
 
-用明确目标启动，默认最多 5 轮，每轮 Pi 进程默认超时 1200 秒：
+用明确目标启动，默认最多 20 轮，每轮 Pi 进程默认超时 1200 秒：
 
 ```bash
 python3 -m scripts.pi_improvement.cli \
   --goal "检查并修复一个可复现的 CLI 输入校验问题" \
   --context-file docs/superpowers/specs/2026-10-22-pi-improvement-loop-design.md \
   --base-ref main \
-  --max-rounds 5
+  --max-rounds 20
 ```
 
 目标也可来自仓库内的文本/Markdown 文件（最多 6000 个字符）：
@@ -39,11 +39,11 @@ python3 -m scripts.pi_improvement.cli \
 
 `--context-file` 可重复，所有目标/上下文文件必须是仓库内未受保护的常规文件；不接受符号链接逃逸、父目录遍历、`.env*`、`AGENTS.md`、控制器代码、数据目录或 Git/worktree 路径。CLI验证后只向控制器传递repo-relative context路径，新建目标worktree从指定base ref读取对应文件；若文件不在base中，会在启动Pi子进程前停止。上下文总量另受runner字节上限约束。`--run-id` 仅接受小写字母、数字和连字符；同名分支或 worktree 已存在时运行会停止，不覆盖旧内容。
 
-可用 `--help` 查看参数。`--max-rounds` 只接受 1–5，`--round-timeout-seconds` 必须为正整数；不提供任意 Pi 可执行文件或任意 shell 命令覆盖。
+可用 `--help` 查看参数。`--max-rounds` 只接受 1–20，`--round-timeout-seconds` 必须为正整数；不提供任意 Pi 可执行文件或任意 shell 命令覆盖。
 
 ## 运行产物与人工审查
 
-每次运行创建本地分支 `agent/pi-improvement-<run-id>` 和 `.worktrees/pi-improvement-<run-id>/`。每轮最多一次初始 Pi 调用；验证失败时最多再调用一次 Pi 修复，因此 5 轮最多可能有 10 次模型调用。只有固定离线验证通过的改动才会由控制器提交；未通过、超时、协议错误或安全检查阻断时，不会提交该轮，也不会 reset/清理 worktree。
+每次运行创建本地分支 `agent/pi-improvement-<run-id>` 和 `.worktrees/pi-improvement-<run-id>/`。每轮最多一次初始 Pi 调用；验证失败时最多再调用一次 Pi 修复，因此 20 轮最多可能有 40 次模型调用。只有固定离线验证通过的改动才会由控制器提交；未通过、超时、协议错误或安全检查阻断时，不会提交该轮，也不会 reset/清理 worktree。
 
 运行后检查 CLI JSON 中的 `stop_reason`、分支和报告路径。脱敏 Markdown 报告与 worktree 并列：
 

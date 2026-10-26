@@ -21,12 +21,13 @@ def _parse_cli_args(argv):
     return parse_cli_args(argv)
 
 
-def test_max_rounds_is_clamped_to_one_through_five():
+def test_max_rounds_is_clamped_to_one_through_twenty():
     parser = _build_parser()
     with pytest.raises(SystemExit) as exc_info:
-        parser.parse_args(["--goal", "目标", "--max-rounds", "6"])
+        parser.parse_args(["--goal", "目标", "--max-rounds", "21"])
     assert exc_info.value.code == 2
-    assert parser.parse_args(["--goal", "目标"]).max_rounds == 5
+    assert parser.parse_args(["--goal", "目标"]).max_rounds == 20
+    assert parser.parse_args(["--goal", "目标", "--max-rounds", "20"]).max_rounds == 20
 
 
 def test_preflight_can_be_parsed_without_a_goal():
@@ -108,8 +109,9 @@ def test_run_config_rejects_invalid_round_limits_and_empty_goal():
         from scripts.pi_improvement.models import RunConfig
     except (ImportError, ModuleNotFoundError) as exc:
         pytest.fail(f"RunConfig is not implemented: {exc}")
+    assert RunConfig(goal="目标", base_ref="main", max_rounds=20).max_rounds == 20
     with pytest.raises(ValueError):
-        RunConfig(goal="目标", base_ref="main", max_rounds=6)
+        RunConfig(goal="目标", base_ref="main", max_rounds=21)
     with pytest.raises(ValueError):
         RunConfig(goal="  ", base_ref="main")
     with pytest.raises(ValueError):
@@ -160,7 +162,7 @@ def test_cli_help_and_invalid_arguments_exit_before_dependency_creation(monkeypa
         cli.main(["--help"])
     assert help_result.value.code == 0
     with pytest.raises(SystemExit) as invalid_result:
-        cli.main(["--goal", "goal", "--max-rounds", "6"])
+        cli.main(["--goal", "goal", "--max-rounds", "21"])
     assert invalid_result.value.code == 2
 
 

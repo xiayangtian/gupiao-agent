@@ -7,6 +7,8 @@ import re
 import subprocess
 from typing import Sequence
 
+from .models import MAX_ROUNDS
+
 _RUN_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,50}")
 _PROTECTED_COMPONENTS = {
     ".git",
@@ -286,8 +288,8 @@ def commit_round(worktree: Path, round_number: int, summary: str) -> str:
     branch = _git(root, "branch", "--show-current").stdout.strip()
     if not branch.startswith("agent/pi-improvement-"):
         raise RuntimeError("refusing to commit outside an improvement branch")
-    if isinstance(round_number, bool) or not isinstance(round_number, int) or not 1 <= round_number <= 5:
-        raise ValueError("round_number must be an integer between 1 and 5")
+    if isinstance(round_number, bool) or not isinstance(round_number, int) or not 1 <= round_number <= MAX_ROUNDS:
+        raise ValueError(f"round_number must be an integer between 1 and {MAX_ROUNDS}")
     paths = validate_changed_paths(root)
     if not paths:
         raise RuntimeError("cannot commit a round without changed files")

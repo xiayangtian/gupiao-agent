@@ -55,6 +55,27 @@ def test_controller_commits_only_verified_rounds_and_stops_after_five(tmp_path):
     assert dependencies.worktree.is_dir()
 
 
+def test_controller_runs_twenty_rounds_with_at_most_one_repair_each(tmp_path):
+    pi_reports = [
+        improved_report(index)
+        for round_number in range(1, 21)
+        for index in (round_number * 2 - 1, round_number * 2)
+    ]
+    validation_results = [result for _ in range(20) for result in (_failed(), passed())]
+    repo, dependencies = make_fake_dependencies(tmp_path, pi_reports, validation_results)
+
+    report = run_improvement_loop(config(), repo, dependencies)
+
+    assert len(report.rounds) == 20
+    assert len(report.commits) == 20
+    assert dependencies.pi_invocations == 40
+    assert dependencies.validation_invocations == 40
+    assert [call["round_number"] for call in dependencies.round_calls] == [
+        round_number for round_number in range(1, 21) for _ in range(2)
+    ]
+    assert report.stop_reason == "max_rounds"
+
+
 def test_controller_stops_without_validation_or_commit_when_no_issue_exists(tmp_path):
     repo, dependencies = make_fake_dependencies(tmp_path, [_no_issue_report()], [])
 

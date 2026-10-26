@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from typing import Literal, Sequence
 
-MAX_ROUNDS = 5
+MAX_ROUNDS = 20
 MAX_GOAL_CHARS = 6_000
 DEFAULT_ROUND_TIMEOUT_SECONDS = 1200
 RUN_ID_PATTERN = r"[a-z0-9][a-z0-9-]{0,50}"

@@ -152,7 +152,7 @@ def config(**overrides):
         "goal": "目标",
         "base_ref": "main",
         "context_files": (),
-        "max_rounds": 5,
+        "max_rounds": 20,
         "round_timeout_seconds": 1200,
         "run_id": None,
     }

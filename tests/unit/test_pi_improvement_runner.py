@@ -59,6 +59,16 @@ def test_runner_uses_json_one_shot_and_parses_structured_round_report(tmp_path, 
     assert environment["OPENAI_API_KEY"] == "fake-test-credential"
 
 
+def test_runner_accepts_round_twenty_and_sets_matching_prompt_and_environment(tmp_path):
+    fake_pi = make_fake_pi(tmp_path, events=valid_submit_round_report())
+
+    run_pi_round(tmp_path, fake_extension(tmp_path), "goal", (), "", 20, 30, fake_pi)
+
+    args = fake_pi_recorded_args(tmp_path)
+    assert "Round: 20 of 20" in args[-1]
+    assert fake_pi_recorded_environment(tmp_path)["PI_IMPROVEMENT_ROUND"] == "20"
+
+
 def test_runner_loads_context_files_as_repository_relative_prompt_data(tmp_path):
     context_file = tmp_path / "docs" / "reference.md"
     context_file.parent.mkdir()
