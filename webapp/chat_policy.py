@@ -53,7 +53,9 @@ class QuestionRouter:
         """Explicit market-cause questions need event evidence, not a price recap."""
         text = question or ""
         return (
-            any(term.casefold() in text.casefold() for term in (*cls._BROAD_MARKET, *cls._MARKET, "股市"))
+            any(term.casefold() in text.casefold() for term in (
+                *cls._BROAD_MARKET, *cls._MARKET, "股市", "港股", "美股", "恒生", "纳指",
+            ))
             and any(term in text for term in ("原因", "为何", "为什么", "驱动", "是什么导致"))
         )
 

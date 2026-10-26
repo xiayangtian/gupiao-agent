@@ -16,6 +16,10 @@ from webapp.chat_scope import ScopeRequest
     "为何两市下跌？",
     "是什么驱动了今天指数上涨？",
     "是什么导致今天大盘大涨？",
+    "港股为什么上涨？",
+    "美股下跌的原因是什么？",
+    "恒生为何下跌？",
+    "是什么驱动了纳指上涨？",
 ])
 def test_explicit_market_causes_use_web_even_if_analysis_says_recap(question):
     result = resolve_chat_request(
@@ -35,3 +39,9 @@ def test_explicit_market_causes_use_web_even_if_analysis_says_recap(question):
 @pytest.mark.parametrize("question", ["今天A股指数涨跌如何？", "复盘今日大盘行情", "指数近五日走势"])
 def test_descriptive_market_questions_still_use_recap(question):
     assert QuestionRouter().classify(question).intent == "market_recap"
+
+
+@pytest.mark.parametrize("question", ["港股涨跌如何？", "美股走势", "恒生表现", "纳指收盘总结"])
+def test_named_market_without_causal_request_does_not_force_attribution(question):
+    assert not QuestionRouter.is_market_attribution(question)
+    assert QuestionRouter().classify(question).intent != "general_web"
