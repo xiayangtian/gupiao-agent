@@ -190,6 +190,14 @@ def _has_usable_close(row: Mapping[str, object]) -> bool:
         return False
 
 
+def _has_usable_quote_price(row: Mapping[str, object]) -> bool:
+    # Match the normalized quote Fact contract; identifiers/timestamps alone
+    # cannot establish a quote, nor can booleans or provider sentinel values.
+    value = row.get("price")
+    return (not isinstance(value, bool) and isinstance(value, (int, float))
+            and isfinite(value) and value > 0)
+
+
 def market_task_status(
     intent: str, scope: Scope, window: MarketWindow | None,
     sources: Sequence[SourceResult], verification: str | None,
@@ -203,7 +211,14 @@ def market_task_status(
                     if source.operation in {"quote", "get_quote", "get_realtime_quote", "get_realtime_data"}
                     and _source_matches_company(source, scope.companies[0].code, window)]
         if matching:
-            evidence_status = "completed" if any(item.status == "success" for item in matching) else "partial"
+            evidence_status = "partial"
+            if any(source.status == "success" and any(
+                _company_symbol_matches(row, scope.companies[0].code)
+                and _date_in_window(_source_date(source, row), window)
+                and _has_usable_quote_price(row)
+                for row in _source_rows(source)
+            ) for source in matching):
+                evidence_status = "completed"
     elif intent == "market_trend":
         if not scope.companies:
             return "failed"

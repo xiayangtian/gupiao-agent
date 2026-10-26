@@ -521,6 +521,64 @@ def test_market_quote_requires_matching_company_and_timestamp():
     assert market_task_status("market_quote", scope, window, [foreign], "passed") == "failed"
 
 
+@pytest.mark.parametrize("price", [None, True, False, 0, -1, float("nan"), float("inf"), "10", "unavailable"])
+def test_market_quote_without_usable_price_cannot_complete(price):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    source = SourceResult("q-invalid", "tencent", "quote", "market", "success",
+        as_of="2026-10-09", payload=({"symbol": "600001", "time": "2026-10-09", "price": price},))
+    assert market_task_status(
+        "market_quote", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == "partial"
+
+
+@pytest.mark.parametrize("price", [10, 10.25])
+@pytest.mark.parametrize("source_status,verification,expected", [
+    ("success", "passed", "completed"),
+    ("partial", "passed", "partial"),
+    ("success", "blocked", "partial"),
+])
+def test_market_quote_valid_price_preserves_source_and_verification_gates(price, source_status, verification, expected):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    source = SourceResult("q-valid", "tencent", "quote", "market", source_status,
+        as_of="2026-10-09", payload=({"symbol": "600001", "time": "2026-10-09", "price": price},))
+    assert market_task_status(
+        "market_quote", Scope.company_only("600001", "合成公司"), window, [source], verification,
+    ) == expected
+
+
+@pytest.mark.parametrize("other_row", [
+    {"symbol": "600002", "time": "2026-10-09", "price": 10},
+    {"symbol": "600001", "time": "2026-10-08", "price": 10},
+])
+def test_market_quote_price_must_belong_to_matching_company_and_date(other_row):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    source = SourceResult("q-mixed", "tencent", "quote", "market", "success",
+        as_of="2026-10-09", payload=(
+            {"symbol": "600001", "time": "2026-10-09"}, other_row,
+        ))
+    assert market_task_status(
+        "market_quote", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == "partial"
+
+
 def test_market_overview_is_advertised_only_for_matching_today_or_five_trading_day_windows():
     from datetime import datetime
     from zoneinfo import ZoneInfo
