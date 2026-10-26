@@ -88,6 +88,31 @@ def test_offline_harness_runs_real_chat_sse(tmp_path, case_id, expected_status):
     assert observation.first_frame_seconds is None
 
 
+def test_quote_only_baseline_does_not_fetch_kline_or_extra_sources(tmp_path, monkeypatch):
+    from webapp import server
+    from webapp.chat_runtime_eval_runner import _FixtureQuote
+
+    case = _case("market-quote-only")
+    kline_calls = []
+    original_kline = _FixtureQuote.kline
+
+    def tracked_kline(self, *args, **kwargs):
+        kline_calls.append(True)
+        return original_kline(self, *args, **kwargs)
+
+    monkeypatch.setattr(_FixtureQuote, "kline", tracked_kline)
+    harness = OfflineChatHarness(case, workspace=tmp_path / case.id)
+    observation = harness.run(server.app)
+
+    assert observation.persisted_status == "completed"
+    assert observation.selected_depth == "direct"
+    assert observation.depth_contract_passed is True
+    assert observation.call_attempts["market"] == 1
+    assert set(observation.call_attempts) <= {"market", "model"}
+    assert not kline_calls
+    assert observation.facts, "quote-only baseline must still retain verified financial evidence"
+
+
 def test_report_case_never_reaches_cross_company_evidence(tmp_path):
     from webapp import server
 

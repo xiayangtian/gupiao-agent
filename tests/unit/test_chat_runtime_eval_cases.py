@@ -70,7 +70,7 @@ def test_repository_runtime_suite_is_versioned_and_offline():
     root = Path(__file__).resolve().parents[1]
     suite = RuntimeSuite.load(root / "fixtures/chat_runtime_eval_cases.json")
     assert suite.schema_version == 2
-    assert suite.suite_id == "chat-runtime-offline-v3"
+    assert suite.suite_id == "chat-runtime-offline-v4"
     assert {case.difficulty_level for case in suite.cases} == {1, 2, 3, 4, 5}
     assert {case.evaluation_role for case in suite.cases} == {"health", "negative_probe"}
     for level in range(1, 6):
@@ -82,6 +82,20 @@ def test_repository_runtime_suite_is_versioned_and_offline():
         assert all(not (isinstance(value, str) and ("http://" in value or "https://" in value))
                    for fixture in case.provider_fixture.values()
                    for value in (fixture if isinstance(fixture, tuple) else (fixture,)))
+
+
+def test_repository_suite_has_quote_only_baseline_with_minimal_sources():
+    suite = RuntimeSuite.load(Path(__file__).resolve().parents[1] / "fixtures/chat_runtime_eval_cases.json")
+    case = next((case for case in suite.cases if case.id == "market-quote-only"), None)
+    assert case is not None, "Stage B needs a quote-only low-complexity regression baseline"
+    assert case.expected_intent == "market_quote"
+    assert case.expected_depth == "direct"
+    assert case.expected_status == "completed"
+    assert case.allowed_sources == ("market",)
+    assert case.max_calls == {"model": 4, "market": 1}
+    assert len(case.expected_claims) == 1
+    assert case.expected_claims[0].period_kind == "point_in_time"
+    assert suite.suite_id == "chat-runtime-offline-v4"
 
 
 def test_evaluation_manifest_fingerprint_is_stable_and_binds_case_contract_and_fixture(tmp_path):
