@@ -218,6 +218,19 @@ def test_synthetic_equity_explicit_windows_and_quote_do_not_inherit_trend_defaul
         assert result.route.intent == ("market_quote" if task == "quote" else "market_trend")
 
 
+def test_report_quarter_does_not_suppress_default_equity_trend_window():
+    result = resolve_chat_request(
+        "分析600001股价走势及第三季度报告披露日期", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "trend", stock_code="600001"),
+    )
+
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_trend"
+    assert result.market_window.trading_days == 20
+    assert result.window_origin == "default"
+    assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
 def test_unparseable_market_time_still_requires_clarification():
     result = resolve_chat_request(
         "分析长江电力未来行情", ScopeRequest.auto(), None, NOW,

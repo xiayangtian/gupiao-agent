@@ -25,6 +25,10 @@ _MARKET_DURATION_RE = re.compile(
     r"(?P<unit>个?交易日|个?自然日|个?工作日|天|日|个?星期|周|个月|月|个?季度|年)"
     r"(?:之内|内|以来)?"
 )
+_REPORT_QUARTER_PERIOD_RE = re.compile(
+    r"(?:(?:19|20)\d{2}\s*年\s*)?(?:第\s*)?[一二三四1234]\s*季度(?:的)?\s*"
+    r"(?:报告|财报|季报|披露|公告)"
+)
 _HALF_YEAR_RE = re.compile(r"(?:(?:最近|近来|近|过去(?:的)?)\s*)?半年(?:之内|内|以来)?")
 _FUZZY_MARKET_HORIZONS = ("短期", "短线", "中期", "中线", "长期", "长线")
 _MAX_MARKET_WINDOW_MONTHS = 800
@@ -68,10 +72,16 @@ def _chinese_count(text: str) -> int | None:
     return total + section + number
 
 
+def _market_time_expression_text(text: str) -> str:
+    """Remove report-period phrases before searching the whole query for market horizons."""
+    return _REPORT_QUARTER_PERIOD_RE.sub(lambda match: " " * len(match.group(0)), text or "")
+
+
 def _parse_market_duration(text: str) -> tuple[int, str] | None:
-    if _HALF_YEAR_RE.search(text):
+    market_text = _market_time_expression_text(text)
+    if _HALF_YEAR_RE.search(market_text):
         return 6, "month"
-    match = _MARKET_DURATION_RE.search(text)
+    match = _MARKET_DURATION_RE.search(market_text)
     if not match:
         return None
     count = _chinese_count(match.group("count"))
@@ -94,8 +104,8 @@ def _parse_market_duration(text: str) -> tuple[int, str] | None:
 
 
 def has_market_period_expression(question: str) -> bool:
-    """Recognize horizon syntax even when its value cannot resolve to a safe window."""
-    text = question or ""
+    """Recognize explicit market horizons without counting report periods as market time."""
+    text = _market_time_expression_text(question or "")
     return bool(
         _HALF_YEAR_RE.search(text) or _MARKET_DURATION_RE.search(text)
         or _SINGLE_DATE_RE.search(text) or "未来" in text

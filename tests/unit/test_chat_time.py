@@ -136,6 +136,39 @@ def test_market_time_default_does_not_apply_to_financial_questions():
     assert _api().resolve_market_window("农业银行近期营收趋势", NOW) is None
 
 
+@pytest.mark.parametrize("report_period", [
+    "第三季度报告披露日期", "三季度财报公告时间",
+    "2026年第三季度报告披露日期", "2026年第3季度报告披露日期",
+])
+def test_report_period_does_not_become_a_rolling_market_window(report_period):
+    api = _api()
+    question = f"分析600001股价走势及{report_period}"
+
+    assert api.resolve_market_window(question, NOW) is None
+    assert not api.has_market_period_expression(question)
+
+
+def test_explicit_rolling_quarter_window_survives_nearby_report_period():
+    api = _api()
+    question = "分析600001近三季度走势及第三季度报告披露日期"
+
+    window = api.resolve_market_window(question, NOW)
+
+    assert window is not None
+    assert window.label == "近3季度"
+    assert window.trading_days is None
+
+
+def test_explicit_trading_window_survives_report_period_before_it():
+    api = _api()
+    question = "分析600001第三季度报告披露日期及近五交易日走势"
+
+    window = api.resolve_market_window(question, NOW)
+
+    assert window is not None
+    assert window.trading_days == 5
+
+
 def test_financial_period_parser_accepts_two_year_chinese_number():
     api = _api()
     assert api.resolve_financial_period("农业银行近两年营收趋势？") == "近两年"
