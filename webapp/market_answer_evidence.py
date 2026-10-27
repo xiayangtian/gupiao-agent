@@ -215,6 +215,21 @@ def _resolve_pointer(payload: Any, pointer: str) -> Any:
     return value
 
 
+def _anchor_shares_rows(payload: Any, value_pointer: str, anchor_pointer: str) -> bool:
+    """An anchor may be global, but cannot select a different array record."""
+    value_parts = _validate_pointer_text(value_pointer)
+    anchor_parts = _validate_pointer_text(anchor_pointer)
+    node = payload
+    for index, part in enumerate(anchor_parts):
+        if isinstance(node, (list, tuple)):
+            if anchor_parts[:index + 1] != value_parts[:index + 1]:
+                return False
+            node = node[int(part)]
+        else:
+            node = node[part]
+    return True
+
+
 def _normalized_code(value: Any) -> str:
     text = str(value).strip().upper()
     if len(text) >= 2 and text[:2] in {"SH", "SZ", "BJ"}:
@@ -330,7 +345,8 @@ def _validate_source_claim(
             identity = _resolve_pointer(source.payload, claim.identity_pointer)
         except ValueError:
             return None, "market_identity_mismatch"
-        if _normalized_code(identity) != _normalized_code(claim.company_code):
+        if (not _anchor_shares_rows(source.payload, claim.value_pointer, claim.identity_pointer)
+                or _normalized_code(identity) != _normalized_code(claim.company_code)):
             return None, "market_identity_mismatch"
     elif not requested_symbol:
         return None, "market_identity_mismatch"
@@ -340,6 +356,8 @@ def _validate_source_claim(
         try:
             observed_time = str(_resolve_pointer(source.payload, claim.time_pointer))
         except ValueError:
+            return None, "market_time_mismatch"
+        if not _anchor_shares_rows(source.payload, claim.value_pointer, claim.time_pointer):
             return None, "market_time_mismatch"
     observed_day = _date_from(observed_time)
     if observed_day is None or claim.period != observed_day.isoformat() or not _window_allows(window, observed_day):

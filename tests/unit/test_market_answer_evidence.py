@@ -156,6 +156,35 @@ def test_market_claim_mismatch_is_rejected(source, claim_changes):
     assert result.rejected
 
 
+@pytest.mark.parametrize("anchor,reason", [
+    ("identity_pointer", "market_identity_mismatch"),
+    ("time_pointer", "market_time_mismatch"),
+])
+def test_market_claim_cannot_splice_anchors_from_another_row(anchor, reason):
+    api = _api()
+    from webapp.chat_models import Scope
+
+    rows = (
+        {"symbol": "sh600519", "price": 8.59, "time": "2026-10-16 14:55:00"},
+        {"symbol": "sh601398", "price": 9.25, "time": "2026-10-19 14:55:00"},
+    )
+    # Isolate each mismatch: the other anchor remains local and valid.
+    rows = tuple(dict(row) for row in rows)
+    if anchor == "identity_pointer":
+        rows[0]["time"] = rows[1]["time"]
+    else:
+        rows[0]["symbol"] = rows[1]["symbol"]
+    changes = {anchor: "/1/symbol" if anchor == "identity_pointer" else "/1/time"}
+    draft = api.parse_market_answer_draft(json.dumps(_draft(**changes)))
+    result = api.validate_market_answer_claims(
+        draft, sources=(_market_source(payload=rows),), existing_facts=(),
+        scope=Scope.company_only("601398", "合成公司"), window=None, intent="market_quote",
+    )
+    assert result.status == "blocked"
+    assert not result.facts
+    assert result.rejected == (reason,)
+
+
 def test_model_cannot_cite_payload_rows_not_visible_in_the_bounded_source_snapshot():
     api = _api()
     from webapp.chat_models import Scope
