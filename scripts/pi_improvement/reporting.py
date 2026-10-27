@@ -117,7 +117,12 @@ def render_report(report: RunReport, validation_results: Sequence[ValidationResu
         else:
             lines.append(f"- Call {index}: unknown")
 
-    lines.extend(["", "## Pi failure diagnostics"])
+    lines.extend([
+        "",
+        "## Pi failure diagnostics",
+        "- Retry policy: extension_error receives at most one automatic retry per round; "
+        "retries are same-round Pi calls, and each call's usage is listed above.",
+    ])
     if report.pi_failures:
         for failure in report.pi_failures:
             stop_reason = failure.stop_reason if failure.stop_reason is not None else "unknown"

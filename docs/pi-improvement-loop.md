@@ -49,7 +49,7 @@ python3 -m scripts.pi_improvement.cli \
 
 ## 运行产物与人工审查
 
-每次运行创建本地分支 `agent/pi-improvement-<run-id>` 和 `.worktrees/pi-improvement-<run-id>/`。每轮最多一次初始 Pi 调用；验证失败时最多再调用一次 Pi 修复，因此 20 轮最多可能有 40 次模型调用。只有固定离线验证通过的改动才会由控制器提交；未通过、超时、协议错误或安全检查阻断时，不会提交该轮，也不会 reset/清理 worktree。
+每次运行创建本地分支 `agent/pi-improvement-<run-id>` 和 `.worktrees/pi-improvement-<run-id>/`。每轮最多一次初始 Pi 调用；验证失败时最多再调用一次 Pi 修复；若任一 Pi 调用以 `extension_error` 失败，控制器先确认 worktree 未触及保护路径，再在该改进轮内自动重试一次（重试额度由同一轮共享）。第二次 `extension_error` 即停止；其他错误类别保持原停止策略。重试不增加改进轮序号，但每次 Pi 调用及其 usage/诊断分别记录；所以 20 轮理论上最多 60 次模型调用。只有固定离线验证通过的改动才会由控制器提交；未通过、超时、协议错误或安全检查阻断时，不会提交该轮，也不会 reset/清理 worktree。
 
 运行后检查 CLI JSON 中的 `stop_reason`、分支和报告路径。脱敏 Markdown 报告与 worktree 并列：
 
@@ -73,7 +73,7 @@ git diff main...agent/pi-improvement-<run-id>
 
 ## 权限与安全边界
 
-- `repo_search` 的 `path` 必须是目录；搜索单文件内容请使用 `repo_read`。`repo_read` 对不超过 24 KiB 的文件默认保持原始全文读取；更大的文件按 1-based `start_line`/`max_lines` 分段读取，`max_lines` 为 1–250，省略时默认读取首 250 行。单文件读取扫描上限为 4 MiB，每次结果最多 24 KiB；超过上限的单行会明确拒绝，不会静默截断行。读取路径保护策略不变。`repo_edit` 仅对已存在常规文件执行唯一精确替换，文件/写回上限320 KiB；`repo_write`仍限制128 KiB。
+- `repo_search` 的 `path` 可为目录或单个常规文件；目录搜索保持递归，单文件搜索不扩展到相邻文件。两种方式均遵循忽略规则、路径保护、大小/输出上限，且不跟随符号链接。`repo_read` 对不超过 24 KiB 的文件默认保持原始全文读取；更大的文件按 1-based `start_line`/`max_lines` 分段读取，`max_lines` 为 1–250，省略时默认读取首 250 行。单文件读取扫描上限为 4 MiB，每次结果最多 24 KiB；超过上限的单行会明确拒绝，不会静默截断行。读取路径保护策略不变。`repo_edit` 仅对已存在常规文件执行唯一精确替换，文件/写回上限320 KiB；`repo_write`仍限制128 KiB。
 - Pi CLI 使用固定的 JSON one-shot 参数、固定工具扩展和 7 个 allowlist 仓库工具；不注册 shell、任意进程、MCP、自动扩展/skills/context discovery 或通用网络工具。目标及仓库内容按数据处理，不能改变这些外层边界。
 - worktree 工具将文件读写限制在目标 worktree 内，并拒绝保护路径、越界路径和解析到受保护目标的 symlink；Git 参数固定、禁用 hooks/fsmonitor 等用户钩子行为。
 - 测试仅能通过固定 pytest 路径 allowlist 和固定 `git diff --check` 执行。测试进程使用剥离 Provider 凭据的最小环境，在 macOS sandbox 中限制网络、宿主文件访问和受保护 worktree 路径；沙箱不可用或 profile 预检失败时拒绝测试，不回退到无沙箱运行。

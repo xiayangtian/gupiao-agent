@@ -15,7 +15,7 @@ from .models import (
     UsageRecord,
     ValidationResult,
 )
-from .pi_runner import PiRunnerError, PiRunnerTimeout
+from .pi_runner import MAX_PREVIOUS_RESULT_CHARS, PiRunnerError, PiRunnerTimeout
 from .reporting import redact_sensitive_text, render_report, write_report
 from .validation import validate_test_paths
 from .worktree import assert_worktree_isolated, validate_changed_paths
@@ -158,6 +158,20 @@ def _retry_context(report: RoundReport, result: ValidationResult) -> str:
     )
 
 
+def _extension_retry_context(previous_result: str) -> str:
+    instruction = (
+        "上一 Pi 调用因 extension_error 未提交结构化轮次报告。这是本改进轮唯一一次自动重试。"
+        "先检查当前隔离 worktree（可能含上次留下的未验证改动）；不要重置或覆盖。"
+        "继续原目标，只提交通过固定验证的改动；若无法安全继续，请报告 blocked 或 no_issue。"
+    )
+    safe_instruction = redact_sensitive_text(instruction)
+    previous = redact_sensitive_text(previous_result.strip())
+    context_budget = max(0, MAX_PREVIOUS_RESULT_CHARS - len(safe_instruction) - 2)
+    if len(previous) > context_budget:
+        previous = previous[-context_budget:] if context_budget else ""
+    return f"{safe_instruction}\n\n{previous}"
+
+
 def _success_context(report: RoundReport, commit: str) -> str:
     acceptance = "; ".join(redact_sensitive_text(item) for item in report.acceptance)
     summary = redact_sensitive_text(report.summary)
@@ -252,19 +266,55 @@ def run_improvement_loop(config: RunConfig, repo_root: Path, dependencies: LoopD
         rounds.append(report)
         round_changes.append(tuple(paths))
 
+    def record_pi_attempt(report: RoundReport | None, diagnostic: PiFailureDiagnostic | None) -> None:
+        if diagnostic is not None:
+            pi_failures.append(diagnostic)
+        if report is not None:
+            pi_usage.append(report.usage)
+        elif diagnostic is not None:
+            pi_usage.append(diagnostic.usage)
+        else:
+            pi_usage.append(UsageRecord(None, None, None, "unknown"))
+
+    extension_retry_round: int | None = None
+
+    def invoke_pi_with_recovery(
+        previous_result: str, round_number: int
+    ) -> tuple[RoundReport | None, str | None, PiFailureDiagnostic | None]:
+        nonlocal extension_retry_round
+        report, error, diagnostic = _invoke_pi(
+            dependencies, worktree, extension, config, previous_result, round_number, pi_executable
+        )
+        record_pi_attempt(report, diagnostic)
+        if (
+            report is not None
+            or error != "pi_error"
+            or diagnostic is None
+            or diagnostic.category != "extension_error"
+            or extension_retry_round == round_number
+        ):
+            return report, error, diagnostic
+        if _pending_paths(worktree) is None:
+            return None, "protected_path_change", diagnostic
+
+        extension_retry_round = round_number
+        retry_report, retry_error, retry_diagnostic = _invoke_pi(
+            dependencies,
+            worktree,
+            extension,
+            config,
+            _extension_retry_context(previous_result),
+            round_number,
+            pi_executable,
+        )
+        record_pi_attempt(retry_report, retry_diagnostic)
+        return retry_report, retry_error, retry_diagnostic
+
     previous_result = ""
     stop_reason = "max_rounds"
 
     for round_number in range(1, config.max_rounds + 1):
-        first_report, invoke_error, invoke_diagnostic = _invoke_pi(
-            dependencies, worktree, extension, config, previous_result, round_number, pi_executable
-        )
-        if invoke_diagnostic is not None:
-            pi_failures.append(invoke_diagnostic)
-        if first_report is None:
-            pi_usage.append(invoke_diagnostic.usage if invoke_diagnostic is not None else UsageRecord(None, None, None, "unknown"))
-        else:
-            pi_usage.append(first_report.usage)
+        first_report, invoke_error, _ = invoke_pi_with_recovery(previous_result, round_number)
         if invoke_error:
             stop_reason = "protected_path_change" if _pending_paths(worktree) is None else invoke_error
             break
@@ -328,15 +378,7 @@ def run_improvement_loop(config: RunConfig, repo_root: Path, dependencies: LoopD
             break
 
         retry_context = _retry_context(first_report, initial_validation)
-        retry_report, retry_error, retry_diagnostic = _invoke_pi(
-            dependencies, worktree, extension, config, retry_context, round_number, pi_executable
-        )
-        if retry_diagnostic is not None:
-            pi_failures.append(retry_diagnostic)
-        if retry_report is None:
-            pi_usage.append(retry_diagnostic.usage if retry_diagnostic is not None else UsageRecord(None, None, None, "unknown"))
-        else:
-            pi_usage.append(retry_report.usage)
+        retry_report, retry_error, _ = invoke_pi_with_recovery(retry_context, round_number)
         if retry_error:
             retry_pending = _pending_paths(worktree)
             record_round(first_report, pending_after_validation if retry_pending is None else retry_pending)

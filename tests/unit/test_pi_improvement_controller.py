@@ -27,6 +27,11 @@ def _no_issue_report():
     return replace(improved_report(0), status="no_issue", acceptance=(), test_paths=())
 
 
+def _extension_error(round_number=1, input_tokens=11):
+    usage = UsageRecord(input_tokens, 3, 0.01, "reported")
+    return PiFailureDiagnostic(round_number, "extension_error", "error", 1, True, usage)
+
+
 def test_controller_commits_only_verified_rounds_and_stops_after_five(tmp_path):
     repo, dependencies = make_fake_dependencies(
         tmp_path,
@@ -134,6 +139,122 @@ def test_controller_stops_after_second_validation_failure_without_commit(tmp_pat
     assert dependencies.pi_invocations == 2
     assert dependencies.validation_invocations == 2
     assert dependencies.commit_count == 0
+
+
+def test_controller_retries_extension_error_once_and_continues_the_loop(tmp_path):
+    repo, dependencies = make_fake_dependencies(
+        tmp_path, [improved_report(1), improved_report(2)], [passed(), passed()]
+    )
+    diagnostic = _extension_error()
+    run_fake_round = dependencies.run_pi_round
+    attempts = []
+
+    def fail_once_then_report(*args):
+        attempts.append(args)
+        if len(attempts) == 1:
+            (args[0] / "partial-attempt.txt").write_text("kept for retry inspection", encoding="utf-8")
+            raise PiRunnerError("unretained extension detail", diagnostic=diagnostic)
+        if len(attempts) == 2:
+            assert args[5] == 1
+            assert "extension_error" in args[4]
+            assert "自动重试" in args[4]
+            assert (args[0] / "partial-attempt.txt").is_file()
+        return run_fake_round(*args)
+
+    dependencies.run_pi_round = fail_once_then_report
+
+    report = run_improvement_loop(config(max_rounds=2), repo, dependencies)
+
+    assert len(attempts) == 3
+    assert [attempt[5] for attempt in attempts] == [1, 1, 2]
+    assert report.stop_reason == "max_rounds"
+    assert len(report.rounds) == 2
+    assert report.pi_failures == (diagnostic,)
+    assert report.pi_usage == (diagnostic.usage, report.rounds[0].usage, report.rounds[1].usage)
+    assert len(report.commits) == 2
+    assert dependencies.validation_invocations == 2
+    assert dependencies.commit_count == 2
+    report_text = report.report_path.read_text(encoding="utf-8")
+    assert "Call 1: input tokens=11" in report_text
+    assert "Retry policy: extension_error receives at most one automatic retry per round" in report_text
+    assert "unretained extension detail" not in report_text
+
+
+def test_controller_stops_after_one_extension_error_retry_also_fails(tmp_path):
+    repo, dependencies = make_fake_dependencies(tmp_path, [], [])
+    diagnostics = (_extension_error(input_tokens=11), _extension_error(input_tokens=17))
+    attempts = []
+
+    def always_fail(*args):
+        attempts.append(args)
+        raise PiRunnerError("unretained extension detail", diagnostic=diagnostics[len(attempts) - 1])
+
+    dependencies.run_pi_round = always_fail
+
+    report = run_improvement_loop(config(max_rounds=1), repo, dependencies)
+
+    assert len(attempts) == 2
+    assert [attempt[5] for attempt in attempts] == [1, 1]
+    assert report.stop_reason == "pi_error"
+    assert report.rounds == ()
+    assert report.pi_failures == diagnostics
+    assert report.pi_usage == tuple(diagnostic.usage for diagnostic in diagnostics)
+    assert dependencies.validation_invocations == 0
+    assert dependencies.commit_count == 0
+    assert report.uncommitted_paths == ()
+
+
+def test_controller_does_not_retry_extension_error_after_protected_change(tmp_path):
+    repo, dependencies = make_fake_dependencies(tmp_path, [], [])
+    diagnostic = _extension_error()
+    attempts = []
+
+    def fail_after_protected_change(*args):
+        attempts.append(args)
+        protected = args[0] / "scripts" / "pi_improvement" / "controller.py"
+        protected.parent.mkdir(parents=True, exist_ok=True)
+        protected.write_text("must not be retried", encoding="utf-8")
+        raise PiRunnerError("unretained extension detail", diagnostic=diagnostic)
+
+    dependencies.run_pi_round = fail_after_protected_change
+
+    report = run_improvement_loop(config(max_rounds=1), repo, dependencies)
+
+    assert len(attempts) == 1
+    assert report.stop_reason == "protected_path_change"
+    assert report.pi_failures == (diagnostic,)
+    assert dependencies.validation_invocations == 0
+    assert dependencies.commit_count == 0
+
+
+def test_controller_retries_extension_error_during_validation_repair(tmp_path):
+    repo, dependencies = make_fake_dependencies(
+        tmp_path,
+        [improved_report(1), improved_report(2)],
+        [_failed(), passed()],
+    )
+    diagnostic = _extension_error()
+    run_fake_round = dependencies.run_pi_round
+    attempts = []
+
+    def fail_during_repair(*args):
+        attempts.append(args)
+        if len(attempts) == 2:
+            raise PiRunnerError("unretained extension detail", diagnostic=diagnostic)
+        return run_fake_round(*args)
+
+    dependencies.run_pi_round = fail_during_repair
+
+    report = run_improvement_loop(config(max_rounds=1), repo, dependencies)
+
+    assert len(attempts) == 3
+    assert [attempt[5] for attempt in attempts] == [1, 1, 1]
+    assert report.stop_reason == "max_rounds"
+    assert report.rounds[0].title == "可验证的改进 2"
+    assert report.pi_failures == (diagnostic,)
+    assert len(report.pi_usage) == 3
+    assert dependencies.validation_invocations == 2
+    assert dependencies.commit_count == 1
 
 
 def test_controller_stops_if_repair_changes_original_acceptance_criteria(tmp_path):
