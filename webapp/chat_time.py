@@ -250,7 +250,10 @@ def resolve_financial_period_range(expression: str, now: datetime | None = None)
             return None
         return date(number, 1, 1), date(number, 12, 31)
     if rolling:
-        count = min(20, max(1, _chinese_count(rolling.group(1)) or 1))
+        count = _chinese_count(rolling.group(1))
+        if count is None or count < 1:
+            return None
+        count = min(20, count)
         try:
             start = today.replace(year=today.year - count)
         except ValueError:

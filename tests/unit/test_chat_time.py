@@ -348,6 +348,11 @@ def test_financial_period_range_preserves_year_boundaries_and_order(expression, 
     assert _api().resolve_financial_period_range(expression, NOW) == expected
 
 
+@pytest.mark.parametrize("expression", ["近0年", "近00年", "近000年"])
+def test_financial_period_range_rejects_zero_rolling_years(expression):
+    assert _api().resolve_financial_period_range(expression, NOW) is None
+
+
 def test_naive_now_is_interpreted_in_shanghai_timezone():
     window = _api().resolve_market_window("上周", datetime(2026, 10, 5, 10, 0))
 
