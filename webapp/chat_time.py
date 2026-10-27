@@ -57,7 +57,12 @@ def _parse_date(value: Any) -> date | None:
         match = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
         if match:
             return date(*(int(part) for part in match.groups()))
-        return date.fromisoformat(text[:10])
+        if len(text) > 10:
+            timestamp = datetime.fromisoformat(text)
+            if timestamp.tzinfo is not None:
+                timestamp = timestamp.astimezone(_SHANGHAI)
+            return timestamp.date()
+        return date.fromisoformat(text)
     except ValueError:
         return None
 

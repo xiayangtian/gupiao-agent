@@ -27,6 +27,24 @@ def test_zero_duration_never_falls_back_to_recent_window(period):
     assert api.resolve_market_window(question, NOW) is None
 
 
+@pytest.mark.parametrize("timestamp", [
+    "2026-10-04T18:00:00+00:00",
+    "2026-10-04T18:00:00Z",
+    "2026-10-06T01:00:00+10:00",
+])
+def test_timestamp_strings_select_same_shanghai_day_as_datetimes(timestamp):
+    api = _api()
+    window = api.resolve_market_window("今日股价", NOW)
+    string_result = api.select_market_bars([{"datetime": timestamp, "close": 10}], window)
+    datetime_result = api.select_market_bars(
+        [{"datetime": datetime.fromisoformat(timestamp), "close": 10}], window,
+    )
+
+    assert datetime_result.covered_dates == ("2026-10-05",)
+    assert string_result.covered_dates == datetime_result.covered_dates
+    assert string_result.status == datetime_result.status
+
+
 def test_last_week_is_previous_calendar_week_in_shanghai():
     api = _api()
     window = api.resolve_market_window("A股上周复盘", NOW)
