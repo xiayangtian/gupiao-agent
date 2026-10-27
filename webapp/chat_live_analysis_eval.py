@@ -214,14 +214,42 @@ class LiveBudgetLedger:
             }
 
 
-class BudgetedProxy:
-    """Count the wrapped physical attempts against the ledger, then delegate."""
+_ATTRIBUTION = threading.local()
 
-    def __init__(self, target: Any, ledger: LiveBudgetLedger, kind: str, methods: Iterable[str]) -> None:
+
+def _current_kind() -> str:
+    return getattr(_ATTRIBUTION, "kind", "source") or "source"
+
+
+def _set_kind(kind: str | None) -> Any:
+    previous = getattr(_ATTRIBUTION, "kind", None)
+    _ATTRIBUTION.kind = kind
+    return previous
+
+
+class BudgetedProxy:
+    """Attribute the wrapped logical calls to a budget kind.
+
+    HTTP providers are actually reserved per physical send by
+    :class:`PhysicalRequestGuard`, so retries and fallbacks inside one logical
+    call cannot escape the ceiling. Non-HTTP providers (the MCP stdio client)
+    never reach that guard, so they reserve once per call here instead.
+    """
+
+    def __init__(
+        self,
+        target: Any,
+        ledger: LiveBudgetLedger,
+        kind: str,
+        methods: Iterable[str],
+        *,
+        reserve_per_call: bool = False,
+    ) -> None:
         self._target = target
         self._ledger = ledger
         self._kind = kind
         self._methods = frozenset(methods)
+        self._reserve_per_call = reserve_per_call
 
     def __getattr__(self, name: str) -> Any:
         attribute = getattr(self._target, name)
@@ -229,8 +257,14 @@ class BudgetedProxy:
             return attribute
 
         def budgeted(*args: Any, **kwargs: Any) -> Any:
-            self._ledger.reserve(self._kind)
-            return attribute(*args, **kwargs)
+            if self._reserve_per_call:
+                self._ledger.reserve(self._kind)
+                return attribute(*args, **kwargs)
+            previous = _set_kind(self._kind)
+            try:
+                return attribute(*args, **kwargs)
+            finally:
+                _set_kind(previous)
 
         return budgeted
 
@@ -264,7 +298,9 @@ def wrap_live_providers(
     return SimpleNamespace(
         ai=BudgetedProxy(ai_client, ledger, "answer_model", {"chat", "chat_stream", "analyze_pdf"}),
         market=BudgetedProxy(tencent_quote, ledger, "source", {"realtime", "kline", "index"}),
-        mcp=BudgetedProxy(market_data_mcp, ledger, "source", {"list_tools", "call_tool"}),
+        mcp=BudgetedProxy(
+            market_data_mcp, ledger, "source", {"list_tools", "call_tool"}, reserve_per_call=True
+        ),
         web_search_classes=budgeted_web,
     )
 
@@ -469,23 +505,34 @@ class PhysicalRequestGuard:
     def __init__(self, ledger: LiveBudgetLedger) -> None:
         self._ledger = ledger
         self._count = 0
+        self._hosts: set[str] = set()
         self._lock = threading.Lock()
         self._original: Any = None
 
-    def _record(self) -> None:
+    def _record(self, host: str) -> None:
         with self._lock:
             self._count += 1
+            if host:
+                self._hosts.add(host)
 
     @property
     def count(self) -> int:
         with self._lock:
             return self._count
 
+    @property
+    def hosts(self) -> tuple[str, ...]:
+        """Hostnames only: no paths, queries or payload text."""
+        with self._lock:
+            return tuple(sorted(self._hosts))
+
     def unaccounted(self) -> int:
         accounted = self._ledger.used("source") + self._ledger.used("answer_model")
         return max(0, self.count - accounted)
 
     def __enter__(self) -> "PhysicalRequestGuard":
+        from urllib.parse import urlsplit
+
         from requests.adapters import HTTPAdapter
 
         guard = self
@@ -493,7 +540,13 @@ class PhysicalRequestGuard:
         self._original = original
 
         def counted(session_adapter: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
-            guard._record()
+            host = ""
+            try:
+                host = (urlsplit(str(getattr(request, "url", ""))).hostname or "").lower()
+            except ValueError:
+                host = ""
+            guard._ledger.reserve(_current_kind())
+            guard._record(host)
             return original(session_adapter, request, *args, **kwargs)
 
         HTTPAdapter.send = counted  # type: ignore[method-assign]

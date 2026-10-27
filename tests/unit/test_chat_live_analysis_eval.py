@@ -159,39 +159,84 @@ def test_preflight_refuses_production_profile_and_ci():
     assert excinfo.value.code == "live_eval_disabled_in_ci"
 
 
-def test_ledger_reserves_before_sending_and_blocks_at_the_cap():
+def _dial(_url="https://127.0.0.1:9/never"):
+    import requests
+
+    try:
+        requests.get(_url, timeout=0.001)
+    except live.LiveEvalRefused:
+        raise
+    except Exception:  # noqa: BLE001 - the local dial is expected to fail
+        return
+
+
+def test_http_attempts_are_reserved_before_dialing_and_refused_at_the_cap():
     ledger = live.LiveBudgetLedger(max_source_attempts=2, max_answer_model_attempts=1)
-    market = _Recorder(ledger, "source")
-    proxy = live.BudgetedProxy(market, ledger, "source", {"realtime"})
+    guard = live.PhysicalRequestGuard(ledger)
 
-    assert proxy.realtime("600519") == []
-    assert proxy.realtime("600519") == []
-    with pytest.raises(live.LiveEvalRefused) as excinfo:
-        proxy.realtime("600519")
-    assert excinfo.value.code == "live_budget_exhausted"
-    assert market.calls == 2, "the refused request must never reach the provider"
+    with guard:
+        _dial()
+        _dial()
+        with pytest.raises(live.LiveEvalRefused) as excinfo:
+            _dial()
+        assert excinfo.value.code == "live_budget_exhausted"
 
-    model = _Recorder(ledger, "answer_model")
-    model_proxy = live.BudgetedProxy(model, ledger, "answer_model", {"chat"})
-    assert model_proxy.chat([]) == "answer"
+    assert ledger.used("source") == 2
+    assert guard.count == 2, "a refused attempt must never reach the transport"
+    assert guard.unaccounted() == 0
+
+
+def test_one_logical_call_with_two_http_sends_consumes_two_attempts():
+    """The live quote provider retries/falls back inside one call; both count."""
+    ledger = live.LiveBudgetLedger(max_source_attempts=5, max_answer_model_attempts=2)
+
+    class FallbackQuote:
+        def realtime(self, _symbols):
+            _dial()
+            _dial()
+            return []
+
+    proxy = live.BudgetedProxy(FallbackQuote(), ledger, "source", {"realtime"})
+    guard = live.PhysicalRequestGuard(ledger)
+    with guard:
+        assert proxy.realtime(["600519"]) == []
+
+    assert ledger.used("source") == 2, "each physical send must consume budget"
+    assert guard.unaccounted() == 0
+    assert guard.hosts == ("127.0.0.1",)
+
+
+def test_answer_model_attempts_are_attributed_separately_from_source_attempts():
+    ledger = live.LiveBudgetLedger(max_source_attempts=1, max_answer_model_attempts=1)
+
+    class Model:
+        def chat(self, _messages):
+            _dial()
+            return "answer"
+
+    proxy = live.BudgetedProxy(Model(), ledger, "answer_model", {"chat"})
+    guard = live.PhysicalRequestGuard(ledger)
+    with guard:
+        assert proxy.chat([]) == "answer"
+        with pytest.raises(live.LiveEvalRefused):
+            proxy.chat([])
+
+    assert ledger.used("answer_model") == 1
+    assert ledger.used("source") == 0
+
+
+def test_mcp_stdio_calls_reserve_per_call_because_no_http_send_is_visible():
+    ledger = live.LiveBudgetLedger(max_source_attempts=1, max_answer_model_attempts=1)
+
+    class Mcp:
+        def call_tool(self, _name, _args):
+            return "{}"
+
+    proxy = live.BudgetedProxy(Mcp(), ledger, "source", {"call_tool"}, reserve_per_call=True)
+    assert proxy.call_tool("x", {}) == "{}"
     with pytest.raises(live.LiveEvalRefused):
-        model_proxy.chat([])
-    assert ledger.snapshot()["source"]["used"] == 2
-    assert ledger.snapshot()["answer_model"]["used"] == 1
-
-
-def test_failed_and_retried_requests_still_consume_budget():
-    ledger = live.LiveBudgetLedger(max_source_attempts=3, max_answer_model_attempts=1)
-    flaky = _Recorder(ledger, "source", fail=TimeoutError("timed out"))
-    proxy = live.BudgetedProxy(flaky, ledger, "source", {"realtime"})
-
-    for _ in range(3):
-        with pytest.raises(TimeoutError):
-            proxy.realtime("600519")
-    with pytest.raises(live.LiveEvalRefused):
-        proxy.realtime("600519")
-    assert ledger.used("source") == 3
-    assert flaky.calls == 3
+        proxy.call_tool("x", {})
+    assert ledger.used("source") == 1
 
 
 def test_unknown_budget_kind_and_invalid_limits_are_refused():
@@ -205,7 +250,7 @@ def test_unknown_budget_kind_and_invalid_limits_are_refused():
             live.LiveBudgetLedger(**kwargs)
 
 
-def test_web_search_wrapper_counts_each_search_attempt():
+def test_web_search_wrapper_attributes_each_search_send_to_sources():
     ledger = live.LiveBudgetLedger(max_source_attempts=1)
 
     class FakeSearch:
@@ -215,14 +260,17 @@ def test_web_search_wrapper_counts_each_search_attempt():
             pass
 
         def search(self, _query):
+            _dial()
             return "ok"
 
     wrapped = live.BudgetedWebSearch(FakeSearch, ledger)
     assert wrapped.available is True
-    instance = wrapped()
-    assert instance.search("合成查询") == "ok"
-    with pytest.raises(live.LiveEvalRefused):
-        wrapped().search("合成查询")
+    guard = live.PhysicalRequestGuard(ledger)
+    with guard:
+        assert wrapped().search("合成查询") == "ok"
+        with pytest.raises(live.LiveEvalRefused):
+            wrapped().search("合成查询")
+    assert ledger.used("source") == 1
 
 
 def test_report_and_markdown_never_leak_questions_answers_or_secrets(tmp_path):
@@ -296,9 +344,8 @@ def test_harness_binds_budgeted_providers_to_server_seams_and_restores_them(tmp_
         assert server.DATA_DIR == tmp_path / "ws"
         assert server.ai_client is not ai
         assert server.ai_client.chat([]) == "answer"
-        assert ledger.used("answer_model") == 1
         assert server.tencent_quote.realtime("600519") == []
-        assert ledger.used("source") == 1
+        assert ledger.used("answer_model") == 0, "no HTTP send happened, so nothing was reserved"
         assert os.environ["TASK_DB_PATH"] == str(tmp_path / "ws" / "tasks.sqlite3")
         assert Path(str(server.chat_store.path)).parent == tmp_path / "ws"
 
@@ -458,41 +505,17 @@ def test_read_durable_run_survives_a_broken_store():
     assert live._read_durable_run(SimpleNamespace(chat_store=Store()), "s1", "r1") is None
 
 
-def test_physical_request_guard_flags_a_send_that_bypassed_the_ledger():
-    import requests
-
-    ledger = live.LiveBudgetLedger(max_source_attempts=1, max_answer_model_attempts=1)
-    guard = live.PhysicalRequestGuard(ledger)
-    original = requests.adapters.HTTPAdapter.send
-
-    with guard:
-        assert requests.adapters.HTTPAdapter.send is not original
-        try:
-            requests.get("https://127.0.0.1:9/never", timeout=0.001)
-        except Exception:  # noqa: BLE001 - the dial is expected to fail locally
-            pass
-
-    assert requests.adapters.HTTPAdapter.send is original, "the transport patch must be restored"
-    assert guard.count >= 1
-    assert guard.unaccounted() >= 1, "an unreserved send must be visible to the audit"
-    ledger.reserve("source")
-    assert guard.unaccounted() == guard.count - 1
-
-
-def test_physical_request_guard_is_clean_when_attempts_were_reserved():
-    import requests
-
+def test_physical_request_guard_records_hostnames_only_for_the_audit():
     ledger = live.LiveBudgetLedger(max_source_attempts=2, max_answer_model_attempts=1)
     guard = live.PhysicalRequestGuard(ledger)
 
     with guard:
-        ledger.reserve("source")
-        try:
-            requests.get("https://127.0.0.1:9/never", timeout=0.001)
-        except Exception:  # noqa: BLE001 - the dial is expected to fail locally
-            pass
+        _dial("https://127.0.0.1:9/never?secret=value")
 
+    assert guard.count == 1
+    assert guard.hosts == ("127.0.0.1",), "the audit keeps hostnames, never paths or queries"
     assert guard.unaccounted() == 0
+    assert ledger.used("source") == 1
 
 
 def test_preflight_with_allow_live_requires_an_environment_api_key():
