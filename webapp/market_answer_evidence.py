@@ -63,8 +63,9 @@ _METRIC_FIELD_ALIASES: dict[str, frozenset[str]] = {
     "index_close_pct_change": frozenset({"close_pct_change", "index_close_pct_change"}),
     "turnover": frozenset({"turnover", "amount", "成交额"}),
     "volume": frozenset({"volume", "成交量"}),
-    "limit_up_count": frozenset({"limit_up_count", "advancing_count", "涨停家数"}),
-    "limit_down_count": frozenset({"limit_down_count", "declining_count", "跌停家数"}),
+    # Ordinary advancers/decliners are not securities at their daily price limit.
+    "limit_up_count": frozenset({"limit_up_count", "涨停家数"}),
+    "limit_down_count": frozenset({"limit_down_count", "跌停家数"}),
 }
 
 

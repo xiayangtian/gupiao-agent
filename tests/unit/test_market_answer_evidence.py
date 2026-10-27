@@ -77,6 +77,41 @@ def test_market_answer_draft_rejects_unsafe_claim_shapes(bad_claim):
         api.parse_market_answer_draft(raw)
 
 
+@pytest.mark.parametrize("metric,field,accepted", [
+    ("limit_up_count", "advancing_count", False),
+    ("limit_down_count", "declining_count", False),
+    ("limit_up_count", "limit_up_count", True),
+    ("limit_down_count", "limit_down_count", True),
+    ("limit_up_count", "涨停家数", True),
+    ("limit_down_count", "跌停家数", True),
+])
+def test_limit_counts_require_limit_specific_source_fields(metric, field, accepted):
+    api = _api()
+    from webapp.chat_models import Scope
+
+    source = _market_source(payload=({
+        "symbol": "sh000001", field: 120,
+        "time": "2026-10-19 14:55:00",
+    },), request_context={"symbol": "sh000001"})
+    draft = api.parse_market_answer_draft(json.dumps(_draft(
+        metric=metric, value=120, unit="家", entity_scope="market",
+        company_code="000001", value_pointer=f"/0/{field}",
+    ), ensure_ascii=False))
+    result = api.validate_market_answer_claims(
+        draft, sources=(source,), existing_facts=(),
+        scope=Scope.company_only("000001", "合成市场"),
+        window=None, intent="market_recap",
+    )
+    if accepted:
+        assert result.status == "passed"
+        assert len(result.facts) == 1
+        assert result.facts[0].metric == metric
+    else:
+        assert result.status == "blocked"
+        assert not result.facts
+        assert result.rejected == ("ambiguous_metric_semantics",)
+
+
 def test_market_claim_is_bound_to_the_current_source_value_identity_and_time():
     api = _api()
     from webapp.chat_models import Scope
