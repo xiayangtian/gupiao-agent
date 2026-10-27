@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "suite_id": "chat-live-analysis-v1",
+  "cases": [
+    {
+      "id": "live-market-quote",
+      "turns": ["合成评测：600519 2026-10-08 最新股价是多少"],
+      "companies": ["600519"],
+      "market_window": "2026-10-08",
+      "expected_intent": "market_quote",
+      "allowed_sources": ["market"]
+    },
+    {
+      "id": "live-market-trend",
+      "turns": ["合成评测：分析 600519 近五交易日股价走势"],
+      "companies": ["600519"],
+      "market_window": "2026-10-08",
+      "expected_intent": "market_trend",
+      "allowed_sources": ["market"]
+    },
+    {
+      "id": "live-market-recap",
+      "turns": ["合成评测：复盘 2026-10-08 A 股市场表现"],
+      "companies": ["000001"],
+      "market_window": "2026-10-08",
+      "expected_intent": "market_recap",
+      "allowed_sources": ["market", "mcp"]
+    }
+  ]
+}
