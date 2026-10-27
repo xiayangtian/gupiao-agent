@@ -558,6 +558,7 @@ def run_pi_round(
         {
             "PI_IMPROVEMENT_ROOT": str(root),
             "PI_IMPROVEMENT_ROUND": str(round_number),
+            "PI_IMPROVEMENT_MAX_ROUNDS": str(MAX_ROUNDS),
             "PI_IMPROVEMENT_PYTHON": str(Path(sys.executable).resolve()),
             "PI_IMPROVEMENT_GIT": str(Path(git_executable).resolve()),
             "PI_IMPROVEMENT_VALIDATION_SCRIPT": str(root / "scripts" / "pi_improvement" / "validation.py"),
