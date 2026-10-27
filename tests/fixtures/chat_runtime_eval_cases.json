@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "suite_id": "chat-runtime-offline-v5",
+  "suite_id": "chat-runtime-offline-v6",
   "corpus_version": "chat-eval-fixture-v3",
   "cases": [
     {
@@ -853,7 +853,7 @@
       "turns": ["分析600519 2026-10-08股价走势"],
       "scope": {"mode": "external_market", "companies": ["600519"], "market_window": "2026-10-08"},
       "expected_intent": "market_trend",
-      "expected_status": "completed",
+      "expected_status": "partial",
       "expected_depth": "analytical",
       "allowed_sources": ["market", "web"],
       "expected_claims": [{
