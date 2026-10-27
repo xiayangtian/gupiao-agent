@@ -276,6 +276,13 @@ def resolve_financial_period_range(expression: str, now: datetime | None = None)
 def resolve_financial_period(question: str) -> str | None:
     """Return an explicit fiscal period expression; never invent a default period."""
     text = question or ""
+    match = _DATE_RANGE_RE.search(text)
+    if match:
+        start = _parse_date(match.group("start"))
+        end = _parse_date(match.group("end"))
+        if start is None or end is None or start > end:
+            return None
+        return f"{start.isoformat()}至{end.isoformat()}"
     match = _FINANCIAL_RANGE_RE.search(text)
     if match:
         return f"{match.group('start')}年至{match.group('end')}年"

@@ -73,6 +73,26 @@ def test_half_year_report_period_does_not_expand_to_full_year(title):
     )
 
 
+@pytest.mark.parametrize("expression", [
+    "2025-01-01至2025-06-30", "2025-1-1到2025-6-30",
+    "2025-01-01 ~ 2025-06-30",
+])
+def test_explicit_financial_date_range_is_canonicalized(expression):
+    api = _api()
+    period = api.resolve_financial_period(f"分析600001的{expression}营业收入变化")
+    assert period == "2025-01-01至2025-06-30"
+    assert api.resolve_financial_period_range(period, NOW) == (
+        date(2025, 1, 1), date(2025, 6, 30),
+    )
+
+
+@pytest.mark.parametrize("expression", [
+    "2025-02-30至2025-06-30", "2025-07-01至2025-06-30",
+])
+def test_invalid_explicit_financial_date_range_is_not_a_period(expression):
+    assert _api().resolve_financial_period(f"{expression}营业收入") is None
+
+
 def test_last_week_is_previous_calendar_week_in_shanghai():
     api = _api()
     window = api.resolve_market_window("A股上周复盘", NOW)
