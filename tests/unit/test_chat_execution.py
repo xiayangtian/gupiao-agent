@@ -682,6 +682,34 @@ def test_market_recap_requires_usable_close_for_each_index(close, expected, oper
     ) == expected
 
 
+@pytest.mark.parametrize("operation", ["kline", "a_share_index_kline"])
+@pytest.mark.parametrize("date_field", [None, "date", "trade_date", "as_of", "time"])
+def test_daily_recap_requires_index_row_dates_not_response_time(operation, date_field):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceCoverage, SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    indices = []
+    for i, symbol in enumerate(("sh000001", "sz399001", "sz399006", "sh000688")):
+        row = {"symbol": symbol, "close": 100}
+        if i or date_field is not None:
+            row["date" if i else date_field] = "2026-10-09"
+        indices.append(SourceResult(
+            f"dated-index-{i}", "fixture", operation, "market", "success",
+            as_of="2026-10-09", payload=(row,),
+        ))
+    snapshot = SourceResult(
+        "dated-snapshot", "akshare", "a_share_market_snapshot", "market", "success",
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-09"),
+    )
+    assert market_task_status(
+        "market_recap", Scope.whole_corpus(), window, [*indices, snapshot], "passed",
+    ) == ("partial" if date_field is None else "completed")
+
+
 def test_daily_market_recap_requires_four_matching_indices_and_full_market_snapshot():
     from datetime import date
 
