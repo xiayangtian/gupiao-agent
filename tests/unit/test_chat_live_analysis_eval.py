@@ -505,9 +505,15 @@ def test_preflight_with_allow_live_requires_an_environment_api_key():
             ledger=ledger,
             account_profile="non-production",
             allow_live=True,
-            environ={"DEEPSEEK_API_KEY": "not-the-answer-model-key"},
+            environ={"DEEPSEEK_API_KEY": "only-for-another-host", "AI_BASE_URL": "https://example.invalid"},
         )
     assert excinfo.value.code == "live_provider_missing"
+
+    base_url, api_key, model = live.resolve_model_credentials(
+        {"DEEPSEEK_API_KEY": "deepseek-key", "AI_BASE_URL": "https://api.deepseek.com"}
+    )
+    assert (base_url, api_key, model) == ("https://api.deepseek.com", "deepseek-key", "deepseek-v4-flash")
+    assert live.resolve_model_credentials({"AI_API_KEY": "primary"})[1] == "primary"
 
     preflight = live.build_preflight(
         suite=suite,

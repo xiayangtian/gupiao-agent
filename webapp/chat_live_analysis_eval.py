@@ -275,6 +275,22 @@ def provider_environment(environ: Mapping[str, str] | None = None) -> dict[str, 
     return {name: bool(str(source.get(name) or "").strip()) for name in ALLOWED_ENV_NAMES}
 
 
+def resolve_model_credentials(source: Mapping[str, str] | None = None) -> tuple[str, str, str]:
+    """Resolve (base_url, api_key, model) from allowlisted environment only.
+
+    ``AI_API_KEY`` is preferred; when the resolved endpoint is DeepSeek the
+    explicit ``DEEPSEEK_API_KEY`` slot is accepted instead, because that value
+    is the correct credential for that host. config.yaml is never consulted.
+    """
+    environ = os.environ if source is None else source
+    base_url = str(environ.get("AI_BASE_URL") or "").strip() or "https://api.deepseek.com"
+    model = str(environ.get("AI_MODEL") or "").strip() or "deepseek-v4-flash"
+    api_key = str(environ.get("AI_API_KEY") or "").strip()
+    if not api_key and "deepseek" in base_url.lower():
+        api_key = str(environ.get("DEEPSEEK_API_KEY") or "").strip()
+    return base_url, api_key, model
+
+
 def build_preflight(
     *,
     suite: LiveSuite,
@@ -292,7 +308,7 @@ def build_preflight(
     if not suite.cases:
         raise LiveEvalRefused("live_suite_invalid")
     present = provider_environment(source)
-    if allow_live and not present["AI_API_KEY"]:
+    if allow_live and not resolve_model_credentials(source)[1]:
         # Credentials come only from the allowlisted environment, never from
         # config.yaml, so a missing key is a hard stop rather than a fallback.
         raise LiveEvalRefused("live_provider_missing")

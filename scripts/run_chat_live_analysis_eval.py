@@ -57,17 +57,17 @@ def _live_provider_factory(ledger: LiveBudgetLedger):
     from financial_report_fetcher.market import market_data_mcp, tencent_quote
     from financial_report_fetcher.rag.deepseek_search import DeepSeekWebSearch
     from financial_report_fetcher.rag.web_search import TavilyWebSearch
-    from webapp.chat_live_analysis_eval import LiveEvalRefused, wrap_live_providers
+    from webapp.chat_live_analysis_eval import (
+        LiveEvalRefused,
+        resolve_model_credentials,
+        wrap_live_providers,
+    )
 
     def factory(current: LiveBudgetLedger):
-        api_key = str(_os.environ.get("AI_API_KEY") or "").strip()
+        base_url, api_key, model = resolve_model_credentials(_os.environ)
         if not api_key:
             raise LiveEvalRefused("live_provider_missing")
-        ai = ai_module.AIClient(
-            base_url=str(_os.environ.get("AI_BASE_URL") or ai_module.DEFAULT_BASE_URL),
-            api_key=api_key,
-            default_model=str(_os.environ.get("AI_MODEL") or ai_module.DEFAULT_MODEL),
-        )
+        ai = ai_module.AIClient(base_url=base_url, api_key=api_key, default_model=model)
         return wrap_live_providers(
             ledger=current,
             ai_client=ai,
