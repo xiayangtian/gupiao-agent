@@ -272,6 +272,38 @@ def test_derived_market_fact_requires_its_current_run_lineage():
     assert complete_lineage.facts == (derived,)
 
 
+@pytest.mark.parametrize("bounds,accepted", [
+    (("2026-10-20", "2026-10-21"), False),
+    (("2026-10-17", "2026-10-18"), False),
+    (("2026-10-19", "2026-10-19"), True),
+    ((None, "2026-10-19"), True),
+    (("2026-10-19", None), True),
+])
+def test_existing_market_fact_respects_requested_window(bounds, accepted):
+    from datetime import date
+    from types import SimpleNamespace
+    from webapp.chat_models import Fact, Scope
+
+    api = _api()
+    fact = Fact("price", 8.59, "元/股", "2026-10-19", "point_in_time", "company", "601398",
+                "tool", ("call-1#/0/price",), "reference", "2026-10-19 14:55:00", source_category="market")
+    draft = api.parse_market_answer_draft(json.dumps(_draft(
+        source_id="", value_pointer="", identity_pointer="", time_pointer="", fact_id=fact.id,
+    ), ensure_ascii=False))
+    window = SimpleNamespace(
+        start_date=date.fromisoformat(bounds[0]) if bounds[0] else None,
+        end_date=date.fromisoformat(bounds[1]) if bounds[1] else None,
+    )
+    result = api.validate_market_answer_claims(
+        draft, sources=(), existing_facts=(fact,),
+        scope=Scope.company_only("601398", "合成公司"), window=window, intent="market_quote",
+    )
+    assert result.status == ("passed" if accepted else "blocked")
+    assert result.facts == ((fact,) if accepted else ())
+    if not accepted:
+        assert result.rejected == ("market_time_mismatch",)
+
+
 def test_json_pointer_follows_rfc6901_escaping_for_slashes_and_tildes():
 
     api = _api()

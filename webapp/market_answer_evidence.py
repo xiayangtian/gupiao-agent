@@ -380,6 +380,10 @@ def validate_market_answer_claims(
                     or not _scope_allows(scope, fact.company_code)):
                 rejected.append("unresolved_source_reference")
                 continue
+            observed_day = _date_from(fact.period)
+            if observed_day is None or not _window_allows(window, observed_day):
+                rejected.append("market_time_mismatch")
+                continue
             if fact.source_type == "derived":
                 inputs = [facts_by_id.get(item) for item in fact.derived_from_ids]
                 if (not fact.formula or not inputs or any(
