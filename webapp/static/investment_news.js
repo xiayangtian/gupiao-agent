@@ -656,7 +656,6 @@
       query.set('day', state.kind === 'market' && state.marketDay === 'yesterday' ? shiftDay(today, -1) : today);
     }
     if (state.symbol && state.kind === 'watchlist') query.set('symbol', state.symbol);
-    setStatus('news-list-status', '正在读取资讯…');
     try {
       var data = await requestJson('/api/investment-news?' + query.toString());
       if (requestId !== state.newsRequestId) return;

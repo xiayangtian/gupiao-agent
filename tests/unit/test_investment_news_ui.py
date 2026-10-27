@@ -53,6 +53,8 @@ def test_news_renderer_uses_text_content_instead_of_api_html():
     assert ".innerHTML" not in script
     assert "市场主线" in script
     assert "news-digest-section-market-themes" in script
+    assert "正在读取资讯…" not in script
+    assert "读取资讯失败：" in script
 
 
 def test_digest_picker_limits_dates_to_recent_month_and_hides_meta_description():
