@@ -3139,7 +3139,7 @@ details.citation-card .citation-snippet { margin-top: 6px; }
 .news-list-controls { display: grid; gap: var(--space-sm); }
 .news-primary-control-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-sm); }
 .news-kind-tabs { display: flex; gap: 4px; margin-right: auto; }
-.news-secondary-control-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md); }
+.news-secondary-control-row { display: grid; grid-template-columns: minmax(0, 360px); gap: var(--space-md); }
 .news-control-field { display: grid; align-content: start; gap: 4px; min-width: 0; }
 .news-control-field select { width: 100%; }
 .news-control-field--unavailable select { background: var(--surface-alt); border-style: dashed; color: var(--text-secondary); cursor: not-allowed; }

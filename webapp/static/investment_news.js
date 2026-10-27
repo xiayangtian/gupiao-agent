@@ -13,7 +13,6 @@
     digestDay: '',
     availableDigestDays: [],
     marketDay: 'today',
-    sort: 'importance',
     symbol: '',
     rangeDays: 1,
     offset: 0,
@@ -644,7 +643,7 @@
     var requestedOffset = state.offset;
     var query = new URLSearchParams({
       kind: state.kind,
-      sort: state.sort,
+      sort: 'latest',
       limit: String(PAGE_SIZE),
       offset: String(requestedOffset),
     });
@@ -807,8 +806,6 @@
         loadNews();
       });
     });
-    var sort = byId('news-sort');
-    if (sort) sort.addEventListener('change', function () { state.sort = sort.value; state.offset = 0; loadNews(); });
     var symbol = byId('news-symbol-filter');
     if (symbol) symbol.addEventListener('change', function () { state.symbol = symbol.value; state.offset = 0; loadNews(); });
     document.querySelectorAll('[data-news-kind]').forEach(function (button) {

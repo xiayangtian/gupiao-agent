@@ -14,6 +14,7 @@ def test_index_has_investment_news_route_and_separate_actions():
     assert 'id="news-collect"' in html
     assert 'id="news-generate-digest"' in html
     assert 'id="news-digest-day"' in html
+    assert 'id="news-sort"' not in html
     assert '<label for="news-page-number">跳至</label>' in html
     assert 'class="news-page-input-group"' in html
     assert 'id="news-page-number" class="news-page-number"' in html
@@ -43,6 +44,7 @@ def test_investment_news_controls_have_consistent_accessible_visual_states():
     assert ".news-page-input-group .news-page-jump-suffix { flex: none; order: 0; min-width: 0;" in css
     assert ".news-digest-section-market-themes { grid-template-columns: 1fr;" in css
     assert ".news-digest-section-market-themes { grid-template-columns: repeat(2, minmax(0, 1fr));" not in css
+    assert ".news-secondary-control-row { display: grid; grid-template-columns: minmax(0, 360px);" in css
     assert "@media (prefers-reduced-motion: reduce)" in css
 
 
@@ -53,6 +55,9 @@ def test_news_renderer_uses_text_content_instead_of_api_html():
     assert ".innerHTML" not in script
     assert "市场主线" in script
     assert "news-digest-section-market-themes" in script
+    assert "sort: 'latest'," in script
+    assert "sort: state.sort" not in script
+    assert "byId('news-sort')" not in script
     assert "正在读取资讯…" not in script
     assert "window.alert('读取资讯失败：'" in script
     assert "setStatus('news-list-status', '读取资讯失败：" not in script

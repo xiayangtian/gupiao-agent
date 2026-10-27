@@ -339,7 +339,7 @@ def test_watchlist_news_cards_fall_back_to_code_without_current_name(app_url):
         _browser(session, "close", allow_failure=True)
 
 
-def test_watchlist_filter_and_sort_controls_have_deliberate_rows(app_url):
+def test_watchlist_filter_remains_without_sort_control(app_url):
     session = "news-sort-layout-" + uuid.uuid4().hex[:12]
     _browser(session, "open", app_url + "/#/investment-news")
     _browser(session, "set", "viewport", "1280", "900")
@@ -347,10 +347,11 @@ def test_watchlist_filter_and_sort_controls_have_deliberate_rows(app_url):
         _browser(session, "click", '[data-news-kind="watchlist"]')
         layout = _browser(session, "eval", "(()=>{const rect=s=>{const r=document.querySelector(s).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}};"
                   "return JSON.stringify({primary:rect('.news-primary-control-row'),secondary:rect('.news-secondary-control-row'),"
-                  "symbol:rect('#news-symbol-filter'),sort:rect('#news-sort')})})()")
+                  "symbol:rect('#news-symbol-filter'),sort:!!document.querySelector('#news-sort')})})()")
         metrics = json.loads(layout["data"]["result"])
         assert metrics["primary"]["y"] < metrics["secondary"]["y"]
-        assert abs(metrics["symbol"]["y"] - metrics["sort"]["y"]) < 2
+        assert metrics["symbol"]["width"] <= 360
+        assert metrics["sort"] is False
         _browser(session, "set", "viewport", "390", "844")
         mobile = _browser(session, "eval", "JSON.stringify({viewport:innerWidth,document:document.documentElement.scrollWidth})")
         mobile_width = json.loads(mobile["data"]["result"])
