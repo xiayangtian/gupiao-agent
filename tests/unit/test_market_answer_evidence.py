@@ -226,6 +226,62 @@ def test_request_identity_fallback_preserves_matching_or_unlabelled_rows(identit
     assert len(result.facts) == 1
 
 
+@pytest.mark.parametrize("time_pointer", ["", "/retrieved_at"])
+def test_source_timestamp_cannot_relabel_a_historical_row_as_current(time_pointer):
+    api = _api()
+    from webapp.chat_models import Scope
+
+    source = _market_source(payload={
+        "retrieved_at": "2026-10-19 14:55:00",
+        "rows": [{"symbol": "sh601398", "price": 8.59,
+                  "time": "2026-10-16 14:55:00"}],
+    })
+    draft = api.parse_market_answer_draft(json.dumps(_draft(
+        value_pointer="/rows/0/price", identity_pointer="/rows/0/symbol",
+        time_pointer=time_pointer,
+    )))
+    result = api.validate_market_answer_claims(
+        draft, sources=(source,), existing_facts=(),
+        scope=Scope.company_only("601398", "合成公司"), window=None, intent="market_quote",
+    )
+    assert result.status == "blocked"
+    assert not result.facts
+    assert result.rejected == ("market_time_mismatch",)
+
+
+@pytest.mark.parametrize("row_time", [None, "2026-10-19 14:55:00"])
+def test_source_timestamp_fallback_preserves_undated_or_matching_rows(row_time):
+    api = _api()
+    from webapp.chat_models import Scope
+
+    row = {"symbol": "sh601398", "price": 8.59}
+    if row_time is not None:
+        row["time"] = row_time
+    draft = api.parse_market_answer_draft(json.dumps(_draft(time_pointer="")))
+    result = api.validate_market_answer_claims(
+        draft, sources=(_market_source(payload=(row,)),), existing_facts=(),
+        scope=Scope.company_only("601398", "合成公司"), window=None, intent="market_quote",
+    )
+    assert result.status == "passed"
+    assert len(result.facts) == 1
+
+
+def test_historical_row_time_can_differ_from_source_retrieval_time():
+    api = _api()
+    from webapp.chat_models import Scope
+
+    source = _market_source(payload=({
+        "symbol": "sh601398", "price": 8.59, "time": "2026-10-16 14:55:00",
+    },))
+    draft = api.parse_market_answer_draft(json.dumps(_draft(period="2026-10-16")))
+    result = api.validate_market_answer_claims(
+        draft, sources=(source,), existing_facts=(),
+        scope=Scope.company_only("601398", "合成公司"), window=None, intent="market_quote",
+    )
+    assert result.status == "passed"
+    assert result.facts[0].period == "2026-10-16"
+
+
 def test_model_cannot_cite_payload_rows_not_visible_in_the_bounded_source_snapshot():
     api = _api()
     from webapp.chat_models import Scope
