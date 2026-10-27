@@ -331,6 +331,30 @@ def test_market_bar_selection_all_conflicting_dates_are_unavailable():
     assert selected.bars == ()
 
 
+@pytest.mark.parametrize("last_date, expected", [
+    ("2025-10-02", "partial"),  # Enough samples, but a year out of date.
+    ("2026-09-27", "partial"),  # Outside the existing seven-day daily tolerance.
+    ("2026-09-28", "complete"),
+    ("2026-10-02", "complete"),  # Weekend/holiday gaps need not imply failure.
+])
+def test_rolling_market_bars_require_recent_end_coverage(last_date, expected):
+    from datetime import timedelta
+
+    api = _api()
+    window = api.resolve_market_window("近20交易日", NOW)
+    last = date.fromisoformat(last_date)
+    rows = [
+        {"date": (last - timedelta(days=offset)).isoformat(), "close": 10}
+        for offset in range(20)
+    ]
+
+    selected = api.select_market_bars(rows, window)
+
+    assert len(selected.bars) == 20
+    assert selected.covered_dates[-1] == last_date
+    assert selected.status == expected
+
+
 def test_market_bar_selection_marks_short_or_invalid_coverage_partial():
     api = _api()
     window = api.resolve_market_window("近五交易日", NOW)

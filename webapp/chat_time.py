@@ -431,9 +431,12 @@ def select_market_bars(
     else:
         expected = window.trading_days if window.kind == "rolling_trading_days" else 5 if window.kind == "calendar_week" else None
         status = "complete" if (expected is None or len(bars) >= expected) and not invalid_seen else "partial"
-        if status == "complete" and window.kind == "explicit" and window.start_date and window.end_date:
+        if status == "complete" and window.end_date:
             tolerance = {"day": 7, "week": 14, "month": 45}[period]
             first_day, last_day = ordered_days[0], ordered_days[-1]
-            if (first_day - window.start_date).days > tolerance or (window.end_date - last_day).days > tolerance:
+            # A full sample count does not prove that a rolling window is current.
+            if (window.end_date - last_day).days > tolerance:
+                status = "partial"
+            if window.kind == "explicit" and window.start_date and (first_day - window.start_date).days > tolerance:
                 status = "partial"
     return WindowSelection(bars, window.label, dates, status)
