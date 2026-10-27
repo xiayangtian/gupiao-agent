@@ -235,8 +235,14 @@ def market_task_status(
                          if _company_symbol_matches(row, code)
                          and _date_in_window(_source_date(source, row, allow_source_fallback=False), window)
                          and _has_usable_close(row))
-            dated = {_source_date(source, row, allow_source_fallback=False) for row in rows}
-            dated.discard(None)
+            closes_by_day: dict[date, set[float]] = {}
+            for row in rows:
+                day = _source_date(source, row, allow_source_fallback=False)
+                if day is not None:
+                    closes_by_day.setdefault(day, set()).add(float(row["close"]))
+            # Duplicate samples are harmless only when their prices agree.
+            # An ambiguous day's close cannot establish a trend observation.
+            dated = {day for day, closes in closes_by_day.items() if len(closes) == 1}
             # A successful source (or duplicate rows) cannot turn one date into a trend.
             if len(dated) < 2:
                 evidence_status = "partial"

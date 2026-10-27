@@ -528,6 +528,35 @@ def test_market_trend_requires_row_dates_not_source_as_of(window_kind, date_fiel
     ) == ("partial" if date_field is None else "completed")
 
 
+@pytest.mark.parametrize("window_kind", ["explicit", "rolling_trading_days"])
+@pytest.mark.parametrize("duplicate_close, expected", [(11, "completed"), ("11.0", "completed"), (12, "partial")])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_market_trend_does_not_count_conflicting_same_day_closes(window_kind, duplicate_close, expected, reverse):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow(
+        "synthetic interval", window_kind,
+        None if window_kind == "rolling_trading_days" else date(2026, 10, 8),
+        date(2026, 10, 9), 2 if window_kind == "rolling_trading_days" else None,
+    )
+    rows = (
+        {"symbol": "600001", "date": "2026-10-08", "close": 10},
+        {"symbol": "600001", "date": "2026-10-09", "close": 11},
+        {"symbol": "600001", "date": "2026-10-09", "close": duplicate_close},
+    )
+    source = SourceResult(
+        "synthetic-conflict", "fixture", "kline", "market", "success",
+        payload=tuple(reversed(rows)) if reverse else rows,
+    )
+    assert market_task_status(
+        "market_trend", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == expected
+
+
 def test_market_quote_requires_matching_company_and_timestamp():
     from datetime import date
 
