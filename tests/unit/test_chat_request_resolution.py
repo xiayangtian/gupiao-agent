@@ -17,6 +17,22 @@ def _analysis(category, subject_kind="none", subject_name="", task_kind="none", 
     )
 
 
+def test_non_equity_subject_without_model_name_never_defaults_to_a_share():
+    for subject, kind in (("基金", "other"), ("债券", "other"), ("外汇", "other"),
+                          ("加密货币", "other"), ("比特币", "commodity"),
+                          ("半导体", "industry")):
+        question = f"分析{subject}近五交易日走势"
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", kind, "", "trend"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "general_web", subject
+        assert result.allowed_source_kinds == frozenset({"web_search"}), subject
+        assert "A股" not in result.effective_question, subject
+        assert subject in result.effective_question
+
+
 def test_explicit_financial_period_wins_over_conflicting_model_time():
     cases = (
         ("2025年", "2024年第三季度", "2025年"),

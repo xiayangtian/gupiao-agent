@@ -65,7 +65,9 @@ _EXPLICIT_MARKET_SUBJECT_TERMS = (
 
 
 def _has_explicit_market_subject(question: str, analysis: ChatIntentAnalysis) -> bool:
-    if any(term in question for term in _EXPLICIT_MARKET_SUBJECT_TERMS):
+    # An explicit non-A-share asset/sector remains a subject even when the
+    # model omits its name; never replace it with the generic A-share default.
+    if any(term in question for term in (*_EXPLICIT_MARKET_SUBJECT_TERMS, *_NON_A_SHARE_SUBJECTS)):
         return True
     if (
         analysis.subject_name
