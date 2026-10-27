@@ -178,7 +178,9 @@ def _matching_index_sources(
             continue
         for row in _source_rows(source):
             symbol = _row_symbol(row)
-            if symbol in expected and _date_in_window(_source_date(source, row), window):
+            # An identifier and timestamp alone do not establish an index observation.
+            if (symbol in expected and _date_in_window(_source_date(source, row), window)
+                    and _has_usable_close(row)):
                 existing = matches.get(symbol)
                 if existing is None or (existing.status != "success" and source.status == "success"):
                     matches[symbol] = source

@@ -651,6 +651,37 @@ def test_market_overview_is_advertised_only_for_matching_today_or_five_trading_d
         assert not market_overview_window_compatible(resolve_market_window(query, now))
 
 
+@pytest.mark.parametrize("close, expected", [
+    (None, "partial"), ("", "partial"), ("invalid", "partial"),
+    (True, "partial"), (False, "partial"),
+    (float("nan"), "partial"), (float("inf"), "partial"),
+    (0, "partial"), (-1, "partial"), ("0", "partial"), ("-1.5", "partial"),
+    (11, "completed"), (11.5, "completed"), ("11.5", "completed"),
+])
+@pytest.mark.parametrize("operation", ["kline", "a_share_index_kline"])
+def test_market_recap_requires_usable_close_for_each_index(close, expected, operation):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceCoverage, SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    symbols = ("sh000001", "sz399001", "sz399006", "sh000688")
+    indices = [SourceResult(
+        f"synthetic-index-{i}", "fixture", operation, "market", "success",
+        payload=({"symbol": symbol, "date": "2026-10-09", "close": close if i == 0 else 10},),
+    ) for i, symbol in enumerate(symbols)]
+    snapshot = SourceResult(
+        "synthetic-snapshot", "akshare", "a_share_market_snapshot", "market", "success",
+        payload=({"trade_date": "2026-10-09"},),
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-09"),
+    )
+    assert market_task_status(
+        "market_recap", Scope.whole_corpus(), window, [*indices, snapshot], "passed",
+    ) == expected
+
+
 def test_daily_market_recap_requires_four_matching_indices_and_full_market_snapshot():
     from datetime import date
 
