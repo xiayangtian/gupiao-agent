@@ -17,6 +17,34 @@ def _analysis(category, subject_kind="none", subject_name="", task_kind="none", 
     )
 
 
+def test_explicit_financial_period_wins_over_conflicting_model_time():
+    cases = (
+        ("2025年", "2024年第三季度", "2025年"),
+        ("2025年第三季度", "近三年", "2025年第3季度"),
+        ("近三年", "2020年至2022年", "近三年"),
+    )
+    for user_time, model_time, expected in cases:
+        result = resolve_chat_request(
+            f"分析600001的{user_time}营业收入", ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("financial_report", "equity", "合成公司", "report_trend",
+                               model_time, stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.financial_period == expected
+        assert result.market_window is None
+        assert result.allowed_source_kinds == frozenset({"retrieve"})
+
+
+def test_financial_period_model_hint_remains_compatible_without_explicit_period():
+    result = resolve_chat_request(
+        "分析600001营业收入变化", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("financial_report", "equity", "合成公司", "report_trend",
+                           "近三年", stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.financial_period == "近三年"
+
+
 def test_explicit_market_window_wins_over_conflicting_model_time():
     from webapp.chat_time import resolve_market_window
 

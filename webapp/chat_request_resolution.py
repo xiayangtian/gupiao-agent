@@ -338,7 +338,12 @@ def resolve_chat_request(
     # recognized but over-limit durations that must remain on clarification.
     if market_request and window is None and not has_market_period_expression(text):
         window = resolve_market_window(time_text, now)
-    financial_period = resolve_financial_period(time_text) if analysis.category == "financial_report" else None
+    # Parse the user period separately: a model range/quarter must not win
+    # merely because the fiscal parser prioritizes it over a user's year.
+    financial_period = (
+        resolve_financial_period(text) or resolve_financial_period(time_expression)
+        if analysis.category == "financial_report" else None
+    )
     effective_question = text
     default_market_window = False
     window_origin: Literal["explicit", "fuzzy_default", "default", "clarification", "none"] = (
