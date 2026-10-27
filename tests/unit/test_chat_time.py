@@ -64,6 +64,15 @@ def test_financial_rolling_period_rejects_calendar_underflow():
     ) is None
 
 
+@pytest.mark.parametrize("title", ["2025年半年报", "2025年中报", "2025年半年度报告"])
+def test_half_year_report_period_does_not_expand_to_full_year(title):
+    api = _api()
+    period = api.resolve_financial_period(f"分析600001的{title}营业收入")
+    assert api.resolve_financial_period_range(period, NOW) == (
+        date(2025, 1, 1), date(2025, 6, 30),
+    )
+
+
 def test_last_week_is_previous_calendar_week_in_shanghai():
     api = _api()
     window = api.resolve_market_window("A股上周复盘", NOW)
@@ -214,7 +223,7 @@ def test_report_period_does_not_become_a_rolling_market_window(report_period):
 @pytest.mark.parametrize("report_period", [
     "2025年年报", "2025年报", "2025年度报告", "2025年半年报",
 ])
-def test_annual_report_period_does_not_override_market_window(report_period):
+def test_report_period_does_not_override_market_window(report_period):
     api = _api()
     question = f"分析600001的{report_period}披露日期及近五交易日股价走势"
 
@@ -222,7 +231,10 @@ def test_annual_report_period_does_not_override_market_window(report_period):
     window = api.resolve_market_window(question, NOW)
     assert window is not None
     assert window.trading_days == 5
-    assert api.resolve_financial_period(question) == "2025年"
+    expected_financial_period = (
+        "2025-01-01至2025-06-30" if report_period == "2025年半年报" else "2025年"
+    )
+    assert api.resolve_financial_period(question) == expected_financial_period
 
     no_horizon = f"分析600001股价走势及{report_period}披露日期"
     assert not api.has_market_period_expression(no_horizon)

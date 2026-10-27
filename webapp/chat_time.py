@@ -286,6 +286,12 @@ def resolve_financial_period(question: str) -> str | None:
     if match:
         q = {"一": "1", "二": "2", "三": "3", "四": "4"}.get(match.group("quarter"), match.group("quarter"))
         return f"{match.group('year')}年第{q}季度"
+    # A half-year report is January through June, not the full fiscal year.
+    # Use the existing canonical date-range contract for downstream checks.
+    match = re.search(r"(?<!\d)(?P<year>\d{4})\s*年\s*(?:半年度报告|半年报|中报)", text)
+    if match:
+        year = match.group("year")
+        return f"{year}-01-01至{year}-06-30"
     match = _YEAR_RE.search(text)
     if match:
         return f"{match.group('year')}年"
