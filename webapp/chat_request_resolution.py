@@ -327,7 +327,7 @@ def resolve_chat_request(
     if (
         route.intent == "market_quote" and analysis.subject_kind == "equity"
         and (
-            any(term in text for term in ("走势", "趋势"))
+            any(term in text for term in ("走势", "趋势", "股价表现", "区间涨跌", "股价变化"))
             or ("分析" in text and any(term in text for term in ("行情", "股价", "价格")))
         )
     ):

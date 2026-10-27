@@ -72,6 +72,31 @@ def test_financial_period_model_hint_remains_compatible_without_explicit_period(
     assert result.financial_period == "近三年"
 
 
+def test_equity_price_performance_cannot_be_downgraded_to_snapshot():
+    for wording in ("股价表现", "区间涨跌", "股价变化"):
+        result = resolve_chat_request(
+            f"600001近五交易日的{wording}如何？", ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                               "今日", stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend", wording
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+        assert result.market_window.trading_days == 5
+        assert result.window_origin == "explicit"
+
+
+def test_simple_equity_snapshot_remains_quote():
+    result = resolve_chat_request(
+        "600001最新股价是多少？", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                           stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_quote"
+    assert result.allowed_source_kinds == frozenset({"market_quote"})
+
+
 def test_explicit_market_window_wins_over_conflicting_model_time():
     from webapp.chat_time import resolve_market_window
 
