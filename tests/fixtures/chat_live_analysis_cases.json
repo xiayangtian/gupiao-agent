@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "suite_id": "chat-live-analysis-v1",
+  "suite_id": "chat-live-analysis-v2",
   "cases": [
     {
       "id": "live-market-quote",
@@ -31,9 +31,23 @@
       ]
     },
     {
-      "id": "live-market-recap",
+      "id": "live-recap-market",
       "turns": [
         "合成评测：复盘 2026-10-26 A 股市场表现"
+      ],
+      "companies": [
+        "000001"
+      ],
+      "market_window": "2026-10-26",
+      "expected_intent": "market_recap",
+      "allowed_sources": [
+        "market"
+      ]
+    },
+    {
+      "id": "live-recap-mcp",
+      "turns": [
+        "合成评测：复盘 2026-10-26 A 股涨停家数与板块资金流"
       ],
       "companies": [
         "000001"

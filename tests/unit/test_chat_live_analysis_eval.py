@@ -32,7 +32,7 @@ def _minimal_case(**overrides):
 
 
 def _suite(*, case=None):
-    return {"schema_version": 1, "suite_id": "chat-live-analysis-v1", "cases": [case or _minimal_case()]}
+    return {"schema_version": 1, "suite_id": "chat-live-analysis-v2", "cases": [case or _minimal_case()]}
 
 
 class _Recorder:
@@ -68,11 +68,12 @@ class _Recorder:
 def test_repository_live_suite_is_versioned_and_market_only():
     suite = live.load_live_suite(FIXTURE)
 
-    assert suite.suite_id == "chat-live-analysis-v1"
+    assert suite.suite_id == "chat-live-analysis-v2"
     assert [case.id for case in suite.cases] == [
         "live-market-quote",
         "live-market-trend",
-        "live-market-recap",
+        "live-recap-market",
+        "live-recap-mcp",
     ]
     for case in suite.cases:
         assert case.turns and len(case.turns) == 1
