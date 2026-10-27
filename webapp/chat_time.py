@@ -361,6 +361,7 @@ def select_market_bars(
     if period not in {"day", "week", "month"}:
         raise ValueError("period must be day, week, or month")
     valid: dict[date, Mapping[str, Any]] = {}
+    conflicting_dates: set[date] = set()
     invalid_seen = False
     for row in rows if isinstance(rows, (list, tuple)) else ():
         if not isinstance(row, Mapping):
@@ -373,6 +374,15 @@ def select_market_bars(
         if window.start_date is not None and day < window.start_date:
             continue
         if window.end_date is not None and day > window.end_date:
+            continue
+        if day in conflicting_dates:
+            continue
+        if day in valid and valid[day] != row:
+            # No source precedence is available here. Never choose an arbitrary
+            # same-day observation, or let a later duplicate restore a conflict.
+            conflicting_dates.add(day)
+            del valid[day]
+            invalid_seen = True
             continue
         valid.setdefault(day, dict(row))
     ordered_days = sorted(valid)

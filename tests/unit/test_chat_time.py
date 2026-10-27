@@ -183,7 +183,7 @@ def test_market_bar_selection_sorts_deduplicates_and_ignores_outside_dates():
         {"date": "2026-09-30", "close": 3},
         {"date": "2026-10-01", "close": 4},
         {"date": "2026-09-29", "close": 2},
-        {"date": "2026-10-02", "close": 99},
+        {"date": "2026-10-02", "close": 5},
         {"date": "2026-10-05", "close": 6},
     ]
 
@@ -195,6 +195,35 @@ def test_market_bar_selection_sorts_deduplicates_and_ignores_outside_dates():
     )
     assert len(selected.bars) == 5
     assert selected.bars[-1]["close"] == 5
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_market_bar_selection_excludes_conflicting_dates_independent_of_order(reverse):
+    api = _api()
+    window = api.resolve_market_window("近2交易日", NOW)
+    rows = [
+        {"date": "2026-10-01", "close": 10},
+        {"date": "2026-10-02", "close": 11},
+        {"date": "2026-10-02", "close": 99},
+        {"date": "2026-10-02", "close": 11},
+    ]
+    selected = api.select_market_bars(rows[::-1] if reverse else rows, window)
+
+    assert selected.status == "partial"
+    assert selected.covered_dates == ("2026-10-01",)
+    assert selected.bars == ({"date": "2026-10-01", "close": 10},)
+
+
+def test_market_bar_selection_all_conflicting_dates_are_unavailable():
+    api = _api()
+    window = api.resolve_market_window("今日", NOW)
+    selected = api.select_market_bars([
+        {"date": "2026-10-05", "close": 10},
+        {"date": "2026-10-05", "close": 99},
+    ], window)
+
+    assert selected.status == "unavailable"
+    assert selected.bars == ()
 
 
 def test_market_bar_selection_marks_short_or_invalid_coverage_partial():
