@@ -290,6 +290,10 @@ def resolve_market_window(question: str, now: datetime | None = None) -> MarketW
     question is about market data; financial periods remain a separate contract.
     """
     text = question or ""
+    # This resolver models observed market data, not forecast horizons. Never
+    # reinterpret an explicit future duration as a backward-looking window.
+    if "未来" in text:
+        return None
     financial_words = ("营收", "营业收入", "净利润", "净利", "财报", "年报", "半年报", "季报", "ROE", "毛利率", "现金流")
     market_words = ("股价", "股票", "个股", "行情", "走势", "大盘", "指数", "A股", "涨跌", "K线")
     if any(word.lower() in text.lower() for word in financial_words) and not any(word in text for word in market_words):
