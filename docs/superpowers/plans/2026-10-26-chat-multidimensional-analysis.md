@@ -132,6 +132,24 @@ python3 -m scripts.pi_improvement.validation --worktree "$PWD" \
 
 ## Task 7：构建并执行受限真实来源效果评测
 
+**2026-10-27 实施记录**：新增 `webapp/chat_live_analysis_eval.py`、`scripts/run_chat_live_analysis_eval.py` 与
+`tests/fixtures/chat_live_analysis_cases.json`（`chat-live-analysis-v1`，3 个固定 A 股合成用例）。
+已实现并在固定 OS sandbox 验证：
+
+- 白名单严格闭合：拒绝未知字段、URL/shell 字符集外的问句、非 A 股代码、非 `market|web|mcp` 来源、未知 intent、重复 id；最多 5 个用例。
+- `--allow-live` 缺失时只做只读 preflight（不 import `webapp.server`、不读凭据、不发请求）；`CI` 环境与 `--account-profile production` 直接拒绝；
+  凭据只从 allowlist 环境变量读取（`AI_API_KEY`/`AI_BASE_URL`/`AI_MODEL`/`DEEPSEEK_API_KEY`/`TAVILY_API_KEY`/`STOCK_DATA_MCP_CMD`），
+  构造 `AIClient` 时显式传入因此不会回落读取 `config.yaml`；缺少 `AI_API_KEY` 时 fail closed。
+- `LiveBudgetLedger` 在发送前预扣 source(≤20)/answer_model(≤10)，超限抛固定类别 `live_budget_exhausted` 且不触达 provider；
+  超时/异常与重试同样消耗额度。叠加 `PhysicalRequestGuard` 统计真实 HTTP send，出现未记账请求即报 `live_unaccounted_request`。
+- 每个用例在独立临时目录运行（`ChatStore`、`SearchUsageStore`、`TASK_DB_PATH` 均落在该目录），不读取主工作区 `data/`。
+- 报告只含用例 id、终态、事件数、调用数、usage 是否有值、固定失败类别与日期；不含问句、答案、来源片段或密钥；
+  未通过时 `run_suite` 在预算耗尽后立即停止后续用例。
+- 固定 OS sandbox 验证 `tests/unit/test_chat_live_analysis_eval.py` + `test_design_registry.py` 40 passed；
+  预检命令 `python3 scripts/run_chat_live_analysis_eval.py --cases tests/fixtures/chat_live_analysis_cases.json --account-profile non-production`
+  返回 `executed=false` 且额度未消耗。
+
+
 - [ ] 新建 `scripts/run_chat_live_analysis_eval.py`，只接受仓库版本化 case whitelist，不接受任意 URL、symbol list、shell command 或 provider executable；case 只覆盖公开固定 A 股代码和合成问句。真实账号 profile 必须显式为 `non-production`，CI 拒绝运行，未给出 `--allow-live` 或 `--execute` 即只做只读 preflight。
 - [ ] 为聊天存储/研究记忆/RAG/cache 注入唯一临时目录；不得 import/读取主工作区 `data/` 或写入本地 8000 服务 history。case/output 全程仅进程内处理；终端与 Markdown report 只写 fixture ID、状态、cover item 数、实际 calls/usage、日期标签与固定脱敏失败类别，不写 query/answer/source snippet/API key。
 - [ ] 建 `LiveEvalBudgetLedger`：原子预记每一次实际 provider request 再发请求，分项维护 `source_attempts<=20` 与 `answer_model_attempts<=10`；计入 Tencent/AkShare/stock-data MCP list/call/web search、provider 自动/手工重试和模型 tool/function call；达上限直接 raise 固定类别并停止，不再重试。若当前 SDK/runtime 无法拦截物理 attempts 或 usage hooks 不可验证，dry-run 检查失败并不调用网络。
