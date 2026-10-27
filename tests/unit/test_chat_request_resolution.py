@@ -193,6 +193,23 @@ def test_explicit_equity_analysis_is_not_downgraded_to_model_quote():
         assert result.allowed_source_kinds == frozenset({"market_kline"})
 
 
+def test_daily_equity_price_requests_are_not_downgraded_to_snapshots():
+    from webapp.chat_time import resolve_market_window
+
+    for wording in ("每天的股价", "逐日价格", "每日的价格"):
+        question = f"查询600001近五交易日{wording}"
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                               "今日", stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend", wording
+        assert result.market_window == resolve_market_window(question, NOW)
+        assert result.window_origin == "explicit"
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
 def test_explicit_equity_price_analysis_preserves_user_window():
     from webapp.chat_time import resolve_market_window
 
