@@ -192,6 +192,18 @@ def test_annual_report_period_does_not_override_market_window(report_period):
     assert api.resolve_market_window(no_horizon, NOW) is None
 
 
+@pytest.mark.parametrize("report_period", ["半年报", "半年度报告"])
+def test_unqualified_half_year_report_does_not_set_market_horizon(report_period):
+    api = _api()
+    question = f"分析600001股价走势及{report_period}披露日期"
+
+    assert api.resolve_market_window(question, NOW) is None
+    assert not api.has_market_period_expression(question)
+    explicit = api.resolve_market_window(f"{question}，行情只看近五交易日", NOW)
+    assert explicit is not None
+    assert explicit.trading_days == 5
+
+
 def test_explicit_rolling_quarter_window_survives_nearby_report_period():
     api = _api()
     question = "分析600001近三季度走势及第三季度报告披露日期"
