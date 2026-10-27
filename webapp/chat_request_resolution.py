@@ -418,14 +418,21 @@ def resolve_chat_request(
             route = pending_route
             effective_question = f"{str(pending.get('question') or '').strip()} {text}".strip()
             consumed_version = str(pending.get("version") or "") or None
-            frozen_window = _restore_window(pending.get("market_window"))
-            if frozen_window is not None:
-                window = frozen_window
-                window_origin = "clarification"
+            if route.intent in {"report_fact", "financial_trend"}:
+                # A short period reply may be classified as unclear. Restore
+                # the fiscal slot from the matched request, not that category.
+                window = None
+                window_origin = "none"
+                financial_period = resolve_financial_period(text) or resolve_financial_period(effective_question)
             else:
-                window = resolve_market_window(text, now) or resolve_market_window(effective_question, now)
-                if window is not None:
+                frozen_window = _restore_window(pending.get("market_window"))
+                if frozen_window is not None:
+                    window = frozen_window
                     window_origin = "clarification"
+                else:
+                    window = resolve_market_window(text, now) or resolve_market_window(effective_question, now)
+                    if window is not None:
+                        window_origin = "clarification"
             frozen_period = pending.get("financial_period")
             if isinstance(frozen_period, str) and frozen_period:
                 financial_period = frozen_period

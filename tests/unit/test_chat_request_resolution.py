@@ -613,6 +613,46 @@ def test_window_reply_consumes_only_a_matching_pending_market_slot():
     assert result.consumed_pending_version == "pending-v1"
 
 
+def test_financial_window_reply_restores_pending_period_without_market_sources():
+    pending = {
+        "version": "pending-financial-v1", "created_at": NOW.isoformat(),
+        "missing_field": "window", "intent": "financial_trend", "company_code": "600001",
+        "market_window": None, "financial_period": None,
+        "question": "分析600001营业收入变化",
+    }
+    for reply, expected in (("近三年", "近三年"), ("2025年第三季度", "2025年第3季度")):
+        result = resolve_chat_request(
+            reply, ScopeRequest.auto(), pending, NOW,
+            analysis=_analysis("unclear", needs_clarification=True,
+                               clarification_question="请说明分析对象。"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "financial_trend"
+        assert result.financial_period == expected
+        assert result.market_window is None
+        assert result.allowed_source_kinds == frozenset({"retrieve"})
+        assert result.consumed_pending_version == "pending-financial-v1"
+        assert result.effective_question == f"分析600001营业收入变化 {reply}"
+
+
+def test_financial_subject_reply_preserves_frozen_fiscal_period():
+    pending = {
+        "version": "pending-financial-v2", "created_at": NOW.isoformat(),
+        "missing_field": "subject", "intent": "financial_trend", "company_code": None,
+        "market_window": None, "financial_period": "近三年",
+        "question": "近三年营业收入变化",
+    }
+    result = resolve_chat_request(
+        "600001", ScopeRequest.auto(), pending, NOW,
+        analysis=_analysis("financial_report", "equity", "合成公司", "report_trend",
+                           "2025年", stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.financial_period == "近三年"
+    assert result.market_window is None
+    assert result.allowed_source_kinds == frozenset({"retrieve"})
+
+
 def test_subject_reply_keeps_the_frozen_market_window():
     pending = {
         "version": "pending-v2", "created_at": NOW.isoformat(),
