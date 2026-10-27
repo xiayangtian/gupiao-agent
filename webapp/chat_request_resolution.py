@@ -34,7 +34,7 @@ class ResolvedRequest:
     effective_question: str
     market_window: MarketWindow | None
     financial_period: str | None
-    window_origin: Literal["explicit", "fuzzy_default", "default", "clarification", "none"]
+    window_origin: Literal["explicit", "fuzzy_default", "default", "inherited", "clarification", "none"]
     allowed_source_kinds: frozenset[str]
     consumed_pending_version: str | None = None
     context_only_followup: bool = False
@@ -220,6 +220,32 @@ def _generic_market_question(text: str) -> bool:
     return not re.sub(r"[\W_]+", "", residual)
 
 
+def _is_previous_company_market_followup(
+    question: str, analysis: ChatIntentAnalysis, context: PreviousTurnContext | None,
+) -> bool:
+    if (context is None or context.status not in {"completed", "partial"}
+            or context.source_mode != "external_market" or len(context.companies) != 1):
+        return False
+    cues = ("走势", "趋势", "低点", "低位", "高点", "高位", "后续", "后面", "未来", "底部")
+    if not any(cue in question for cue in cues):
+        return False
+    previous_company = context.companies[0]
+    previous_code = str(previous_company.get("code") or "")
+    previous_name = str(previous_company.get("name") or "")
+    explicit_codes = re.findall(r"(?<!\d)\d{6}(?!\d)", question)
+    if explicit_codes and any(code != previous_code for code in explicit_codes):
+        return False
+    if analysis.stock_code and analysis.stock_code != previous_code:
+        return False
+    if analysis.subject_name and analysis.subject_name not in {previous_name, previous_code}:
+        return False
+    if analysis.subject_kind in {"industry", "commodity", "overseas_market"}:
+        return False
+    if any(term in question for term in (*_NON_A_SHARE_SUBJECTS, "其他公司", "另一只")):
+        return False
+    return True
+
+
 def _previous_market_route(context: PreviousTurnContext | None) -> QuestionRoute | None:
     if context is None or context.status not in {"completed", "partial"}:
         return None
@@ -332,8 +358,11 @@ def resolve_chat_request(
         )
     ) or default_market_subject or implicit_market_attribution
     explicit_overseas = any(term in text for term in ("港股", "香港股", "美股", "境外市场", "海外市场"))
+    previous_company_followup = _is_previous_company_market_followup(
+        text, analysis, previous_context,
+    )
     contextual_window_update = bool(previous_market_route and (
-        orphan_horizon or (generic_market and not explicit_overseas)
+        orphan_horizon or (generic_market and not explicit_overseas) or previous_company_followup
     ))
     default_overseas = analysis.category == "unclear" and explicit_overseas
     contextual_market_update = bool(previous_market_route and explicit_overseas)
@@ -353,7 +382,8 @@ def resolve_chat_request(
         # snapshot. Generic same-day followups retain the lightweight quote path.
         route = (QuestionRoute("market_trend", True, True)
                  if previous_market_route.intent == "market_trend" or (
-                     previous_market_route.intent == "market_quote" and orphan_horizon
+                     previous_market_route.intent == "market_quote"
+                     and (orphan_horizon or previous_company_followup)
                  ) else previous_market_route)
     elif (contextual_market_update or default_overseas) and analysis.category == "unclear":
         route = QuestionRoute("general_web", False, False)
@@ -374,9 +404,10 @@ def resolve_chat_request(
     attribution = analysis.category == "market_analysis" and (
         analysis.task_kind in {"attribution", "event"} or QuestionRouter.is_market_attribution(text)
     )
-    if attribution and not implicit_market_attribution:
+    if attribution and not implicit_market_attribution and not previous_company_followup:
         # Keep explicit causes on the approved web-only path even if the model
         # labels them recap, or a previous market turn would otherwise win.
+        # A short follow-up to a resolved equity retains its price-series scope.
         route = QuestionRoute("general_web", route.requires_company, False)
     # Attribution needs fresh evidence even when referring to a previous chart.
     context_only_followup = (
@@ -405,7 +436,7 @@ def resolve_chat_request(
     )
     effective_question = text
     default_market_window = False
-    window_origin: Literal["explicit", "fuzzy_default", "default", "clarification", "none"] = (
+    window_origin: Literal["explicit", "fuzzy_default", "default", "inherited", "clarification", "none"] = (
         "fuzzy_default" if window and is_fuzzy_market_horizon(text)
         else "explicit" if window else "none"
     )
@@ -438,7 +469,12 @@ def resolve_chat_request(
             company = previous_context.companies[0]
             subject = f"{company.get('name') or company.get('code')} ({company.get('code')})"
             descriptor = f"{subject} 行情走势"
-        effective_question = f"{descriptor} {text}"
+        if previous_company_followup and window is None:
+            window = _restore_window(previous_context.market_window)
+            if window is not None:
+                window_origin = "inherited"
+        inherited_suffix = f" {window.label}" if window and window.label not in text else ""
+        effective_question = f"{descriptor} {text}{inherited_suffix}"
     elif contextual_market_update and previous_context is not None:
         inherited_window = (
             _restore_window(previous_context.market_window)
@@ -462,8 +498,9 @@ def resolve_chat_request(
     ):
         default_horizon = (
             "近20交易日"
-            if route.intent == "market_trend" and analysis.subject_kind == "equity"
-            else "今日"
+            if route.intent == "market_trend" and (
+                analysis.subject_kind == "equity" or previous_company_followup
+            ) else "今日"
         )
         window = resolve_market_window(default_horizon, now)
         if window is not None:

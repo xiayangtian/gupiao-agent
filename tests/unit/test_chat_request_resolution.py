@@ -543,6 +543,45 @@ def test_short_market_followup_retains_resolved_company_and_original_intent():
     assert result.consumed_pending_version is None
 
 
+def test_natural_equity_trend_followup_inherits_prior_company_and_window():
+    from webapp.chat_followups import PreviousTurnContext
+
+    previous = PreviousTurnContext(
+        question="海尔智家近期怎么样", answer="海尔智家近20个交易日行情。", run_id="r-haier",
+        status="partial", source_mode="external_market", steps=("market_kline",),
+        companies=({"code": "600690", "name": "海尔智家"},), facts=(), tools=(),
+        market_window={"kind": "rolling_trading_days", "label": "近20交易日",
+                       "start_date": None, "end_date": "2026-10-27", "trading_days": 20,
+                       "timezone": "Asia/Shanghai"},
+    )
+    for analysis in (
+        _analysis("unclear", "none", "", "none", needs_clarification=True,
+                  clarification_question="请说明分析对象。"),
+        _analysis("market_analysis", "none", "", "attribution"),
+    ):
+        result = resolve_chat_request(
+            "分析一下后面的走势会如何，目前算在低点吗", ScopeRequest.auto(), None, NOW,
+            analysis=analysis, previous_context=previous,
+        )
+
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend"
+        assert result.route.requires_company is True
+        assert result.market_window.label == "近20交易日"
+        assert result.window_origin == "inherited"
+        assert "海尔智家 (600690)" in result.effective_question
+
+    other_company = resolve_chat_request(
+        "分析600001后续走势", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "新公司", "trend", "近20交易日",
+                           stock_code="600001"),
+        previous_context=previous,
+    )
+    assert isinstance(other_company, ResolvedRequest)
+    assert "海尔智家" not in other_company.effective_question
+    assert "600001" in other_company.effective_question
+
+
 def test_quote_followup_horizon_requires_trend_sources():
     from webapp.chat_followups import PreviousTurnContext
 

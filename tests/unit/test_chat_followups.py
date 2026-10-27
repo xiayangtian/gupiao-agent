@@ -82,6 +82,43 @@ def test_previous_turn_context_is_bounded_and_ignores_missing_or_invalid_runs():
     ]) is None
 
 
+def test_previous_company_context_survives_its_own_scope_clarification_for_retry():
+    messages = [
+        {"role": "user", "content": "分析长江电力近五个交易日走势"},
+        {"role": "assistant", "content": "长江电力近五日行情。", "run": _run_dict()},
+        {"role": "user", "content": "分析一下后面的走势会如何，目前算在低点吗"},
+        {"role": "assistant", "content": "请明确公司名称或 6 位股票代码后再查询。"},
+    ]
+
+    context = build_previous_turn_context(messages)
+
+    assert context is not None
+    assert context.subject == "长江电力"
+    assert context.run_id == "previous-run"
+
+
+def test_scope_clarification_does_not_restore_context_for_different_explicit_stock():
+    messages = [
+        {"role": "user", "content": "分析长江电力近五个交易日走势"},
+        {"role": "assistant", "content": "长江电力近五日行情。", "run": _run_dict()},
+        {"role": "user", "content": "分析600001后续走势"},
+        {"role": "assistant", "content": "请明确公司名称或 6 位股票代码后再查询。"},
+    ]
+
+    assert build_previous_turn_context(messages) is None
+
+
+def test_unrelated_preflight_answer_does_not_reuse_old_company_context():
+    messages = [
+        {"role": "user", "content": "分析长江电力近五个交易日走势"},
+        {"role": "assistant", "content": "长江电力近五日行情。", "run": _run_dict()},
+        {"role": "user", "content": "写一首诗"},
+        {"role": "assistant", "content": "当前只回答金融相关问题。"},
+    ]
+
+    assert build_previous_turn_context(messages) is None
+
+
 def test_search_query_fallback_resolves_only_explicit_previous_subject_references():
     context = build_previous_turn_context([
         {"role": "user", "content": "分析长江电力近五个交易日走势"},

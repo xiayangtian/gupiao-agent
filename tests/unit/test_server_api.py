@@ -6103,6 +6103,87 @@ def test_contextual_chart_followup_uses_previous_run_without_planner_or_external
     assert "长江电力" in history_text and "29.38" in history_text
 
 
+def test_natural_market_followup_inherits_previous_company_scope(client, env, monkeypatch, tmp_path):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from financial_report_fetcher.rag.config import RagConfig
+    from webapp.chat_models import AnswerRun, Scope
+    from webapp.chat_store import ChatStore
+    from webapp.execution_planner import PlanningResult, safe_market_plan
+
+    store = ChatStore(str(tmp_path / "natural-company-followup.json"))
+    session_id = store.create_session()["id"]
+    previous = AnswerRun(
+        content="海尔智家近20个交易日行情。", status="partial",
+        scope=Scope.company_only("600690", "海尔智家"),
+        execution_plan={
+            "source_mode": "external_market", "steps": [{"kind": "market_kline"}],
+            "market_window": {"kind": "rolling_trading_days", "label": "近20交易日",
+                              "start_date": None, "end_date": "2026-10-27", "trading_days": 20,
+                              "timezone": "Asia/Shanghai"},
+        }, id="previous-haier-run",
+    )
+    store.append_turn(session_id, question="海尔智家近期怎么样", run=previous)
+    monkeypatch.setattr(server, "chat_store", store)
+    monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_args, **_kwargs: ChatIntentAnalysis(
+        "market_analysis", "none", "", "", "attribution", "", True, "请说明分析对象。",
+    ))
+    monkeypatch.setattr(server.RagConfig, "load", classmethod(lambda _cls: RagConfig(
+        mcp_tools=False, web_search=False, mcp_max_tool_calls=9,
+    )))
+    monkeypatch.setattr(server, "_build_chat_tool_defs", lambda _cfg: None)
+    monkeypatch.setattr(server, "_resolve_chat_company_code", lambda question: "600690" if "海尔智家" in question else None)
+    monkeypatch.setattr(server.stock_index, "company_name", lambda _code: "海尔智家")
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    kline_calls = []
+
+    def fake_kline(symbol, *, period, count, adjust):
+        kline_calls.append(symbol)
+        return [
+            {"date": (today - timedelta(days=1)).isoformat(), "close": 20.0, "symbol": symbol},
+            {"date": today.isoformat(), "close": 19.5, "symbol": symbol},
+        ]
+
+    monkeypatch.setattr(server.tencent_quote, "kline", fake_kline)
+
+    class FixedPlanner:
+        def __init__(self, *_args):
+            pass
+        def plan(self, _question, _scope, capabilities, *, authoritative_intent=None, **_kwargs):
+            plan = safe_market_plan(authoritative_intent, capabilities.available_kinds,
+                                    capabilities.max_external_calls)
+            return PlanningResult("validated" if plan else "unavailable", plan)
+
+    class BoundedAnswerer:
+        def answer_from_context(self, question, **kwargs):
+            assert "海尔智家" in question
+            assert kwargs["scope"].companies[0].code == "600690"
+            assert kwargs["market_analysis"] is True
+            assert kwargs["market_intent"] == "market_trend"
+            yield {"type": "done", "answer": "已沿用海尔智家上一轮标的；低点结论以近20交易日采样为限。",
+                   "market_claims": [], "market_draft_error": "", "citations": [],
+                   "model": "fixture", "usage": {}}
+
+    monkeypatch.setattr(server, "ExecutionPlanner", FixedPlanner)
+    monkeypatch.setattr(server, "rag_qa", BoundedAnswerer())
+    events = _read_sse(client.post("/api/chat/stream", json={
+        "question": "分析一下后面的走势会如何，目前算在低点吗", "session_id": session_id,
+        "use_mcp": False,
+    }))
+
+    assert "clarification" not in [name for name, _ in events]
+    assert _event(events, "execution_plan")["source_mode"] == "external_market"
+    assert _event(events, "scope_resolved")["scope"]["companies"] == [
+        {"code": "600690", "name": "海尔智家"},
+    ]
+    run = _event(events, "done")["run"]
+    assert run["execution_plan"]["window_origin"] == "inherited"
+    assert run["execution_plan"]["market_window"]["label"] == "近20交易日"
+    assert run["status"] == "partial"
+    assert kline_calls == ["600690"]
+
+
 @pytest.mark.parametrize(("planned_query", "expected_query"), [
     ("长江电力 近五日收盘价 上涨原因 新闻", "长江电力 近五日收盘价 上涨原因 新闻"),
     ("", "长江电力 那上涨原因呢？"),

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import re
 from typing import Any, Mapping, Sequence
 
 from webapp.chat_models import AnswerRun
@@ -88,6 +89,47 @@ class PreviousTurnContext:
         return ""
 
 
+def _can_reuse_market_context_after_scope_clarification(
+    messages: Sequence[Mapping[str, Any]], assistant_index: int,
+) -> bool:
+    """Retain the immediately prior single-equity run only after its own scope clarification."""
+    if assistant_index < 2:
+        return False
+    clarification = messages[assistant_index]
+    user_message = messages[assistant_index - 1]
+    previous_assistant = messages[assistant_index - 2]
+    if (not isinstance(clarification, Mapping) or not isinstance(user_message, Mapping)
+            or not isinstance(previous_assistant, Mapping)
+            or clarification.get("role") != "assistant"
+            or user_message.get("role") != "user"
+            or previous_assistant.get("role") != "assistant"):
+        return False
+    clarification_text = _bounded_text(clarification.get("content"), 240)
+    question = _bounded_text(user_message.get("content"), _MAX_QUESTION_CHARS)
+    if not any(text in clarification_text for text in (
+        "请明确公司名称或 6 位股票代码", "请明确要分析的具体标的",
+    )):
+        return False
+    if not any(cue in question for cue in ("走势", "趋势", "低点", "低位", "高点", "高位", "后续", "后面", "未来", "底部")):
+        return False
+    if any(term in question for term in ("黄金", "原油", "基金", "债券", "港股", "美股", "其他公司", "另一只")):
+        return False
+    run_raw = previous_assistant.get("run")
+    if not isinstance(run_raw, Mapping):
+        return False
+    try:
+        run = AnswerRun.from_dict(run_raw)
+    except (TypeError, ValueError):
+        return False
+    if (run.status not in {"completed", "partial"} or len(run.scope.companies) != 1
+            or not isinstance(run.execution_plan, Mapping)
+            or run.execution_plan.get("source_mode") != "external_market"):
+        return False
+    previous_code = run.scope.companies[0].code
+    explicit_codes = re.findall(r"(?<!\d)\d{6}(?!\d)", question)
+    return not explicit_codes or all(code == previous_code for code in explicit_codes)
+
+
 def build_previous_turn_context(messages: Sequence[Mapping[str, Any]]) -> PreviousTurnContext | None:
     """Project only the last assistant run and its preceding user message; never trust raw run fields."""
     if not isinstance(messages, Sequence) or isinstance(messages, (str, bytes)):
@@ -101,7 +143,13 @@ def build_previous_turn_context(messages: Sequence[Mapping[str, Any]]) -> Previo
     assistant = messages[assistant_index]
     run_raw = assistant.get("run")
     if not isinstance(run_raw, Mapping):
-        return None
+        if not _can_reuse_market_context_after_scope_clarification(messages, assistant_index):
+            return None
+        assistant_index -= 2
+        assistant = messages[assistant_index]
+        run_raw = assistant.get("run")
+        if not isinstance(run_raw, Mapping):
+            return None
     try:
         run = AnswerRun.from_dict(run_raw)
     except (TypeError, ValueError):
