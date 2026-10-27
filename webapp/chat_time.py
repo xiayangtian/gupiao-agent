@@ -242,9 +242,11 @@ def resolve_financial_period_range(expression: str, now: datetime | None = None)
         return (start, end) if start <= end else None
     if year_range:
         start_year, end_year = int(year_range.group(1)), int(year_range.group(2))
-        return (date(start_year, 1, 1), date(end_year, 12, 31)) if start_year <= end_year else None
+        return (date(start_year, 1, 1), date(end_year, 12, 31)) if 1 <= start_year <= end_year else None
     if year:
         number = int(year.group(1))
+        if number < 1:
+            return None
         return date(number, 1, 1), date(number, 12, 31)
     if rolling:
         count = min(20, max(1, _chinese_count(rolling.group(1)) or 1))
@@ -255,6 +257,8 @@ def resolve_financial_period_range(expression: str, now: datetime | None = None)
         return start, today
     if quarter:
         number, q = int(quarter.group(1)), int(quarter.group(2))
+        if number < 1:
+            return None
         return (date(number, 3 * q - 2, 1), date(number, 3 * q, (date(number, 3 * q + 1, 1) - timedelta(days=1)).day)) if q < 4 else (date(number, 10, 1), date(number, 12, 31))
     return None
 

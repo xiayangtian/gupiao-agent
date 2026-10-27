@@ -316,6 +316,26 @@ def test_financial_rolling_years_chinese_and_numeric_periods_agree(chinese, nume
     assert api.resolve_financial_period_range(f"近{numeric}年", NOW) == expected
 
 
+@pytest.mark.parametrize("expression", [
+    "0000年", "0000年至2025年", "0000年至0000年",
+    "0000年第1季度", "0000年第4季度",
+])
+def test_financial_period_range_rejects_unrepresentable_years(expression):
+    assert _api().resolve_financial_period_range(expression, NOW) is None
+
+
+@pytest.mark.parametrize("expression, expected", [
+    ("0001年", (date(1, 1, 1), date(1, 12, 31))),
+    ("9999年", (date(9999, 1, 1), date(9999, 12, 31))),
+    ("0001年至9999年", (date(1, 1, 1), date(9999, 12, 31))),
+    ("9999年第4季度", (date(9999, 10, 1), date(9999, 12, 31))),
+    ("2026年至2025年", None),
+    ("2025年至0000年", None),
+])
+def test_financial_period_range_preserves_year_boundaries_and_order(expression, expected):
+    assert _api().resolve_financial_period_range(expression, NOW) == expected
+
+
 def test_naive_now_is_interpreted_in_shanghai_timezone():
     window = _api().resolve_market_window("上周", datetime(2026, 10, 5, 10, 0))
 
