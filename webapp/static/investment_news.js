@@ -670,7 +670,8 @@
       if (options.scrollToFirst) scrollToFirstNewsItem();
     } catch (error) {
       if (requestId !== state.newsRequestId) return;
-      setStatus('news-list-status', '读取资讯失败：' + error.message + '；已有数据不会因来源故障而被清除。', 'error');
+      setStatus('news-list-status', '');
+      window.alert('读取资讯失败：' + error.message + '；已有数据不会因来源故障而被清除。');
     }
   }
 

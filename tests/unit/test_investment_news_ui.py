@@ -54,7 +54,11 @@ def test_news_renderer_uses_text_content_instead_of_api_html():
     assert "市场主线" in script
     assert "news-digest-section-market-themes" in script
     assert "正在读取资讯…" not in script
+    assert "window.alert('读取资讯失败：'" in script
+    assert "setStatus('news-list-status', '读取资讯失败：" not in script
     assert "读取资讯失败：" in script
+    css = (ROOT / "webapp/static/style.css").read_text(encoding="utf-8")
+    assert ".news-list-status:empty { display: none; }" in css
 
 
 def test_digest_picker_limits_dates_to_recent_month_and_hides_meta_description():
