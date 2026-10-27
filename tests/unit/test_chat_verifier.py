@@ -44,6 +44,33 @@ def test_numeric_claim_without_supporting_fact_is_blocked():
     assert report.issues[0].code == "unsupported_numeric_claim"
 
 
+def test_numeric_claim_without_same_period_anchor_is_not_called_a_contradiction():
+    fact = Fact("price", 3.81, "元/股", "2026-10-27", "point_in_time", "security",
+                "601398", "tool", ("quote:price",), "reference", "2026-10-27",
+                source_category="market")
+
+    report = ClaimVerifier().verify(
+        "农业银行股价为99.99元/股，外部参考。", Scope.company_only("601398", "农业银行"),
+        [fact], (), (), answer_intent="market_quote",
+    )
+
+    assert [issue.code for issue in report.issues] == ["unsupported_numeric_claim"]
+
+
+def test_numeric_claim_contradicted_by_same_scope_fact_is_classified_as_hard_error():
+    fact = Fact("price", 3.81, "元/股", "2026-10-27", "point_in_time", "security",
+                "601398", "tool", ("quote:price",), "reference", "2026-10-27",
+                source_category="market")
+
+    report = ClaimVerifier().verify(
+        "农业银行股价为99.99元/股，外部参考。", Scope.company_only("601398", "农业银行"),
+        [fact], (), (), requested_period="2026-10-27", answer_intent="market_quote",
+    )
+
+    assert report.status == "blocked"
+    assert [issue.code for issue in report.issues] == ["contradicted_numeric_claim"]
+
+
 def test_numeric_verification_is_observation_only_by_default_even_without_authorized_evidence(monkeypatch):
     monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
     report = VerificationReport("blocked", issues=(VerificationIssue(
@@ -52,6 +79,17 @@ def test_numeric_verification_is_observation_only_by_default_even_without_author
 
     assert not should_enforce_answer_verification(report, has_authorized_evidence=True)
     assert not should_enforce_answer_verification(report, has_authorized_evidence=False)
+
+
+def test_numeric_verification_cannot_be_forced_on_by_market_path_override(monkeypatch):
+    monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
+    numeric = VerificationReport("blocked", issues=(VerificationIssue(
+        "unsupported_numeric_claim", "blocked", "回答中的数值没有可核验证据。",
+    ),))
+
+    assert not should_enforce_answer_verification(
+        numeric, has_authorized_evidence=True, force_enforcement=True,
+    )
 
 
 def test_numeric_verification_can_be_reenabled_and_scope_blocks_are_never_disabled(monkeypatch):
@@ -66,7 +104,7 @@ def test_numeric_verification_can_be_reenabled_and_scope_blocks_are_never_disabl
     assert should_enforce_answer_verification(numeric, has_authorized_evidence=True)
     monkeypatch.setenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0")
     assert should_enforce_answer_verification(scope, has_authorized_evidence=True)
-    assert should_enforce_answer_verification(
+    assert not should_enforce_answer_verification(
         numeric, has_authorized_evidence=True, force_enforcement=True,
     )
 

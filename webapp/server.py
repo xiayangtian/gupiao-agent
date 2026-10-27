@@ -3886,13 +3886,6 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     or (intent_analysis.category == "market_analysis"
                         and not is_market_request and not market_sources_available)
                 )
-                if (route.intent == "market_recap" and state.required_sources_missing
-                        and state.market_evidence_status == "partial"):
-                    verified_fallback = _verified_market_fallback()
-                    if verified_fallback is not None:
-                        yield {"type": "done", "answer": verified_fallback, "citations": [],
-                               "web_sources": [], "model": ""}
-                        return
                 if market_fallback_required:
                     knowledge_mode = True
                     if state.execution_plan is not None:
@@ -4223,7 +4216,8 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                                         known_ids.add(fact.id)
                                         yield _sse("fact", {"fact": fact.to_dict()})
                         market_claim_issues = _market_claim_issues(claim_errors)
-                    if (route.intent == "market_recap" and state.required_sources_missing
+                    if (not answer.strip() and route.intent == "market_recap"
+                            and state.required_sources_missing
                             and state.market_evidence_status == "partial"):
                         fallback = _verified_market_fallback()
                         if fallback is not None:
@@ -4292,6 +4286,10 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                             answer = "已取得行情来源数据，但回答未通过数字证据核验，无法可靠生成行情结论。"
                         else:
                             answer = BLOCKED_ANSWER_NOTICE
+                    elif state.verification_report.status == "blocked":
+                        answer = answer.rstrip() + (
+                            "\n\n部分数值未能与本轮证据对应，仅作待核对参考，不代表已被证伪。"
+                        )
                     elif state.verification_report.status == "partial":
                         answer = answer.rstrip() + "\n\n存在口径/时间差异或外部参考，请结合来源核对。"
                     yield _sse("verification", {"verification": state.verification_report.to_dict()})

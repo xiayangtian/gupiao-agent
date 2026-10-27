@@ -27,13 +27,13 @@ def should_enforce_answer_verification(
 
     The full report remains available for diagnostics. In default observation
     mode, unsupported numeric claims alone do not suppress the candidate, even
-    without authorized evidence. Scope, artifact-integrity, and unclassified
-    failures remain fail-closed.
+    without authorized evidence. Scope, artifact-integrity, same-period factual
+    contradictions, and unclassified failures remain fail-closed. Strict numeric-
+    only mode is an explicit environment opt-in; legacy force flags cannot turn
+    missing evidence into proof of falsity.
     """
     if report.status != "blocked":
         return False
-    if force_enforcement:
-        return True
     enforcement = os.getenv("CHAT_ANSWER_VERIFICATION_ENFORCEMENT", "0").strip().lower()
     if enforcement in {"1", "true", "yes", "on"}:
         return True
@@ -42,6 +42,10 @@ def should_enforce_answer_verification(
     blocking_issues = [issue for issue in report.issues if issue.severity in {"blocked", "error"}]
     if not blocking_issues:
         return True
+    # ``force_enforcement`` is retained for call-site compatibility, but missing
+    # numeric evidence is not proof that a claim is false. It must not suppress an
+    # otherwise useful candidate; explicit hard failures below remain blocking.
+    _ = force_enforcement
     return any(issue.code != "unsupported_numeric_claim" for issue in blocking_issues)
 
 
@@ -195,6 +199,56 @@ def _scoped_facts(facts: Sequence[Fact], scope: Scope) -> tuple[Fact, ...]:
         return tuple(valid)
     scoped_codes = {company.code for company in scope.companies}
     return tuple(fact for fact in valid if fact.company_code in scoped_codes)
+
+
+def _claim_contradicts_fact(
+    number: str, unit: str, clause: str, facts: Sequence[Fact], *,
+    scope: Scope, requested_period: str | None = None, window: object | None = None,
+    answer_intent: str | None = None,
+) -> bool:
+    """Detect a claim that disagrees with an available same-metric fact.
+
+    Mere absence of support is observation-only. A same-scope, same-period fact
+    with the same metric and unit but a different value is an affirmative
+    contradiction and remains a hard block.
+    """
+    value = float(number.replace(",", "")) * _MONEY_SCALES.get(unit, 1.0)
+    normalized_unit = "亿元" if unit in _MONEY_SCALES else (
+        "百分比" if unit in {"%", "％"} else "点" if unit == "指数点" else unit
+    )
+    candidates = [fact for fact in _scoped_facts(facts, scope)
+                  if fact.unit == normalized_unit and _mentions_metric(fact.metric, clause)
+                  and fact.verification in {"verified", "reference"}]
+    if answer_intent in {"market_quote", "market_trend", "market_recap"}:
+        candidates = [fact for fact in candidates if fact.source_category in {"market", "mcp"}]
+    elif answer_intent in {"financial_trend", "financial_report", "report_fact"}:
+        candidates = [fact for fact in candidates if fact.source_category == "local_pdf"]
+    date_match = re.search(r"(?<!\d)(20\d{2}-\d{2}-\d{2})(?!\d)", clause)
+    period = requested_period if requested_period and re.fullmatch(r"\d{4}-\d{2}-\d{2}", requested_period) else None
+    period = date_match.group(1) if date_match else period
+    period_constrained = False
+    if period:
+        candidates = [fact for fact in candidates if fact.period == period]
+        period_constrained = True
+    elif window is not None:
+        start, end = getattr(window, "start_date", None), getattr(window, "end_date", None)
+        if start is not None and end is not None:
+            candidates = [fact for fact in candidates if _date_in_window(fact.period, start, end)]
+            period_constrained = True
+    elif requested_period:
+        date_range = re.fullmatch(r"(\d{4}-\d{2}-\d{2})至(\d{4}-\d{2}-\d{2})", requested_period)
+        if date_range:
+            start, end = date.fromisoformat(date_range.group(1)), date.fromisoformat(date_range.group(2))
+            candidates = [fact for fact in candidates if _date_in_window(fact.period, start, end)]
+            period_constrained = True
+    if not period_constrained:
+        return False
+    # A generic claim such as "指数收盘点位" is ambiguous when the context
+    # contains several different indices; only call it a contradiction when the
+    # supporting candidate set refers to one entity.
+    if len({fact.company_code for fact in candidates}) != 1:
+        return False
+    return all(abs(fact.value - value) > 1e-6 for fact in candidates)
 
 
 def _claim_matches(
@@ -383,7 +437,15 @@ class ClaimVerifier:
             if not matches:
                 if answer_intent in {"general_knowledge", "financial_knowledge"} and _is_explicit_hypothetical(clause, sentence, claim_span):
                     continue
-                issues.append(VerificationIssue("unsupported_numeric_claim", "blocked", "回答中的数值没有可核验证据。"))
+                if _claim_contradicts_fact(
+                    number, unit, clause, facts, scope=scope, requested_period=requested_period,
+                    window=window, answer_intent=answer_intent,
+                ):
+                    issues.append(VerificationIssue(
+                        "contradicted_numeric_claim", "blocked", "数值与同范围、同期间的已取得事实冲突。",
+                    ))
+                else:
+                    issues.append(VerificationIssue("unsupported_numeric_claim", "blocked", "回答中的数值没有可核验证据。"))
                 continue
             for fact in matches:
                 supported.extend(fact.evidence_ids)
