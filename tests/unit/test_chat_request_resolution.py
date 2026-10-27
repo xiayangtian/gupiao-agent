@@ -316,15 +316,21 @@ def test_model_analysis_overrides_case_sensitive_keyword_route_for_a_share():
 
 
 def test_low_confidence_implicit_today_market_attribution_defaults_to_market_sources():
-    result = resolve_chat_request(
-        "为什么今天跌得这么狠？", ScopeRequest.auto(), None, NOW,
-        analysis=_analysis("financial_knowledge", "none", "", "explain"),
+    cases = (
+        _analysis("financial_knowledge", "none", "", "explain"),
+        _analysis("financial_knowledge", "other", "", "explain"),
+        _analysis("market_analysis", "none", "", "attribution", "今日"),
+        _analysis("market_analysis", "broad_market", "A股", "attribution", "今日"),
     )
+    for analysis in cases:
+        result = resolve_chat_request(
+            "为什么今天跌得这么狠？", ScopeRequest.auto(), None, NOW, analysis=analysis,
+        )
 
-    assert isinstance(result, ResolvedRequest)
-    assert result.route.intent == "market_recap"
-    assert result.market_window.label == "今日"
-    assert result.allowed_source_kinds == frozenset({"market_indices", "market_overview", "web_search"})
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_recap"
+        assert result.market_window.label == "今日"
+        assert result.allowed_source_kinds == frozenset({"market_indices", "market_overview", "web_search"})
 
 
 def test_implicit_market_attribution_does_not_expand_equity_or_non_a_share_subjects():

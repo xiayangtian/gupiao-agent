@@ -176,7 +176,13 @@ def _implicit_broad_market_attribution(text: str, analysis: ChatIntentAnalysis) 
     This is deliberately narrow: an explicit entity, financial-report term, or
     non-A-share asset must never be silently widened to the A-share market.
     """
-    if analysis.subject_kind not in {"none", "broad_market"}:
+    if analysis.subject_kind not in {"none", "broad_market", "equity", "other"}:
+        return False
+    if analysis.stock_code or (analysis.subject_kind == "other" and analysis.subject_name.strip()):
+        return False
+    if analysis.subject_kind == "equity" and (
+        analysis.subject_name.strip() or any(term in text for term in _SINGLE_STOCK_TERMS)
+    ):
         return False
     has_cause = any(term in text for term in ("为什么", "为何", "原因", "怎么回事", "怎么会"))
     has_move = any(term in text for term in (
@@ -184,7 +190,12 @@ def _implicit_broad_market_attribution(text: str, analysis: ChatIntentAnalysis) 
         "上涨", "上行", "大涨", "暴涨", "反弹", "拉升",
     ))
     has_recent_window = any(term in text for term in ("今天", "今日", "昨天", "昨日"))
-    if not (has_cause and has_move and has_recent_window):
+    has_material_move = any(term in text for term in (
+        "这么", "如此", "很", "狠", "大幅", "显著", "剧烈", "大跌", "暴跌", "大涨", "暴涨",
+    ))
+    if not (has_cause and has_move and has_recent_window and has_material_move):
+        return False
+    if any(term in text for term in (*_MARKET_WORDS, "A股", "沪深", "上证", "深证")):
         return False
     if any(term in text for term in (*_FINANCIAL_TERMS, *_NON_A_SHARE_SUBJECTS)):
         return False
@@ -328,7 +339,12 @@ def resolve_chat_request(
     contextual_market_update = bool(previous_market_route and explicit_overseas)
     market_request = analysis.category == "market_analysis" or default_a_share or default_overseas or contextual_window_update or contextual_market_update
 
-    if default_a_share:
+    if implicit_market_attribution:
+        # An otherwise subjectless, material daily move needs market context as
+        # well as optional news; do not let a low-confidence task label reduce
+        # the request to web-only (or knowledge-only) fallback.
+        route = QuestionRoute("market_recap", False, True)
+    elif default_a_share:
         route = (QuestionRoute("general_web", False, False)
                  if analysis.task_kind in {"attribution", "event"}
                  else QuestionRoute("market_recap", False, True))
@@ -358,7 +374,7 @@ def resolve_chat_request(
     attribution = analysis.category == "market_analysis" and (
         analysis.task_kind in {"attribution", "event"} or QuestionRouter.is_market_attribution(text)
     )
-    if attribution:
+    if attribution and not implicit_market_attribution:
         # Keep explicit causes on the approved web-only path even if the model
         # labels them recap, or a previous market turn would otherwise win.
         route = QuestionRoute("general_web", route.requires_company, False)
