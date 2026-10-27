@@ -42,6 +42,7 @@
 
 **变更记录**
 
+- `fdf6bb1`：智能问答多维分析覆盖（阶段 B）合入 main。新增严格 `AnalysisCoverage` 契约与运行级覆盖推导（任务/状态/缺口原因闭合、证据 ID 不可变），把分析覆盖写入 `AnswerRun` 并拒绝跨会话/不安全字段；补齐多目标任务解析、无显式周期时 20 交易日默认、走势不得降级为报价、趋势至少两个不同日期采样、显式财报期间与中文期间解析等边界。评测侧新增 `chat-runtime-offline-v6` 离线门禁（21 场景、harness_errors 0、status_matches 21、blocking 0）与受限真实来源评测 `webapp/chat_live_analysis_eval.py` + `scripts/run_chat_live_analysis_eval.py`：闭合白名单用例、非生产 profile、只读 preflight、按物理 HTTP send 预扣的 source/answer_model 预算账本、脱敏报告。真实 live 实测两批（source 20/20、answer_model 20/20）：行情报价/走势可用，大盘复盘（含 MCP）在预算内仍失败，故真实来源能力未达验收；`live-market-quote` 暴露的“一次逻辑调用两次 HTTP”已在 `454cccb` 修正为按物理请求记账。兼容性：`AnswerRun` 新增可选字段，历史记录缺字段仍可读。
 - 历史实现已在设计台账中确认；原始合并记录缺失，详见[RAG 知识库与通用问答](superpowers/DESIGN-REGISTRY.md#rag-knowledge-qa)等台账条目。
 - `b1e5188`：财报分析列表移除报告类型优先排序，统一按报告期降序展示，确保各类报告按时间交错排列；新增前端排序回归测试。
 
