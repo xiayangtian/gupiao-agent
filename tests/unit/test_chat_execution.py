@@ -470,6 +470,7 @@ def test_market_trend_complete_source_is_not_masked_by_more_raw_rows(window_kind
 @pytest.mark.parametrize("close, expected", [
     (None, "partial"), ("", "partial"), ("invalid", "partial"), (True, "partial"),
     (float("nan"), "partial"), (float("inf"), "partial"),
+    (0, "partial"), (-1, "partial"), ("0", "partial"), ("-1.5", "partial"),
     (11, "completed"), (11.5, "completed"), ("11.5", "completed"),
 ])
 @pytest.mark.parametrize("window_kind", ["explicit", "rolling_trading_days"])

@@ -186,7 +186,8 @@ def _has_usable_close(row: Mapping[str, object]) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return False
     try:
-        return isfinite(float(value))
+        price = float(value)
+        return isfinite(price) and price > 0
     except (ValueError, OverflowError):
         return False
 
