@@ -140,6 +140,8 @@ def build_previous_turn_context(messages: Sequence[Mapping[str, Any]]) -> Previo
     ), None)
     if assistant_index is None:
         return None
+    if _can_reuse_market_context_after_scope_clarification(messages, assistant_index):
+        assistant_index -= 2
     assistant = messages[assistant_index]
     run_raw = assistant.get("run")
     if not isinstance(run_raw, Mapping):

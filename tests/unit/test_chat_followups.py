@@ -87,7 +87,8 @@ def test_previous_company_context_survives_its_own_scope_clarification_for_retry
         {"role": "user", "content": "分析长江电力近五个交易日走势"},
         {"role": "assistant", "content": "长江电力近五日行情。", "run": _run_dict()},
         {"role": "user", "content": "分析一下后面的走势会如何，目前算在低点吗"},
-        {"role": "assistant", "content": "请明确公司名称或 6 位股票代码后再查询。"},
+        {"role": "assistant", "content": "请明确公司名称或 6 位股票代码后再查询。",
+         "run": AnswerRun(content="请明确公司名称或 6 位股票代码后再查询。", status="completed").to_dict()},
     ]
 
     context = build_previous_turn_context(messages)
