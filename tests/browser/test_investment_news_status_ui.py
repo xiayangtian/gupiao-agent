@@ -298,11 +298,12 @@ def test_watchlist_news_cards_show_names_but_filter_by_codes(app_url):
         _browser(session, "click", '[data-news-kind="watchlist"]')
         _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 350))")
         card = _browser(session, "eval", "(()=>{const item=[...document.querySelectorAll('#news-list .news-item')].find(node=>node.textContent.includes('长江电力测试资讯'));"
-                            "const select=document.querySelector('#news-symbol-filter');"
-                            "return JSON.stringify({metadata:item?.querySelector('.news-item-related-stocks')?.textContent,"
+                            "const select=document.querySelector('#news-symbol-filter');const relation=item?.querySelector('.news-item-related-stocks');"
+                            "return JSON.stringify({metadata:relation?.textContent,hasRedundantLabel:!!relation?.querySelector('.news-item-related-label'),"
                             "optionValue:[...select.options].find(option=>option.textContent.includes('长江电力'))?.value});})()")
         current = json.loads(card["data"]["result"])
-        assert "长江电力" in current["metadata"]
+        assert current["metadata"] == "长江电力"
+        assert current["hasRedundantLabel"] is False
         assert "600900" not in current["metadata"]
         assert current["optionValue"] == "600900"
 
@@ -313,11 +314,13 @@ def test_watchlist_news_cards_show_names_but_filter_by_codes(app_url):
         _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 350))")
         filtered = _browser(session, "eval", "(()=>{const item=[...document.querySelectorAll('#news-list .news-item')].find(node=>node.textContent.includes('长江电力测试资讯'));"
                         "const url=new URL(window.__newsRequest,location.origin);return JSON.stringify({value:document.querySelector('#news-symbol-filter').value,"
-                        "querySymbol:url.searchParams.get('symbol'),metadata:item?.querySelector('.news-item-related-stocks')?.textContent});})()")
+                        "querySymbol:url.searchParams.get('symbol'),metadata:item?.querySelector('.news-item-related-stocks')?.textContent,"
+                        "hasRedundantLabel:!!item?.querySelector('.news-item-related-label')});})()")
         result = json.loads(filtered["data"]["result"])
         assert result["value"] == "600900"
         assert result["querySymbol"] == "600900"
-        assert "长江电力" in result["metadata"]
+        assert result["metadata"] == "长江电力"
+        assert result["hasRedundantLabel"] is False
         assert _browser(session, "errors")["data"].get("errors", []) == []
     finally:
         _browser(session, "close", allow_failure=True)
@@ -331,9 +334,12 @@ def test_watchlist_news_cards_fall_back_to_code_without_current_name(app_url):
         _browser(session, "click", '[data-news-kind="watchlist"]')
         _browser(session, "eval", "new Promise(resolve => setTimeout(resolve, 350))")
         card = _browser(session, "eval", "(()=>{const item=[...document.querySelectorAll('#news-list .news-item')].find(node=>node.textContent.includes('未在自选列表中的关联股票资讯'));"
-                            "return item?.querySelector('.news-item-related-stocks')?.textContent || '';})()")
-        assert "000001" in card["data"]["result"]
-        assert "测试股票000001" not in card["data"]["result"]
+                            "const relation=item?.querySelector('.news-item-related-stocks');return JSON.stringify({metadata:relation?.textContent,"
+                            "hasRedundantLabel:!!relation?.querySelector('.news-item-related-label')});})()")
+        result = json.loads(card["data"]["result"])
+        assert "000001" in result["metadata"]
+        assert "测试股票000001" not in result["metadata"]
+        assert result["hasRedundantLabel"] is False
         assert _browser(session, "errors")["data"].get("errors", []) == []
     finally:
         _browser(session, "close", allow_failure=True)

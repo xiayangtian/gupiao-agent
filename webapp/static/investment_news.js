@@ -539,7 +539,9 @@
       var hasRelatedStocks = Array.isArray(item.symbols) && item.symbols.length > 0;
       if (hasRelatedStocks) {
         var relatedStocks = node('div', 'news-item-related-stocks');
-        relatedStocks.appendChild(node('span', 'news-item-related-label', '自选股关联'));
+        if (state.kind !== 'watchlist') {
+          relatedStocks.appendChild(node('span', 'news-item-related-label', '自选股关联'));
+        }
         item.symbols.forEach(function (code) {
           relatedStocks.appendChild(node('span', 'news-item-related-name', stockNamesByCode[code] || code));
         });
