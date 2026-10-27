@@ -238,8 +238,7 @@ def resolve_financial_period_range(expression: str, now: datetime | None = None)
         number = int(year.group(1))
         return date(number, 1, 1), date(number, 12, 31)
     if rolling:
-        digits = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
-        count = min(20, max(1, digits.get(rolling.group(1), int(rolling.group(1)) if rolling.group(1).isdigit() else 1)))
+        count = min(20, max(1, _chinese_count(rolling.group(1)) or 1))
         try:
             start = today.replace(year=today.year - count)
         except ValueError:
