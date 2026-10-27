@@ -295,8 +295,12 @@ def resolve_chat_request(
                  if analysis.task_kind in {"attribution", "event"}
                  else QuestionRoute("market_recap", False, True))
     elif contextual_window_update and previous_market_route is not None:
+        # A new horizon after a quote needs historical prices, not another
+        # snapshot. Generic same-day followups retain the lightweight quote path.
         route = (QuestionRoute("market_trend", True, True)
-                 if previous_market_route.intent == "market_trend" else previous_market_route)
+                 if previous_market_route.intent == "market_trend" or (
+                     previous_market_route.intent == "market_quote" and orphan_horizon
+                 ) else previous_market_route)
     elif (contextual_market_update or default_overseas) and analysis.category == "unclear":
         route = QuestionRoute("general_web", False, False)
     else:

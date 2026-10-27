@@ -407,6 +407,28 @@ def test_short_market_followup_retains_resolved_company_and_original_intent():
     assert result.consumed_pending_version is None
 
 
+def test_quote_followup_horizon_requires_trend_sources():
+    from webapp.chat_followups import PreviousTurnContext
+
+    previous = PreviousTurnContext(
+        question="600001最新报价", answer="合成报价。", run_id="r-quote-horizon",
+        status="completed", source_mode="external_market", steps=("market_quote",),
+        companies=({"code": "600001", "name": "合成公司"},), facts=(), tools=(),
+    )
+    for question in ("7天", "近20交易日", "短期"):
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("unclear", needs_clarification=True,
+                               clarification_question="请补充分析对象。"),
+            previous_context=previous,
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend"
+        assert result.market_window is not None
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+        assert "合成公司 (600001)" in result.effective_question
+
+
 def test_followup_window_keeps_a_previous_overseas_market():
     from webapp.chat_followups import PreviousTurnContext
 
