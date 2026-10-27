@@ -112,6 +112,33 @@ def test_limit_counts_require_limit_specific_source_fields(metric, field, accept
         assert result.rejected == ("ambiguous_metric_semantics",)
 
 
+@pytest.mark.parametrize("operation", ["quote", "kline"])
+@pytest.mark.parametrize("unit", ["股", "手"])
+def test_tencent_volume_claim_preserves_native_lot_unit(operation, unit):
+    api = _api()
+    from webapp.chat_models import Scope
+
+    source = _market_source(operation=operation, payload=({
+        "symbol": "sh601398", "volume": 120,
+        "time": "2026-10-19 14:55:00",
+    },))
+    draft = api.parse_market_answer_draft(json.dumps(_draft(
+        metric="volume", value=120, unit=unit, value_pointer="/0/volume",
+    ), ensure_ascii=False))
+    result = api.validate_market_answer_claims(
+        draft, sources=(source,), existing_facts=(),
+        scope=Scope.company_only("601398", "合成公司"),
+        window=None, intent="market_quote",
+    )
+    if unit == "手":
+        assert result.status == "passed"
+        assert result.facts[0].unit == "手"
+    else:
+        assert result.status == "blocked"
+        assert not result.facts
+        assert result.rejected == ("market_unit_mismatch",)
+
+
 def test_market_claim_is_bound_to_the_current_source_value_identity_and_time():
     api = _api()
     from webapp.chat_models import Scope

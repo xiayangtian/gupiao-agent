@@ -336,6 +336,11 @@ def _validate_source_claim(
         return None, "source_value_mismatch"
     if not _semantic_anchor(claim.metric, claim.value_pointer):
         return None, "ambiguous_metric_semantics"
+    # Tencent quote/K-line volume is returned in lots (手), not shares.
+    # Matching the raw number does not authorize relabeling its native unit.
+    if (source.provider == "tencent" and source.operation in {"quote", "kline"}
+            and claim.metric == "volume" and claim.unit != "手"):
+        return None, "market_unit_mismatch"
 
     # Request metadata or a global anchor cannot override an explicit row identity.
     parent_pointer = claim.value_pointer.rsplit("/", 1)[0]
