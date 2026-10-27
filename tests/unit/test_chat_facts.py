@@ -180,6 +180,21 @@ def test_extracts_pdf_facts_only_from_literal_in_scope_metric_and_page_evidence(
     assert FactNormalizer().facts_from_pdf_evidence(missing, scope) == ()
 
 
+def test_pdf_numeric_extraction_preserves_unicode_minus_sign():
+    for sign in ("-", "−", "－"):
+        artifact = EvidenceArtifact.pdf(
+            "601288:2025-06-30:semi_annual", "synthetic.pdf", 4,
+            f"归母净利润 {sign}1,234.5 万元。经营现金流 {sign}20 亿元。毛利率 {sign}2.5%。",
+        )
+        scope = Scope.company_only("601288", "农业银行", [artifact.report_id])
+
+        facts = FactNormalizer().facts_from_pdf_evidence(artifact, scope)
+
+        assert len(facts) == 3
+        assert [fact.original_value for fact in facts] == [-1234.5, -20, -2.5]
+        assert all(fact.value < 0 for fact in facts)
+
+
 def test_quarterly_pdf_snippet_is_not_assumed_to_be_single_quarter():
     artifact = EvidenceArtifact.pdf(
         "601288:2025-09-30:quarterly", "q3.pdf", 4, "营业收入 100 亿元",

@@ -65,7 +65,9 @@ _EXPLICIT_MARKET_SUBJECT_TERMS = (
 
 
 def _has_explicit_market_subject(question: str, analysis: ChatIntentAnalysis) -> bool:
-    if any(term in question for term in _EXPLICIT_MARKET_SUBJECT_TERMS):
+    # An explicit non-A-share asset/sector remains a subject even when the
+    # model omits its name; never replace it with the generic A-share default.
+    if any(term in question for term in (*_EXPLICIT_MARKET_SUBJECT_TERMS, *_NON_A_SHARE_SUBJECTS)):
         return True
     if (
         analysis.subject_name
@@ -205,11 +207,11 @@ def _previous_market_route(context: PreviousTurnContext | None) -> QuestionRoute
 def _route_from_analysis(analysis: ChatIntentAnalysis) -> QuestionRoute:
     if analysis.category == "market_analysis":
         if analysis.subject_kind == "broad_market":
-            if analysis.task_kind == "attribution":
+            if analysis.task_kind in {"attribution", "event"}:
                 return QuestionRoute("general_web", False, False)
             return QuestionRoute("market_recap", False, True)
         if analysis.subject_kind == "equity":
-            if analysis.task_kind == "attribution":
+            if analysis.task_kind in {"attribution", "event"}:
                 return QuestionRoute("general_web", True, False)
             if analysis.task_kind == "trend":
                 return QuestionRoute("market_trend", True, True)
@@ -260,6 +262,20 @@ def resolve_chat_request(
     text = question.strip()
     pending_fresh = isinstance(pending, Mapping) and _pending_is_fresh(pending, now)
     previous_market_route = None if pending_fresh else _previous_market_route(previous_context)
+    # Missing model identity must not turn an explicit asset/company into
+    # broad-market authorization. A trusted pending/previous slot may still
+    # resolve a short followup through the existing session-bound path.
+    if (
+        analysis.category == "market_analysis" and analysis.subject_kind == "none"
+        and not pending_fresh and previous_market_route is None
+        and (
+            any(term in text for term in _NON_A_SHARE_SUBJECTS)
+            or re.search(r"(?<!\d)\d{6}(?!\d)", text)
+        )
+    ):
+        return Clarification(
+            "请明确要分析的具体标的及市场范围。", "subject", "market_trend", text,
+        )
     orphan_horizon = is_orphan_market_horizon(text)
     generic_market = _generic_market_question(text)
     default_market_subject = (
@@ -292,17 +308,33 @@ def resolve_chat_request(
 
     if default_a_share:
         route = (QuestionRoute("general_web", False, False)
-                 if analysis.task_kind == "attribution"
+                 if analysis.task_kind in {"attribution", "event"}
                  else QuestionRoute("market_recap", False, True))
     elif contextual_window_update and previous_market_route is not None:
+        # A new horizon after a quote needs historical prices, not another
+        # snapshot. Generic same-day followups retain the lightweight quote path.
         route = (QuestionRoute("market_trend", True, True)
-                 if previous_market_route.intent == "market_trend" else previous_market_route)
+                 if previous_market_route.intent == "market_trend" or (
+                     previous_market_route.intent == "market_quote" and orphan_horizon
+                 ) else previous_market_route)
     elif (contextual_market_update or default_overseas) and analysis.category == "unclear":
         route = QuestionRoute("general_web", False, False)
     else:
         route = _route_from_analysis(analysis)
+    # A quote suggestion cannot erase an explicit request for price analysis.
+    # Keep this scoped to an already resolved equity market request; ordinary
+    # quotes and financial-report analysis do not gain K-line authorization.
+    if (
+        route.intent == "market_quote" and analysis.subject_kind == "equity"
+        and (
+            any(term in text for term in ("走势", "趋势", "股价表现", "区间涨跌", "累计涨跌", "股价变化"))
+            or re.search(r"(?:每天|每日|逐日|历史)(?:的)?(?:收盘价|股价|价格)", text)
+            or ("分析" in text and any(term in text for term in ("行情", "股价", "价格")))
+        )
+    ):
+        route = QuestionRoute("market_trend", True, True)
     attribution = analysis.category == "market_analysis" and (
-        analysis.task_kind == "attribution" or QuestionRouter.is_market_attribution(text)
+        analysis.task_kind in {"attribution", "event"} or QuestionRouter.is_market_attribution(text)
     )
     if attribution:
         # Keep explicit causes on the approved web-only path even if the model
@@ -310,15 +342,29 @@ def resolve_chat_request(
         route = QuestionRoute("general_web", route.requires_company, False)
     # Attribution needs fresh evidence even when referring to a previous chart.
     context_only_followup = (
-        not attribution and analysis.task_kind != "attribution"
+        not attribution and analysis.task_kind not in {"attribution", "event"}
         and not pending_fresh and is_context_only_followup(text, previous_context)
     )
     if context_only_followup:
         route = QuestionRoute("general_knowledge", False, False)
 
-    time_text = f"{text} {analysis.time_expression}".strip()
-    window = resolve_market_window(time_text, now) if market_request else None
-    financial_period = resolve_financial_period(time_text) if analysis.category == "financial_report" else None
+    # Equity trend windows are frozen from the user turn, never model guesses.
+    time_expression = (
+        "" if route.intent == "market_trend" and analysis.subject_kind == "equity"
+        else analysis.time_expression
+    )
+    time_text = f"{text} {time_expression}".strip()
+    window = resolve_market_window(text, now) if market_request else None
+    # Model suggestions must not override an explicit user window, including
+    # recognized but over-limit durations that must remain on clarification.
+    if market_request and window is None and not has_market_period_expression(text):
+        window = resolve_market_window(time_text, now)
+    # Parse the user period separately: a model range/quarter must not win
+    # merely because the fiscal parser prioritizes it over a user's year.
+    financial_period = (
+        resolve_financial_period(text) or resolve_financial_period(time_expression)
+        if analysis.category == "financial_report" else None
+    )
     effective_question = text
     default_market_window = False
     window_origin: Literal["explicit", "fuzzy_default", "default", "clarification", "none"] = (
@@ -373,14 +419,19 @@ def resolve_chat_request(
         effective_question = f"分析{text}市场行情 {window.label if window else '今日'}"
     elif (
         market_request and not pending_fresh and window is None
-        and (not analysis.time_expression.strip() or analysis.time_expression.strip() == text)
+        and (not time_expression.strip() or time_expression.strip() == text)
         and not has_market_period_expression(time_text)
     ):
-        window = resolve_market_window("今日", now)
+        default_horizon = (
+            "近20交易日"
+            if route.intent == "market_trend" and analysis.subject_kind == "equity"
+            else "今日"
+        )
+        window = resolve_market_window(default_horizon, now)
         if window is not None:
             default_market_window = True
             window_origin = "default"
-            effective_question = f"{text} 今日"
+            effective_question = f"{text} {window.label}"
 
     if isinstance(pending, Mapping) and _pending_is_fresh(pending, now):
         pending_route = _route_for_pending(str(pending.get("intent") or ""))
@@ -388,14 +439,21 @@ def resolve_chat_request(
             route = pending_route
             effective_question = f"{str(pending.get('question') or '').strip()} {text}".strip()
             consumed_version = str(pending.get("version") or "") or None
-            frozen_window = _restore_window(pending.get("market_window"))
-            if frozen_window is not None:
-                window = frozen_window
-                window_origin = "clarification"
+            if route.intent in {"report_fact", "financial_trend"}:
+                # A short period reply may be classified as unclear. Restore
+                # the fiscal slot from the matched request, not that category.
+                window = None
+                window_origin = "none"
+                financial_period = resolve_financial_period(text) or resolve_financial_period(effective_question)
             else:
-                window = resolve_market_window(text, now) or resolve_market_window(effective_question, now)
-                if window is not None:
+                frozen_window = _restore_window(pending.get("market_window"))
+                if frozen_window is not None:
+                    window = frozen_window
                     window_origin = "clarification"
+                else:
+                    window = resolve_market_window(text, now) or resolve_market_window(effective_question, now)
+                    if window is not None:
+                        window_origin = "clarification"
             frozen_period = pending.get("financial_period")
             if isinstance(frozen_period, str) and frozen_period:
                 financial_period = frozen_period
@@ -451,8 +509,8 @@ def resolve_chat_request(
     defaults = []
     if default_a_share and not _has_explicit_market_subject(text, analysis):
         defaults.append("默认范围：A股大盘")
-    if default_market_window:
-        defaults.append("默认时间：今日")
+    if default_market_window and window is not None:
+        defaults.append(f"默认时间：{window.label}")
     if defaults:
         effective_question = f"{text}（{ '；'.join(defaults) }）"
     return ResolvedRequest(

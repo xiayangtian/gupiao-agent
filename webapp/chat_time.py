@@ -25,7 +25,15 @@ _MARKET_DURATION_RE = re.compile(
     r"(?P<unit>个?交易日|个?自然日|个?工作日|天|日|个?星期|周|个月|月|个?季度|年)"
     r"(?:之内|内|以来)?"
 )
-_HALF_YEAR_RE = re.compile(r"(?:(?:最近|近来|近|过去(?:的)?)\s*)?半年(?:之内|内|以来)?")
+_REPORT_QUARTER_PERIOD_RE = re.compile(
+    r"(?:(?:19|20)\d{2}\s*年\s*)?(?:第\s*)?[一二三四1234]\s*季度(?:的)?\s*"
+    r"(?:报告|财报|季报|披露|公告)"
+)
+_REPORT_YEAR_PERIOD_RE = re.compile(
+    r"(?<!\d)(?:19|20)\d{2}\s*年\s*(?:度报告|半年度报告|半年报|中报|年报|报|财报)"
+)
+# Report titles are not rolling six-month market horizons.
+_HALF_YEAR_RE = re.compile(r"(?:(?:最近|近来|近|过去(?:的)?)\s*)?半年(?!报|度报告)(?:之内|内|以来)?")
 _FUZZY_MARKET_HORIZONS = ("短期", "短线", "中期", "中线", "长期", "长线")
 _MAX_MARKET_WINDOW_MONTHS = 800
 _MAX_MARKET_TRADING_DAYS = 800
@@ -44,7 +52,17 @@ def _parse_date(value: Any) -> date | None:
     if not text:
         return None
     try:
-        return date.fromisoformat(text[:10])
+        # Request date expressions allow one- or two-digit months and days.
+        # Normalize exact dates only; retain existing timestamp parsing.
+        match = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
+        if match:
+            return date(*(int(part) for part in match.groups()))
+        if len(text) > 10:
+            timestamp = datetime.fromisoformat(text)
+            if timestamp.tzinfo is not None:
+                timestamp = timestamp.astimezone(_SHANGHAI)
+            return timestamp.date()
+        return date.fromisoformat(text)
     except ValueError:
         return None
 
@@ -68,10 +86,17 @@ def _chinese_count(text: str) -> int | None:
     return total + section + number
 
 
+def _market_time_expression_text(text: str) -> str:
+    """Remove report-period phrases before searching the whole query for market horizons."""
+    text = _REPORT_QUARTER_PERIOD_RE.sub(lambda match: " " * len(match.group(0)), text or "")
+    return _REPORT_YEAR_PERIOD_RE.sub(lambda match: " " * len(match.group(0)), text)
+
+
 def _parse_market_duration(text: str) -> tuple[int, str] | None:
-    if _HALF_YEAR_RE.search(text):
+    market_text = _market_time_expression_text(text)
+    if _HALF_YEAR_RE.search(market_text):
         return 6, "month"
-    match = _MARKET_DURATION_RE.search(text)
+    match = _MARKET_DURATION_RE.search(market_text)
     if not match:
         return None
     count = _chinese_count(match.group("count"))
@@ -82,7 +107,7 @@ def _parse_market_duration(text: str) -> tuple[int, str] | None:
         return count, "trading_day"
     if unit_text == "日" and count == 5:
         return count, "trading_day"  # Keep the existing "近五日/近5日" five-trading-day contract.
-    if unit_text in {"日", "天", "个自然日"}:
+    if unit_text in {"日", "天", "自然日", "个自然日"}:
         return count, "day"
     if "周" in unit_text or "星期" in unit_text:
         return count, "week"
@@ -94,9 +119,12 @@ def _parse_market_duration(text: str) -> tuple[int, str] | None:
 
 
 def has_market_period_expression(question: str) -> bool:
-    """Recognize explicit horizon syntax, including a validly recognized but over-limit span."""
-    text = question or ""
-    return bool(_HALF_YEAR_RE.search(text) or _MARKET_DURATION_RE.search(text))
+    """Recognize explicit market horizons without counting report periods as market time."""
+    text = _market_time_expression_text(question or "")
+    return bool(
+        _HALF_YEAR_RE.search(text) or _MARKET_DURATION_RE.search(text)
+        or _SINGLE_DATE_RE.search(text) or "未来" in text
+    )
 
 
 def is_fuzzy_market_horizon(question: str) -> bool:
@@ -220,13 +248,18 @@ def resolve_financial_period_range(expression: str, now: datetime | None = None)
         return (start, end) if start <= end else None
     if year_range:
         start_year, end_year = int(year_range.group(1)), int(year_range.group(2))
-        return (date(start_year, 1, 1), date(end_year, 12, 31)) if start_year <= end_year else None
+        return (date(start_year, 1, 1), date(end_year, 12, 31)) if 1 <= start_year <= end_year else None
     if year:
         number = int(year.group(1))
+        if number < 1:
+            return None
         return date(number, 1, 1), date(number, 12, 31)
     if rolling:
-        digits = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
-        count = min(20, max(1, digits.get(rolling.group(1), int(rolling.group(1)) if rolling.group(1).isdigit() else 1)))
+        count = _chinese_count(rolling.group(1))
+        # Reject unsupported spans instead of verifying a shorter period than
+        # the user requested. Keep the existing twenty-year safety bound.
+        if count is None or not 1 <= count <= 20 or count >= today.year:
+            return None
         try:
             start = today.replace(year=today.year - count)
         except ValueError:
@@ -234,6 +267,8 @@ def resolve_financial_period_range(expression: str, now: datetime | None = None)
         return start, today
     if quarter:
         number, q = int(quarter.group(1)), int(quarter.group(2))
+        if number < 1:
+            return None
         return (date(number, 3 * q - 2, 1), date(number, 3 * q, (date(number, 3 * q + 1, 1) - timedelta(days=1)).day)) if q < 4 else (date(number, 10, 1), date(number, 12, 31))
     return None
 
@@ -241,6 +276,13 @@ def resolve_financial_period_range(expression: str, now: datetime | None = None)
 def resolve_financial_period(question: str) -> str | None:
     """Return an explicit fiscal period expression; never invent a default period."""
     text = question or ""
+    match = _DATE_RANGE_RE.search(text)
+    if match:
+        start = _parse_date(match.group("start"))
+        end = _parse_date(match.group("end"))
+        if start is None or end is None or start > end:
+            return None
+        return f"{start.isoformat()}至{end.isoformat()}"
     match = _FINANCIAL_RANGE_RE.search(text)
     if match:
         return f"{match.group('start')}年至{match.group('end')}年"
@@ -251,6 +293,16 @@ def resolve_financial_period(question: str) -> str | None:
     if match:
         q = {"一": "1", "二": "2", "三": "3", "四": "4"}.get(match.group("quarter"), match.group("quarter"))
         return f"{match.group('year')}年第{q}季度"
+    # Preserve explicit half-year spans before the generic fiscal-year match.
+    # Use the existing canonical date-range contract for downstream checks.
+    match = re.search(
+        r"(?<!\d)(?P<year>\d{4})\s*年\s*(?P<half>上半年|下半年|半年度|半年报|中报)", text,
+    )
+    if match:
+        year = match.group("year")
+        if match.group("half") == "下半年":
+            return f"{year}-07-01至{year}-12-31"
+        return f"{year}-01-01至{year}-06-30"
     match = _YEAR_RE.search(text)
     if match:
         return f"{match.group('year')}年"
@@ -264,6 +316,10 @@ def resolve_market_window(question: str, now: datetime | None = None) -> MarketW
     question is about market data; financial periods remain a separate contract.
     """
     text = question or ""
+    # This resolver models observed market data, not forecast horizons. Never
+    # reinterpret an explicit future duration as a backward-looking window.
+    if "未来" in text:
+        return None
     financial_words = ("营收", "营业收入", "净利润", "净利", "财报", "年报", "半年报", "季报", "ROE", "毛利率", "现金流")
     market_words = ("股价", "股票", "个股", "行情", "走势", "大盘", "指数", "A股", "涨跌", "K线")
     if any(word.lower() in text.lower() for word in financial_words) and not any(word in text for word in market_words):
@@ -314,6 +370,10 @@ def resolve_market_window(question: str, now: datetime | None = None) -> MarketW
         return MarketWindow(f"近{count}{'季度' if unit == 'quarter' else '年' if unit == 'year' else '个月'}",
                             "explicit", _subtract_months(today, months), today, None)
 
+    # An explicit but invalid duration (e.g. zero days) is not vague recency.
+    if _MARKET_DURATION_RE.search(text):
+        return None
+
     fuzzy = next((term for term in _FUZZY_MARKET_HORIZONS if term in text), None)
     if fuzzy:
         if fuzzy in {"短期", "短线"}:
@@ -344,6 +404,7 @@ def select_market_bars(
     if period not in {"day", "week", "month"}:
         raise ValueError("period must be day, week, or month")
     valid: dict[date, Mapping[str, Any]] = {}
+    conflicting_dates: set[date] = set()
     invalid_seen = False
     for row in rows if isinstance(rows, (list, tuple)) else ():
         if not isinstance(row, Mapping):
@@ -357,6 +418,15 @@ def select_market_bars(
             continue
         if window.end_date is not None and day > window.end_date:
             continue
+        if day in conflicting_dates:
+            continue
+        if day in valid and valid[day] != row:
+            # No source precedence is available here. Never choose an arbitrary
+            # same-day observation, or let a later duplicate restore a conflict.
+            conflicting_dates.add(day)
+            del valid[day]
+            invalid_seen = True
+            continue
         valid.setdefault(day, dict(row))
     ordered_days = sorted(valid)
     if window.kind == "rolling_trading_days":
@@ -368,9 +438,12 @@ def select_market_bars(
     else:
         expected = window.trading_days if window.kind == "rolling_trading_days" else 5 if window.kind == "calendar_week" else None
         status = "complete" if (expected is None or len(bars) >= expected) and not invalid_seen else "partial"
-        if status == "complete" and window.kind == "explicit" and window.start_date and window.end_date:
+        if status == "complete" and window.end_date:
             tolerance = {"day": 7, "week": 14, "month": 45}[period]
             first_day, last_day = ordered_days[0], ordered_days[-1]
-            if (first_day - window.start_date).days > tolerance or (window.end_date - last_day).days > tolerance:
+            # A full sample count does not prove that a rolling window is current.
+            if (window.end_date - last_day).days > tolerance:
+                status = "partial"
+            if window.kind == "explicit" and window.start_date and (first_day - window.start_date).days > tolerance:
                 status = "partial"
     return WindowSelection(bars, window.label, dates, status)

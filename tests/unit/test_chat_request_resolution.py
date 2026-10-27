@@ -17,6 +17,272 @@ def _analysis(category, subject_kind="none", subject_name="", task_kind="none", 
     )
 
 
+def test_non_equity_subject_without_model_name_never_defaults_to_a_share():
+    for subject, kind in (("基金", "other"), ("债券", "other"), ("外汇", "other"),
+                          ("加密货币", "other"), ("比特币", "commodity"),
+                          ("半导体", "industry")):
+        question = f"分析{subject}近五交易日走势"
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", kind, "", "trend"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "general_web", subject
+        assert result.allowed_source_kinds == frozenset({"web_search"}), subject
+        assert "A股" not in result.effective_question, subject
+        assert subject in result.effective_question
+
+
+def test_explicit_subject_with_missing_model_identity_requires_clarification():
+    for subject in ("基金", "债券", "外汇", "半导体", "600001"):
+        result = resolve_chat_request(
+            f"分析{subject}近五交易日走势", ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "none", "", "trend"),
+        )
+        assert isinstance(result, Clarification), subject
+        assert result.missing_field == "subject", subject
+        assert "A股大盘" not in result.question, subject
+
+
+def test_explicit_financial_period_wins_over_conflicting_model_time():
+    cases = (
+        ("2025年", "2024年第三季度", "2025年"),
+        ("2025-01-01至2025-06-30", "2025年", "2025-01-01至2025-06-30"),
+        ("2025-1-1到2025-6-30", "2025年", "2025-01-01至2025-06-30"),
+        ("2025年第三季度", "近三年", "2025年第3季度"),
+        ("2025年半年报", "2025年", "2025-01-01至2025-06-30"),
+        ("2025年中报", "2025年", "2025-01-01至2025-06-30"),
+        ("2025年半年度报告", "2025年", "2025-01-01至2025-06-30"),
+        ("2025年上半年", "2025年", "2025-01-01至2025-06-30"),
+        ("2025年半年度", "2025年", "2025-01-01至2025-06-30"),
+        ("2025年下半年", "2025年", "2025-07-01至2025-12-31"),
+        ("近三年", "2020年至2022年", "近三年"),
+    )
+    for user_time, model_time, expected in cases:
+        result = resolve_chat_request(
+            f"分析600001的{user_time}营业收入", ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("financial_report", "equity", "合成公司", "report_trend",
+                               model_time, stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.financial_period == expected
+        assert result.market_window is None
+        assert result.allowed_source_kinds == frozenset({"retrieve"})
+
+
+def test_financial_period_model_hint_remains_compatible_without_explicit_period():
+    result = resolve_chat_request(
+        "分析600001营业收入变化", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("financial_report", "equity", "合成公司", "report_trend",
+                           "近三年", stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.financial_period == "近三年"
+
+
+def test_equity_price_performance_cannot_be_downgraded_to_snapshot():
+    for wording in ("累计涨跌", "股价表现", "区间涨跌", "股价变化"):
+        result = resolve_chat_request(
+            f"600001近五交易日的{wording}如何？", ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                               "今日", stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend", wording
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+        assert result.market_window.trading_days == 5
+        assert result.window_origin == "explicit"
+
+
+def test_explicit_daily_price_series_cannot_be_downgraded_to_snapshot():
+    for wording in ("每日收盘价", "逐日收盘价", "历史收盘价", "每日股价", "历史股价", "逐日的股价"):
+        result = resolve_chat_request(
+            f"查询600001近五交易日的{wording}", ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                               "今日", stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend", wording
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+        assert result.market_window.trading_days == 5
+        assert result.window_origin == "explicit"
+
+
+def test_latest_closing_price_remains_snapshot():
+    result = resolve_chat_request(
+        "查询600001最新收盘价", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                           stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_quote"
+    assert result.allowed_source_kinds == frozenset({"market_quote"})
+
+
+def test_simple_equity_snapshot_remains_quote():
+    result = resolve_chat_request(
+        "600001最新股价是多少？", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                           stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_quote"
+    assert result.allowed_source_kinds == frozenset({"market_quote"})
+
+
+def test_explicit_market_window_wins_over_conflicting_model_time():
+    from webapp.chat_time import resolve_market_window
+
+    cases = (
+        ("近20交易日", "今日"),
+        ("今日", "2026-09-01至2026-09-10"),
+        ("近五交易日", "近半年"),
+    )
+    for user_time, model_time in cases:
+        question = f"分析600001的股价走势，{user_time}"
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "trend",
+                               model_time, stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.market_window == resolve_market_window(question, NOW)
+        assert result.window_origin == "explicit"
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_unparseable_explicit_equity_window_never_defaults_or_uses_model_time():
+    for user_time in ("未来", "未来三个月", "未来20交易日", "未来半年", "2026-02-30", "2026-10-09至2026-10-01",
+                      "最近0交易日", "最近零天", "最近0个月"):
+        question = f"分析600001的股价走势，{user_time}"
+        for model_time in ("", question, user_time, "今日"):
+            result = resolve_chat_request(
+                question, ScopeRequest.auto(), None, NOW,
+                analysis=_analysis("market_analysis", "equity", "合成公司", "trend",
+                                   model_time, stock_code="600001"),
+            )
+            assert isinstance(result, Clarification), (user_time, model_time)
+            assert result.missing_field == "window"
+            assert result.market_window is None
+
+
+def test_unspecified_equity_window_ignores_model_time_suggestions():
+    for model_time in ("", "今日", "近五交易日", "未来"):
+        result = resolve_chat_request(
+            "分析600001的股价走势", ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "trend",
+                               model_time, stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.market_window.trading_days == 20
+        assert result.window_origin == "default"
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_explicit_equity_analysis_is_not_downgraded_to_model_quote():
+    for question in ("分析600001的行情", "看看600001的股价走势", "分析600001的价格"):
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                               "今日", stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend"
+        assert result.market_window.trading_days == 20
+        assert result.window_origin == "default"
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_daily_equity_price_requests_are_not_downgraded_to_snapshots():
+    from webapp.chat_time import resolve_market_window
+
+    for wording in ("每天的股价", "逐日价格", "每日的价格"):
+        question = f"查询600001近五交易日{wording}"
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                               "今日", stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend", wording
+        assert result.market_window == resolve_market_window(question, NOW)
+        assert result.window_origin == "explicit"
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_explicit_equity_price_analysis_preserves_user_window():
+    from webapp.chat_time import resolve_market_window
+
+    question = "分析600001近五交易日的价格"
+    result = resolve_chat_request(
+        question, ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                           "今日", stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_trend"
+    assert result.market_window == resolve_market_window(question, NOW)
+    assert result.window_origin == "explicit"
+    assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_explicit_equity_price_quote_stays_minimal():
+    result = resolve_chat_request(
+        "600001最新价格是多少", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                           stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_quote"
+    assert result.allowed_source_kinds == frozenset({"market_quote"})
+
+
+def test_explicit_equity_quote_stays_minimal():
+    result = resolve_chat_request(
+        "600001现价多少", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                           stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_quote"
+    assert result.allowed_source_kinds == frozenset({"market_quote"})
+
+
+def test_model_time_cannot_bypass_over_limit_user_market_window():
+    result = resolve_chat_request(
+        "分析600001近801交易日股价走势", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "trend", "今日",
+                           stock_code="600001"),
+    )
+    assert isinstance(result, Clarification)
+    assert result.missing_field == "window"
+    assert "安全查询上限" in result.message
+
+
+def test_versioned_event_task_preserves_web_only_route():
+    from webapp.chat_intent import parse_chat_intent_analysis
+
+    for subject_kind, subject_name, code, question in (
+        ("equity", "合成公司", "600001", "600001有哪些重要事件需要核实？"),
+        ("broad_market", "A股", "", "A股有哪些重要事件需要核实？"),
+        ("none", "", "", "有哪些市场事件需要核实？"),
+    ):
+        analysis = parse_chat_intent_analysis({
+            "version": 1, "category": "market_analysis",
+            "subject_kind": subject_kind, "subject_name": subject_name,
+            "stock_code": code, "task_kinds": ["event"],
+            "time_expression": "", "needs_clarification": False,
+            "clarification_question": "",
+        })
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW, analysis=analysis,
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "general_web"
+        assert result.allowed_source_kinds == frozenset({"web_search"})
+        assert result.context_only_followup is False
+
+
 def test_broad_market_attribution_preserves_web_evidence_route():
     cases = (
         ("今天A股指数显著上涨的原因是什么？", "broad_market", "A股"),
@@ -96,12 +362,55 @@ def test_explicit_market_subject_and_time_are_preserved_while_missing_time_defau
 
     assert isinstance(equity, ResolvedRequest)
     assert equity.route.intent == "market_trend"
-    assert equity.market_window.label == "今日"
-    assert "默认时间：今日" in equity.effective_question
+    assert equity.market_window.trading_days == 20
+    assert "默认时间：近20交易日" in equity.effective_question
     assert isinstance(broad_explicit_window, ResolvedRequest)
     assert broad_explicit_window.market_window.trading_days == 5
     assert broad_explicit_window.window_origin == "explicit"
     assert "默认时间：今日" not in broad_explicit_window.effective_question
+
+
+def test_synthetic_equity_trend_default_freezes_twenty_trading_days():
+    result = resolve_chat_request(
+        "分析合成甲公司走势", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成甲公司", "trend"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_trend"
+    assert result.market_window.trading_days == 20
+    assert result.market_window.label == "近20交易日"
+    assert result.window_origin == "default"
+    assert "默认时间：近20交易日" in result.effective_question
+    assert result.allowed_source_kinds == frozenset({"market_kline"})
+
+
+def test_synthetic_equity_explicit_windows_and_quote_do_not_inherit_trend_default():
+    for text, task, time, expected_days in (
+        ("合成甲公司今日走势", "trend", "今日", None),
+        ("合成甲公司近5交易日走势", "trend", "近5交易日", 5),
+        ("合成甲公司现价多少", "quote", "", None),
+    ):
+        result = resolve_chat_request(
+            text, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成甲公司", task, time),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.market_window.trading_days == expected_days
+        assert "近20交易日" not in result.effective_question
+        assert result.route.intent == ("market_quote" if task == "quote" else "market_trend")
+
+
+def test_report_quarter_does_not_suppress_default_equity_trend_window():
+    result = resolve_chat_request(
+        "分析600001股价走势及第三季度报告披露日期", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "trend", stock_code="600001"),
+    )
+
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_trend"
+    assert result.market_window.trading_days == 20
+    assert result.window_origin == "default"
+    assert result.allowed_source_kinds == frozenset({"market_kline"})
 
 
 def test_unparseable_market_time_still_requires_clarification():
@@ -198,6 +507,28 @@ def test_short_market_followup_retains_resolved_company_and_original_intent():
     assert result.market_window.label == "今日"
     assert "海尔智家 (600690)" in result.effective_question
     assert result.consumed_pending_version is None
+
+
+def test_quote_followup_horizon_requires_trend_sources():
+    from webapp.chat_followups import PreviousTurnContext
+
+    previous = PreviousTurnContext(
+        question="600001最新报价", answer="合成报价。", run_id="r-quote-horizon",
+        status="completed", source_mode="external_market", steps=("market_quote",),
+        companies=({"code": "600001", "name": "合成公司"},), facts=(), tools=(),
+    )
+    for question in ("7天", "近20交易日", "短期"):
+        result = resolve_chat_request(
+            question, ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("unclear", needs_clarification=True,
+                               clarification_question="请补充分析对象。"),
+            previous_context=previous,
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend"
+        assert result.market_window is not None
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+        assert "合成公司 (600001)" in result.effective_question
 
 
 def test_followup_window_keeps_a_previous_overseas_market():
@@ -341,7 +672,7 @@ def test_broad_market_request_does_not_require_a_company():
     assert recent.market_window.trading_days == 5
 
 
-def test_company_market_request_without_period_defaults_to_today():
+def test_company_market_request_without_period_defaults_to_twenty_trading_days():
     result = resolve_chat_request(
         "分析福耀玻璃股价走势", ScopeRequest.auto(), None, NOW,
         analysis=_analysis("market_analysis", "equity", "福耀玻璃", "trend"),
@@ -349,9 +680,9 @@ def test_company_market_request_without_period_defaults_to_today():
 
     assert isinstance(result, ResolvedRequest)
     assert result.route.intent == "market_trend"
-    assert result.market_window.label == "今日"
+    assert result.market_window.trading_days == 20
     assert result.window_origin == "default"
-    assert result.effective_question.endswith("默认时间：今日）")
+    assert result.effective_question.endswith("默认时间：近20交易日）")
 
 
 def test_company_recent_market_request_defaults_to_five_trading_days():
@@ -404,6 +735,46 @@ def test_window_reply_consumes_only_a_matching_pending_market_slot():
     assert "福耀玻璃股价走势" in result.effective_question
     assert "近五交易日" in result.effective_question
     assert result.consumed_pending_version == "pending-v1"
+
+
+def test_financial_window_reply_restores_pending_period_without_market_sources():
+    pending = {
+        "version": "pending-financial-v1", "created_at": NOW.isoformat(),
+        "missing_field": "window", "intent": "financial_trend", "company_code": "600001",
+        "market_window": None, "financial_period": None,
+        "question": "分析600001营业收入变化",
+    }
+    for reply, expected in (("近三年", "近三年"), ("2025年第三季度", "2025年第3季度")):
+        result = resolve_chat_request(
+            reply, ScopeRequest.auto(), pending, NOW,
+            analysis=_analysis("unclear", needs_clarification=True,
+                               clarification_question="请说明分析对象。"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "financial_trend"
+        assert result.financial_period == expected
+        assert result.market_window is None
+        assert result.allowed_source_kinds == frozenset({"retrieve"})
+        assert result.consumed_pending_version == "pending-financial-v1"
+        assert result.effective_question == f"分析600001营业收入变化 {reply}"
+
+
+def test_financial_subject_reply_preserves_frozen_fiscal_period():
+    pending = {
+        "version": "pending-financial-v2", "created_at": NOW.isoformat(),
+        "missing_field": "subject", "intent": "financial_trend", "company_code": None,
+        "market_window": None, "financial_period": "近三年",
+        "question": "近三年营业收入变化",
+    }
+    result = resolve_chat_request(
+        "600001", ScopeRequest.auto(), pending, NOW,
+        analysis=_analysis("financial_report", "equity", "合成公司", "report_trend",
+                           "2025年", stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.financial_period == "近三年"
+    assert result.market_window is None
+    assert result.allowed_source_kinds == frozenset({"retrieve"})
 
 
 def test_subject_reply_keeps_the_frozen_market_window():

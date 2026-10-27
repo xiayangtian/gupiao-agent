@@ -405,6 +405,158 @@ def test_market_task_requires_matching_dated_bars_and_never_trusts_empty_verific
     assert market_task_status("market_trend", scope, window, [], "passed") == "failed"
 
 
+@pytest.mark.parametrize("window_kind", ["explicit", "calendar_week", "rolling_trading_days"])
+@pytest.mark.parametrize("sample_days, expected", [((5,), "partial"), ((5, 5), "partial"), ((5, 6), "completed")])
+def test_market_trend_requires_two_distinct_dates_even_when_source_succeeds(window_kind, sample_days, expected):
+    from datetime import date
+
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow(
+        "synthetic interval", window_kind,
+        None if window_kind == "rolling_trading_days" else date(2026, 10, 5),
+        date(2026, 10, 9), 1 if window_kind == "rolling_trading_days" else None,
+    )
+    source = SourceResult(
+        "synthetic-kline", "fixture", "kline", "market", "success",
+        as_of="2026-10-09",
+        payload=tuple({"symbol": "600001", "date": f"2026-10-{day:02d}", "close": 10 + day}
+                      for day in sample_days),
+    )
+    assert market_task_status(
+        "market_trend", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == expected
+
+
+@pytest.mark.parametrize("window_kind", ["explicit", "rolling_trading_days"])
+@pytest.mark.parametrize("padding", ["duplicates", "other_company", "partial_source"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_market_trend_complete_source_is_not_masked_by_more_raw_rows(window_kind, padding, reverse):
+    from datetime import date
+
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    scope = Scope.company_only("600001", "合成公司")
+    window = MarketWindow(
+        "synthetic interval", window_kind,
+        None if window_kind == "rolling_trading_days" else date(2026, 10, 5),
+        date(2026, 10, 9), 2 if window_kind == "rolling_trading_days" else None,
+    )
+    rows = tuple({"symbol": "600001", "date": f"2026-10-0{day}", "close": 10 + day}
+                 for day in (5, 6))
+    complete = SourceResult("complete", "fixture", "kline", "market", "success", payload=rows)
+    if padding == "duplicates":
+        extra_rows = (rows[0],) * 3
+    elif padding == "other_company":
+        extra_rows = (rows[0],) + tuple({**rows[1], "symbol": "600002"} for _ in range(2))
+    else:
+        extra_rows = rows + (rows[0],)
+    weaker = SourceResult(
+        "weaker", "fixture", "kline", "market",
+        "partial" if padding == "partial_source" else "success", payload=extra_rows,
+    )
+    sources = [weaker, complete] if reverse else [complete, weaker]
+    assert market_task_status("market_trend", scope, window, [weaker], "passed") == "partial"
+    assert market_task_status("market_trend", scope, window, sources, "passed") == "completed"
+    assert market_task_status("market_trend", scope, window, sources, "failed") != "completed"
+
+
+@pytest.mark.parametrize("close, expected", [
+    (None, "partial"), ("", "partial"), ("invalid", "partial"), (True, "partial"),
+    (float("nan"), "partial"), (float("inf"), "partial"),
+    (0, "partial"), (-1, "partial"), ("0", "partial"), ("-1.5", "partial"),
+    (11, "completed"), (11.5, "completed"), ("11.5", "completed"),
+])
+@pytest.mark.parametrize("window_kind", ["explicit", "rolling_trading_days"])
+def test_market_trend_counts_only_dates_with_usable_close(close, expected, window_kind):
+    from datetime import date
+
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow(
+        "synthetic interval", window_kind,
+        None if window_kind == "rolling_trading_days" else date(2026, 10, 5),
+        date(2026, 10, 9), 2 if window_kind == "rolling_trading_days" else None,
+    )
+    source = SourceResult(
+        "synthetic-close", "fixture", "kline", "market", "success",
+        as_of="2026-10-09", payload=(
+            {"symbol": "600001", "date": "2026-10-08", "close": 10},
+            {"symbol": "600001", "date": "2026-10-09", "close": close},
+        ),
+    )
+    assert market_task_status(
+        "market_trend", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == expected
+
+
+@pytest.mark.parametrize("window_kind", ["explicit", "rolling_trading_days"])
+@pytest.mark.parametrize("date_field", [None, "date", "trade_date", "as_of", "time"])
+def test_market_trend_requires_row_dates_not_source_as_of(window_kind, date_field):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow(
+        "synthetic interval", window_kind,
+        None if window_kind == "rolling_trading_days" else date(2026, 10, 8),
+        date(2026, 10, 9), 2 if window_kind == "rolling_trading_days" else None,
+    )
+    second_row = {"symbol": "600001", "close": 11}
+    if date_field is not None:
+        second_row[date_field] = "2026-10-09"
+    source = SourceResult(
+        "synthetic-undated", "fixture", "kline", "market", "success",
+        as_of="2026-10-09", payload=(
+            {"symbol": "600001", "date": "2026-10-08", "close": 10},
+            second_row,
+        ),
+    )
+    assert market_task_status(
+        "market_trend", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == ("partial" if date_field is None else "completed")
+
+
+@pytest.mark.parametrize("window_kind", ["explicit", "rolling_trading_days"])
+@pytest.mark.parametrize("duplicate_close, expected", [(11, "completed"), ("11.0", "completed"), (12, "partial")])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_market_trend_does_not_count_conflicting_same_day_closes(window_kind, duplicate_close, expected, reverse):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow(
+        "synthetic interval", window_kind,
+        None if window_kind == "rolling_trading_days" else date(2026, 10, 8),
+        date(2026, 10, 9), 2 if window_kind == "rolling_trading_days" else None,
+    )
+    rows = (
+        {"symbol": "600001", "date": "2026-10-08", "close": 10},
+        {"symbol": "600001", "date": "2026-10-09", "close": 11},
+        {"symbol": "600001", "date": "2026-10-09", "close": duplicate_close},
+    )
+    source = SourceResult(
+        "synthetic-conflict", "fixture", "kline", "market", "success",
+        payload=tuple(reversed(rows)) if reverse else rows,
+    )
+    assert market_task_status(
+        "market_trend", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == expected
+
+
 def test_market_quote_requires_matching_company_and_timestamp():
     from datetime import date
 
@@ -428,6 +580,64 @@ def test_market_quote_requires_matching_company_and_timestamp():
     assert market_task_status("market_quote", scope, window, [foreign], "passed") == "failed"
 
 
+@pytest.mark.parametrize("price", [None, True, False, 0, -1, float("nan"), float("inf"), "10", "unavailable"])
+def test_market_quote_without_usable_price_cannot_complete(price):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    source = SourceResult("q-invalid", "tencent", "quote", "market", "success",
+        as_of="2026-10-09", payload=({"symbol": "600001", "time": "2026-10-09", "price": price},))
+    assert market_task_status(
+        "market_quote", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == "partial"
+
+
+@pytest.mark.parametrize("price", [10, 10.25])
+@pytest.mark.parametrize("source_status,verification,expected", [
+    ("success", "passed", "completed"),
+    ("partial", "passed", "partial"),
+    ("success", "blocked", "partial"),
+])
+def test_market_quote_valid_price_preserves_source_and_verification_gates(price, source_status, verification, expected):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    source = SourceResult("q-valid", "tencent", "quote", "market", source_status,
+        as_of="2026-10-09", payload=({"symbol": "600001", "time": "2026-10-09", "price": price},))
+    assert market_task_status(
+        "market_quote", Scope.company_only("600001", "合成公司"), window, [source], verification,
+    ) == expected
+
+
+@pytest.mark.parametrize("other_row", [
+    {"symbol": "600002", "time": "2026-10-09", "price": 10},
+    {"symbol": "600001", "time": "2026-10-08", "price": 10},
+])
+def test_market_quote_price_must_belong_to_matching_company_and_date(other_row):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    source = SourceResult("q-mixed", "tencent", "quote", "market", "success",
+        as_of="2026-10-09", payload=(
+            {"symbol": "600001", "time": "2026-10-09"}, other_row,
+        ))
+    assert market_task_status(
+        "market_quote", Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) == "partial"
+
+
 def test_market_overview_is_advertised_only_for_matching_today_or_five_trading_day_windows():
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -439,6 +649,96 @@ def test_market_overview_is_advertised_only_for_matching_today_or_five_trading_d
     assert market_overview_window_compatible(resolve_market_window("A股近5个交易日整体表现", now))
     for query in ("大盘半年内主要指数走势", "A股近一年走势", "大盘过去18个月表现", "A股长期走势", "大盘过去5年走势"):
         assert not market_overview_window_compatible(resolve_market_window(query, now))
+
+
+@pytest.mark.parametrize("close, expected", [
+    (None, "partial"), ("", "partial"), ("invalid", "partial"),
+    (True, "partial"), (False, "partial"),
+    (float("nan"), "partial"), (float("inf"), "partial"),
+    (0, "partial"), (-1, "partial"), ("0", "partial"), ("-1.5", "partial"),
+    (11, "completed"), (11.5, "completed"), ("11.5", "completed"),
+])
+@pytest.mark.parametrize("operation", ["kline", "a_share_index_kline"])
+def test_market_recap_requires_usable_close_for_each_index(close, expected, operation):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceCoverage, SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    symbols = ("sh000001", "sz399001", "sz399006", "sh000688")
+    indices = [SourceResult(
+        f"synthetic-index-{i}", "fixture", operation, "market", "success",
+        payload=({"symbol": symbol, "date": "2026-10-09", "close": close if i == 0 else 10},),
+    ) for i, symbol in enumerate(symbols)]
+    snapshot = SourceResult(
+        "synthetic-snapshot", "akshare", "a_share_market_snapshot", "market", "success",
+        payload=({"trade_date": "2026-10-09"},),
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-09"),
+    )
+    assert market_task_status(
+        "market_recap", Scope.whole_corpus(), window, [*indices, snapshot], "passed",
+    ) == expected
+
+
+@pytest.mark.parametrize("operation", ["kline", "a_share_index_kline"])
+@pytest.mark.parametrize("date_field", [None, "date", "trade_date", "as_of", "time"])
+def test_daily_recap_requires_index_row_dates_not_response_time(operation, date_field):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceCoverage, SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    indices = []
+    for i, symbol in enumerate(("sh000001", "sz399001", "sz399006", "sh000688")):
+        row = {"symbol": symbol, "close": 100}
+        if i or date_field is not None:
+            row["date" if i else date_field] = "2026-10-09"
+        indices.append(SourceResult(
+            f"dated-index-{i}", "fixture", operation, "market", "success",
+            as_of="2026-10-09", payload=(row,),
+        ))
+    snapshot = SourceResult(
+        "dated-snapshot", "akshare", "a_share_market_snapshot", "market", "success",
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-09"),
+    )
+    assert market_task_status(
+        "market_recap", Scope.whole_corpus(), window, [*indices, snapshot], "passed",
+    ) == ("partial" if date_field is None else "completed")
+
+
+@pytest.mark.parametrize("operation", ["kline", "a_share_index_kline"])
+@pytest.mark.parametrize("alias", ["code", "stock_code", "ticker"])
+@pytest.mark.parametrize("value,expected", [
+    ("600001", "partial"), ("sz000001", "partial"),
+    ("000001", "completed"), ("SH000001", "completed"),
+])
+def test_daily_recap_requires_consistent_index_identifiers(operation, alias, value, expected):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceCoverage, SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    indices = []
+    for i, symbol in enumerate(("sh000001", "sz399001", "sz399006", "sh000688")):
+        row = {"symbol": symbol, "date": "2026-10-09", "close": 100}
+        if i == 0:
+            row[alias] = value
+        indices.append(SourceResult(
+            f"alias-index-{i}", "fixture", operation, "market", "success", payload=(row,),
+        ))
+    snapshot = SourceResult(
+        "alias-snapshot", "akshare", "a_share_market_snapshot", "market", "success",
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-09"),
+    )
+    assert market_task_status(
+        "market_recap", Scope.whole_corpus(), window, [*indices, snapshot], "passed",
+    ) == expected
 
 
 def test_daily_market_recap_requires_four_matching_indices_and_full_market_snapshot():
@@ -496,6 +796,43 @@ def test_daily_recap_accepts_akshare_index_facts_with_previous_bar_for_compariso
     )
 
     assert market_task_status("market_recap", Scope.whole_corpus(), window, indices + [snapshot], "passed") == "completed"
+
+
+@pytest.mark.parametrize("intent,operation", [("market_quote", "quote"), ("market_trend", "kline")])
+@pytest.mark.parametrize("identifiers", [
+    {"symbol": "sh600002", "code": "600001"},
+    {"symbol": "sh600001", "code": "600002"},
+    {"symbol": "sh600001", "stock_code": "600002"},
+    {"symbol": "sh600001", "ticker": "600002"},
+    {"code": "600001", "stock_code": "600002"},
+    {"stock_code": "600001", "ticker": "600002"},
+])
+def test_market_task_rejects_conflicting_row_identifiers(intent, operation, identifiers):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow("合成区间", "explicit", date(2026, 10, 8), date(2026, 10, 9), None)
+    source = SourceResult("conflicting-subject", "tencent", operation, "market", "success",
+        as_of="2026-10-09", payload=tuple(
+            dict(identifiers, date=day, price=10, close=10)
+            for day in ("2026-10-08", "2026-10-09")
+        ))
+    assert market_task_status(
+        intent, Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) != "completed"
+
+
+@pytest.mark.parametrize("identifiers", [
+    {"symbol": "sh600001", "code": "600001", "stock_code": "600001", "ticker": "SH600001"},
+    {"code": "600001"}, {"stock_code": "600001"}, {"ticker": "sh600001"},
+])
+def test_company_symbol_matching_keeps_consistent_aliases(identifiers):
+    from webapp.chat_execution import _company_symbol_matches
+
+    assert _company_symbol_matches(identifiers, "600001")
 
 
 def test_source_coverage_is_projected_into_bounded_tool_artifact_summary():

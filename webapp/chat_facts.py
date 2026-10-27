@@ -118,7 +118,7 @@ class FactNormalizer:
         if not evidence_ids:
             return ()
         unit_pattern = r"(亿元|万元|元/股|百分点|百分比|%|％|倍|股|元)"
-        number_pattern = re.compile(rf"(?<![\d.])(-?(?:\d{{1,3}}(?:,\d{{3}})+|\d+)(?:\.\d+)?)\s*{unit_pattern}")
+        number_pattern = re.compile(rf"(?<![\d.])([-−－]?(?:\d{{1,3}}(?:,\d{{3}})+|\d+)(?:\.\d+)?)\s*{unit_pattern}")
         metric_aliases = {
             "revenue": ("营业收入", "营收"),
             "net_profit": ("归母净利润", "净利润"),
@@ -146,7 +146,7 @@ class FactNormalizer:
             unit = match.group(2)
             if unit in {"%", "％", "百分比"} and any(word in clause for word in ("同比", "环比", "增长率", "增幅")):
                 metric += "_growth"
-            value = float(match.group(1).replace(",", ""))
+            value = float(match.group(1).replace(",", "").replace("−", "-").replace("－", "-"))
             entity_scope = "parent" if any(word in clause for word in ("归母", "母公司")) else ("consolidated" if "合并" in clause else "unknown")
             raw = {
                 "metric": metric, "value": value, "unit": unit, "period": period,

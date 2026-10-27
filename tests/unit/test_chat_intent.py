@@ -69,6 +69,68 @@ def test_parse_preserves_market_entities_for_lowercase_a_share_gold_and_us_marke
         assert result.subject_name == subject_name
 
 
+@pytest.mark.parametrize("tasks", [
+    ["trend", "report_disclosure"],
+    ["financials", "valuation"],
+])
+def test_parse_versioned_compound_tasks_preserves_primary(tasks):
+    raw = {**BASE, "version": 1, "task_kinds": tasks}
+    raw.pop("task_kind")
+    result = parse_chat_intent_analysis(raw)
+    assert result.task_kinds == tuple(tasks)
+    assert result.task_kind == tasks[0]
+    assert parse_chat_intent_analysis({**raw, "task_kind": tasks[0]}) == result
+
+
+def test_analyzer_accepts_extended_synthetic_response_without_authorizing_sources():
+    payload = {**BASE, "version": 1, "task_kinds": ["trend", "report_disclosure"]}
+    payload.pop("task_kind")
+    result = ChatIntentAnalyzer(lambda *_: json.dumps(payload)).analyze(
+        "分析个股走势和第三季度报告披露日期"
+    )
+    assert result.task_kinds == ("trend", "report_disclosure")
+    assert result.task_kind == "trend"
+
+
+def test_parse_legacy_task_exposes_singleton_without_changing_primary():
+    result = parse_chat_intent_analysis(BASE)
+    assert result.task_kind == "recap"
+    assert result.task_kinds == ("recap",)
+
+
+@pytest.mark.parametrize("changes", [
+    {"version": True}, {"version": 2}, {"version": "1"},
+    {"task_kinds": []}, {"task_kinds": "trend"},
+    {"task_kinds": ["trend", "trend"]},
+    {"task_kinds": ["trend", "unknown"]},
+    {"task_kinds": ["trend", None]},
+    {"task_kinds": ["trend", {}]},
+    {"task_kind": "quote"}, {"reasoning": "synthetic filler"},
+])
+def test_parse_rejects_invalid_extended_task_contract(changes):
+    raw = {**BASE, "version": 1, "task_kinds": ["trend", "report_disclosure"]}
+    raw.pop("task_kind")
+    with pytest.raises(ValueError):
+        parse_chat_intent_analysis({**raw, **changes})
+
+
+@pytest.mark.parametrize("missing", ["version", "task_kinds", "subject_kind"])
+def test_extended_contract_missing_required_fields_fails_closed(missing):
+    raw = {**BASE, "version": 1, "task_kinds": ["trend", "report_disclosure"]}
+    raw.pop("task_kind")
+    raw.pop(missing)
+    with pytest.raises(ValueError):
+        parse_chat_intent_analysis(raw)
+
+
+def test_nonfinancial_extended_contract_cannot_hide_secondary_financial_task():
+    raw = {**BASE, "category": "non_financial", "subject_kind": "none",
+           "version": 1, "task_kinds": ["trend", "valuation"]}
+    raw.pop("task_kind")
+    with pytest.raises(ValueError):
+        parse_chat_intent_analysis(raw)
+
+
 def test_parse_requires_six_digit_code_or_empty_string():
     for code in ("000001", "600900", ""):
         result = parse_chat_intent_analysis({**BASE, "stock_code": code})

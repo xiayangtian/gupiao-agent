@@ -1,8 +1,48 @@
 {
   "schema_version": 2,
-  "suite_id": "chat-runtime-offline-v3",
+  "suite_id": "chat-runtime-offline-v6",
   "corpus_version": "chat-eval-fixture-v3",
   "cases": [
+    {
+      "id": "market-quote-only",
+      "category": "market",
+      "turns": ["600519 现在股价多少？"],
+      "scope": {
+        "mode": "external_market",
+        "companies": ["600519"],
+        "market_window": "2026-10-08"
+      },
+      "expected_intent": "market_quote",
+      "expected_status": "completed",
+      "expected_depth": "direct",
+      "allowed_sources": ["market"],
+      "expected_claims": [{
+        "subject": "600519 股价",
+        "period": "2026-10-08",
+        "period_kind": "point_in_time",
+        "unit": "元/股",
+        "relation": "equals",
+        "value": 10.5,
+        "evidence_id": "source-1:600519:2026-10-08:price"
+      }],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [{
+          "type": "done",
+          "answer": "据行情来源（外部参考），600519 最新股价为 10.5 元/股。",
+          "model": "fixed-offline"
+        }],
+        "market": [{
+          "symbol": "600519",
+          "time": "2026-10-08T15:00:00+08:00",
+          "price": 10.5
+        }]
+      },
+      "max_calls": {"model": 4, "market": 1},
+      "difficulty_level": 1,
+      "evaluation_role": "health"
+    },
     {
       "id": "report-number-after-300",
       "category": "report",
@@ -77,7 +117,7 @@
         "market_window": "2026-10-08"
       },
       "expected_intent": "market_trend",
-      "expected_status": "completed",
+      "expected_status": "partial",
       "allowed_sources": [
         "market", "web"
       ],
@@ -115,7 +155,7 @@
         "web": 1
       },
       "difficulty_level": 1,
-      "evaluation_role": "health"
+      "evaluation_role": "negative_probe"
     },
     {
       "id": "market-recap-window",
@@ -813,7 +853,7 @@
       "turns": ["分析600519 2026-10-08股价走势"],
       "scope": {"mode": "external_market", "companies": ["600519"], "market_window": "2026-10-08"},
       "expected_intent": "market_trend",
-      "expected_status": "completed",
+      "expected_status": "partial",
       "expected_depth": "analytical",
       "allowed_sources": ["market", "web"],
       "expected_claims": [{

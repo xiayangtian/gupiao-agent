@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from math import isfinite
 from typing import Mapping, Sequence
 
 from webapp.chat_evidence import EvidenceNormalizer
@@ -95,8 +96,9 @@ def _source_rows(source: SourceResult) -> tuple[Mapping[str, object], ...]:
     return ()
 
 
-def _source_date(source: SourceResult, row: Mapping[str, object] | None = None) -> date | None:
-    raw = source.as_of or ""
+def _source_date(source: SourceResult, row: Mapping[str, object] | None = None, *,
+                 allow_source_fallback: bool = True) -> date | None:
+    raw = (source.as_of or "") if allow_source_fallback else ""
     if row is not None:
         raw = str(row.get("date") or row.get("trade_date") or row.get("as_of") or row.get("time") or raw)
     try:
@@ -134,9 +136,13 @@ def _row_symbol(row: Mapping[str, object]) -> str:
 
 def _company_symbol_matches(row: Mapping[str, object], company_code: str) -> bool:
     expected = company_code.strip().lower()
-    return any(
+    # Every supplied alias must agree: a matching secondary code cannot
+    # rescue a row whose primary symbol (or another alias) is another company.
+    candidates = tuple(str(row[key]).strip().lower()
+                       for key in ("symbol", "code", "stock_code", "ticker") if row.get(key))
+    return bool(candidates) and all(
         candidate == expected or candidate.removeprefix("sh").removeprefix("sz").removeprefix("bj") == expected
-        for candidate in (_row_symbol(row), str(row.get("code") or "").strip().lower())
+        for candidate in candidates
     )
 
 
@@ -172,11 +178,38 @@ def _matching_index_sources(
             continue
         for row in _source_rows(source):
             symbol = _row_symbol(row)
-            if symbol in expected and _date_in_window(_source_date(source, row), window):
+            # A response timestamp cannot date an otherwise undated index bar.
+            # All supplied aliases must identify this index, including exchange.
+            aliases_match = all(
+                str(row[key]).strip().lower() in {symbol, symbol[2:]}
+                for key in ("symbol", "code", "stock_code", "ticker") if row.get(key)
+            )
+            if (symbol in expected and aliases_match and _date_in_window(
+                    _source_date(source, row, allow_source_fallback=False), window)
+                    and _has_usable_close(row)):
                 existing = matches.get(symbol)
                 if existing is None or (existing.status != "success" and source.status == "success"):
                     matches[symbol] = source
     return matches
+
+
+def _has_usable_close(row: Mapping[str, object]) -> bool:
+    value = row.get("close")
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return False
+    try:
+        price = float(value)
+        return isfinite(price) and price > 0
+    except (ValueError, OverflowError):
+        return False
+
+
+def _has_usable_quote_price(row: Mapping[str, object]) -> bool:
+    # Match the normalized quote Fact contract; identifiers/timestamps alone
+    # cannot establish a quote, nor can booleans or provider sentinel values.
+    value = row.get("price")
+    return (not isinstance(value, bool) and isinstance(value, (int, float))
+            and isfinite(value) and value > 0)
 
 
 def market_task_status(
@@ -192,26 +225,48 @@ def market_task_status(
                     if source.operation in {"quote", "get_quote", "get_realtime_quote", "get_realtime_data"}
                     and _source_matches_company(source, scope.companies[0].code, window)]
         if matching:
-            evidence_status = "completed" if any(item.status == "success" for item in matching) else "partial"
+            evidence_status = "partial"
+            if any(source.status == "success" and any(
+                _company_symbol_matches(row, scope.companies[0].code)
+                and _date_in_window(_source_date(source, row), window)
+                and _has_usable_quote_price(row)
+                for row in _source_rows(source)
+            ) for source in matching):
+                evidence_status = "completed"
     elif intent == "market_trend":
         if not scope.companies:
             return "failed"
         code = scope.companies[0].code
         matching = [source for source in sources
                     if source.operation == "kline" and _source_matches_company(source, code, window)]
-        if matching:
-            source = max(matching, key=lambda item: len(_source_rows(item)))
+        # Assess each source independently: raw row count may include duplicates
+        # or other companies and must not hide an already sufficient source.
+        for source in matching:
+            # Source as_of describes the response, not an undated bar's sample day.
             rows = tuple(row for row in _source_rows(source)
-                         if _company_symbol_matches(row, code) and _date_in_window(_source_date(source, row), window))
-            dated = {_source_date(source, row) for row in rows}
-            dated.discard(None)
-            if window and window.kind == "rolling_trading_days":
+                         if _company_symbol_matches(row, code)
+                         and _date_in_window(_source_date(source, row, allow_source_fallback=False), window)
+                         and _has_usable_close(row))
+            closes_by_day: dict[date, set[float]] = {}
+            for row in rows:
+                day = _source_date(source, row, allow_source_fallback=False)
+                if day is not None:
+                    closes_by_day.setdefault(day, set()).add(float(row["close"]))
+            # Duplicate samples are harmless only when their prices agree.
+            # An ambiguous day's close cannot establish a trend observation.
+            dated = {day for day, closes in closes_by_day.items() if len(closes) == 1}
+            # A successful source (or duplicate rows) cannot turn one date into a trend.
+            if len(dated) < 2:
+                evidence_status = "partial"
+            elif window and window.kind == "rolling_trading_days":
                 evidence_status = (
                     "completed" if len(dated) >= (window.trading_days or 5) and source.status == "success"
                     else "partial"
                 )
             else:
                 evidence_status = "completed" if source.status == "success" and dated else "partial"
+            if evidence_status == "completed":
+                break
     elif intent == "market_recap":
         if window is None:
             return "failed"

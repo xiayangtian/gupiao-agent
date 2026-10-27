@@ -54,7 +54,7 @@ _MARKET_UNITS: dict[str, frozenset[str]] = {
     "market_volume_ratio_coverage": frozenset({"百分比", "%", "％"}),
 }
 _METRIC_FIELD_ALIASES: dict[str, frozenset[str]] = {
-    "price": frozenset({"price", "last_price", "latest_price", "current_price"}),
+    "price": frozenset({"price", "last_price", "latest_price", "current_price", "close"}),
     "previous_close": frozenset({"pre_close", "prev_close", "previous_close"}),
     "price_change": frozenset({"change", "price_change", "change_amount"}),
     "price_change_pct": frozenset({"change_pct", "price_change_pct", "change_percent"}),
@@ -63,8 +63,9 @@ _METRIC_FIELD_ALIASES: dict[str, frozenset[str]] = {
     "index_close_pct_change": frozenset({"close_pct_change", "index_close_pct_change"}),
     "turnover": frozenset({"turnover", "amount", "成交额"}),
     "volume": frozenset({"volume", "成交量"}),
-    "limit_up_count": frozenset({"limit_up_count", "advancing_count", "涨停家数"}),
-    "limit_down_count": frozenset({"limit_down_count", "declining_count", "跌停家数"}),
+    # Ordinary advancers/decliners are not securities at their daily price limit.
+    "limit_up_count": frozenset({"limit_up_count", "涨停家数"}),
+    "limit_down_count": frozenset({"limit_down_count", "跌停家数"}),
 }
 
 
@@ -214,6 +215,21 @@ def _resolve_pointer(payload: Any, pointer: str) -> Any:
     return value
 
 
+def _anchor_shares_rows(payload: Any, value_pointer: str, anchor_pointer: str) -> bool:
+    """An anchor may be global, but cannot select a different array record."""
+    value_parts = _validate_pointer_text(value_pointer)
+    anchor_parts = _validate_pointer_text(anchor_pointer)
+    node = payload
+    for index, part in enumerate(anchor_parts):
+        if isinstance(node, (list, tuple)):
+            if anchor_parts[:index + 1] != value_parts[:index + 1]:
+                return False
+            node = node[int(part)]
+        else:
+            node = node[part]
+    return True
+
+
 def _normalized_code(value: Any) -> str:
     text = str(value).strip().upper()
     if len(text) >= 2 and text[:2] in {"SH", "SZ", "BJ"}:
@@ -320,6 +336,25 @@ def _validate_source_claim(
         return None, "source_value_mismatch"
     if not _semantic_anchor(claim.metric, claim.value_pointer):
         return None, "ambiguous_metric_semantics"
+    # Tencent's five-level order book reuses price/volume field names for
+    # resting orders, not the last trade price or aggregate traded volume.
+    if (source.provider == "tencent" and source.operation == "quote"
+            and "bid_ask" in _validate_pointer_text(claim.value_pointer)[:-1]):
+        return None, "ambiguous_metric_semantics"
+    # Tencent quote/K-line volume is returned in lots (手), not shares.
+    # Matching the raw number does not authorize relabeling its native unit.
+    if (source.provider == "tencent" and source.operation in {"quote", "kline"}
+            and claim.metric == "volume" and claim.unit != "手"):
+        return None, "market_unit_mismatch"
+
+    # Request metadata or a global anchor cannot override an explicit row identity.
+    parent_pointer = claim.value_pointer.rsplit("/", 1)[0]
+    row = _resolve_pointer(source.payload, parent_pointer) if parent_pointer else source.payload
+    if isinstance(row, Mapping):
+        for key in ("symbol", "code"):
+            identity = row.get(key)
+            if identity not in (None, "") and _normalized_code(identity) != _normalized_code(claim.company_code):
+                return None, "market_identity_mismatch"
 
     requested_symbol = source.request_context.get("symbol") or source.request_context.get("code")
     if requested_symbol and _normalized_code(requested_symbol) != _normalized_code(claim.company_code):
@@ -329,16 +364,28 @@ def _validate_source_claim(
             identity = _resolve_pointer(source.payload, claim.identity_pointer)
         except ValueError:
             return None, "market_identity_mismatch"
-        if _normalized_code(identity) != _normalized_code(claim.company_code):
+        if (not _anchor_shares_rows(source.payload, claim.value_pointer, claim.identity_pointer)
+                or _normalized_code(identity) != _normalized_code(claim.company_code)):
             return None, "market_identity_mismatch"
     elif not requested_symbol:
         return None, "market_identity_mismatch"
+
+    # Retrieval/global timestamps must not relabel an explicitly dated quote row.
+    # Historical rows may legitimately predate source.as_of when anchored locally.
+    if isinstance(row, Mapping):
+        for key in ("time", "date"):
+            if row.get(key) not in (None, ""):
+                row_day = _date_from(row[key])
+                if row_day is None or claim.period != row_day.isoformat():
+                    return None, "market_time_mismatch"
 
     observed_time = source.as_of
     if claim.time_pointer:
         try:
             observed_time = str(_resolve_pointer(source.payload, claim.time_pointer))
         except ValueError:
+            return None, "market_time_mismatch"
+        if not _anchor_shares_rows(source.payload, claim.value_pointer, claim.time_pointer):
             return None, "market_time_mismatch"
     observed_day = _date_from(observed_time)
     if observed_day is None or claim.period != observed_day.isoformat() or not _window_allows(window, observed_day):
@@ -378,6 +425,10 @@ def validate_market_answer_claims(
                     or fact.entity_scope != claim.entity_scope or fact.company_code != claim.company_code
                     or not _scope_allows(scope, fact.company_code)):
                 rejected.append("unresolved_source_reference")
+                continue
+            observed_day = _date_from(fact.period)
+            if observed_day is None or not _window_allows(window, observed_day):
+                rejected.append("market_time_mismatch")
                 continue
             if fact.source_type == "derived":
                 inputs = [facts_by_id.get(item) for item in fact.derived_from_ids]

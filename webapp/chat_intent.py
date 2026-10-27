@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping
 
+from webapp.chat_analysis_coverage import AnalysisTaskKind
+
 ChatIntentCategory = Literal[
     "market_analysis",
     "financial_report",
@@ -67,10 +69,16 @@ class ChatIntentAnalysis:
     subject_kind: ChatSubjectKind
     subject_name: str
     stock_code: str
-    task_kind: ChatTaskKind
+    task_kind: ChatTaskKind | AnalysisTaskKind
     time_expression: str
     needs_clarification: bool
     clarification_question: str
+    task_kinds: tuple[ChatTaskKind | AnalysisTaskKind, ...] = ()
+
+    def __post_init__(self) -> None:
+        # Keep existing direct single-task constructors compatible.
+        if not self.task_kinds:
+            object.__setattr__(self, "task_kinds", (self.task_kind,))
 
 
 def _required_string(raw: Mapping[str, Any], key: str) -> str:
@@ -87,20 +95,40 @@ def parse_chat_intent_analysis(raw: Mapping[str, Any]) -> ChatIntentAnalysis:
     if not isinstance(raw, Mapping):
         raise ValueError("chat intent analysis must be an object")
     keys = frozenset(raw.keys())
-    if keys != _REQUIRED_KEYS:
-        missing = _REQUIRED_KEYS - keys
-        extra = keys - _REQUIRED_KEYS
-        raise ValueError(f"invalid chat intent fields (missing={sorted(missing)}, extra={sorted(extra)})")
+    extended = "version" in keys or "task_kinds" in keys
+    if extended:
+        expected = (_REQUIRED_KEYS - {"task_kind"}) | {"version", "task_kinds"}
+        if keys not in (expected, expected | {"task_kind"}):
+            raise ValueError("invalid chat intent fields")
+        if type(raw["version"]) is not int or raw["version"] != 1:
+            raise ValueError("unsupported chat intent version")
+        tasks = raw["task_kinds"]
+        allowed = {kind.value for kind in AnalysisTaskKind}
+        if (
+            not isinstance(tasks, list)
+            or not 1 <= len(tasks) <= len(allowed)
+            or any(not isinstance(task, str) or task not in allowed for task in tasks)
+            or len(set(tasks)) != len(tasks)
+        ):
+            raise ValueError("invalid chat intent tasks")
+        task_kinds = tuple(tasks)
+        task_kind = task_kinds[0]
+        if "task_kind" in raw and raw["task_kind"] != task_kind:
+            raise ValueError("contradictory chat intent tasks")
+    else:
+        if keys != _REQUIRED_KEYS:
+            raise ValueError("invalid chat intent fields")
+        task_kind = raw["task_kind"]
+        if not isinstance(task_kind, str) or task_kind not in _TASK_KINDS:
+            raise ValueError("task_kind is not supported")
+        task_kinds = (task_kind,)
 
     category = raw["category"]
     subject_kind = raw["subject_kind"]
-    task_kind = raw["task_kind"]
     if not isinstance(category, str) or category not in _CATEGORIES:
         raise ValueError("category is not supported")
     if not isinstance(subject_kind, str) or subject_kind not in _SUBJECT_KINDS:
         raise ValueError("subject_kind is not supported")
-    if not isinstance(task_kind, str) or task_kind not in _TASK_KINDS:
-        raise ValueError("task_kind is not supported")
 
     subject_name = _required_string(raw, "subject_name")
     stock_code = _required_string(raw, "stock_code")
@@ -127,6 +155,7 @@ def parse_chat_intent_analysis(raw: Mapping[str, Any]) -> ChatIntentAnalysis:
         subject_name=subject_name,
         stock_code=stock_code,
         task_kind=task_kind,  # type: ignore[arg-type]
+        task_kinds=task_kinds,  # type: ignore[arg-type]
         time_expression=time_expression,
         needs_clarification=needs_clarification,
         clarification_question=clarification_question,
