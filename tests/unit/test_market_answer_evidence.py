@@ -185,6 +185,47 @@ def test_market_claim_cannot_splice_anchors_from_another_row(anchor, reason):
     assert result.rejected == (reason,)
 
 
+@pytest.mark.parametrize("identity_pointer", ["", "/requested_symbol"])
+@pytest.mark.parametrize("identity_field", ["symbol", "code"])
+def test_request_identity_cannot_override_a_conflicting_quote_row(identity_pointer, identity_field):
+    api = _api()
+    from webapp.chat_models import Scope
+
+    source = _market_source(payload={
+        "requested_symbol": "sh601398",
+        "rows": [{identity_field: "sh600519", "price": 8.59,
+                  "time": "2026-10-19 14:55:00"}],
+    })
+    draft = api.parse_market_answer_draft(json.dumps(_draft(
+        value_pointer="/rows/0/price", identity_pointer=identity_pointer,
+        time_pointer="/rows/0/time",
+    )))
+    result = api.validate_market_answer_claims(
+        draft, sources=(source,), existing_facts=(),
+        scope=Scope.company_only("601398", "合成公司"), window=None, intent="market_quote",
+    )
+    assert result.status == "blocked"
+    assert not result.facts
+    assert result.rejected == ("market_identity_mismatch",)
+
+
+@pytest.mark.parametrize("identity", [{}, {"symbol": "sh601398"}, {"code": "601398"}])
+def test_request_identity_fallback_preserves_matching_or_unlabelled_rows(identity):
+    api = _api()
+    from webapp.chat_models import Scope
+
+    source = _market_source(payload=({
+        **identity, "price": 8.59, "time": "2026-10-19 14:55:00",
+    },))
+    draft = api.parse_market_answer_draft(json.dumps(_draft(identity_pointer="")))
+    result = api.validate_market_answer_claims(
+        draft, sources=(source,), existing_facts=(),
+        scope=Scope.company_only("601398", "合成公司"), window=None, intent="market_quote",
+    )
+    assert result.status == "passed"
+    assert len(result.facts) == 1
+
+
 def test_model_cannot_cite_payload_rows_not_visible_in_the_bounded_source_snapshot():
     api = _api()
     from webapp.chat_models import Scope

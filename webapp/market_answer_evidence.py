@@ -337,6 +337,15 @@ def _validate_source_claim(
     if not _semantic_anchor(claim.metric, claim.value_pointer):
         return None, "ambiguous_metric_semantics"
 
+    # Request metadata or a global anchor cannot override an explicit row identity.
+    parent_pointer = claim.value_pointer.rsplit("/", 1)[0]
+    row = _resolve_pointer(source.payload, parent_pointer) if parent_pointer else source.payload
+    if isinstance(row, Mapping):
+        for key in ("symbol", "code"):
+            identity = row.get(key)
+            if identity not in (None, "") and _normalized_code(identity) != _normalized_code(claim.company_code):
+                return None, "market_identity_mismatch"
+
     requested_symbol = source.request_context.get("symbol") or source.request_context.get("code")
     if requested_symbol and _normalized_code(requested_symbol) != _normalized_code(claim.company_code):
         return None, "market_identity_mismatch"
