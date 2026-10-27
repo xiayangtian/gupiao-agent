@@ -14,6 +14,26 @@ def test_error_or_empty_payload_is_never_success():
         assert result.content == ""
 
 
+@pytest.mark.parametrize("error_flag", [
+    {"error": "synthetic provider failure"}, {"success": False}, {"isError": True},
+])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_tencent_quote_error_flags_survive_projection(error_flag, wrapped):
+    from webapp.source_runtime import SourceCall
+    from webapp.source_adapters import normalize_source
+
+    row = {"symbol": "600900", "price": 10.5, "time": "2026-10-27T10:00:00+08:00"}
+    raw = {"as_of": row["time"], "data": [row]} if wrapped else row.copy()
+    raw.update(error_flag)
+    result = normalize_source(SourceCall("tencent", "quote", "market", {"symbol": "600900"}), raw)
+
+    assert result.status == "failed"
+    assert result.error_code == "provider_error"
+    assert result.payload is None
+    assert result.content == ""
+    assert "synthetic provider failure" not in str(result)
+
+
 def test_valid_rows_are_bounded_and_unknown_time_stays_unknown():
     from webapp.source_runtime import SourceCall
     from webapp.source_adapters import normalize_source

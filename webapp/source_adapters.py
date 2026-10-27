@@ -258,11 +258,14 @@ def normalize_source(call: SourceCall, raw: Any, *, fetched_at: str = "") -> Sou
     base_coverage = _request_coverage(call)
     try:
         value = _parse(raw)
-        if call.provider == "tencent" and call.operation == "quote":
-            value = _project_tencent_quote(value)
-        if isinstance(value, Mapping) and (value.get("error") or value.get("success") is False):
+        # Inspect failure markers before projection can discard provider metadata.
+        if isinstance(value, Mapping) and (
+            value.get("error") or value.get("success") is False or value.get("isError") is True
+        ):
             return SourceResult("", call.provider, call.operation, call.category, "failed",
                                 fetched_at=fetched_at, error_code="provider_error", coverage=base_coverage)
+        if call.provider == "tencent" and call.operation == "quote":
+            value = _project_tencent_quote(value)
         row_limit = 800 if call.provider == "tencent" and call.operation == "kline" else MAX_ROWS
         rows, as_of = _extract_rows(value, row_limit=row_limit)
         if call.provider in {"web", "deepseek_search"}:
