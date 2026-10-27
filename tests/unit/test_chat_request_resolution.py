@@ -33,6 +33,17 @@ def test_non_equity_subject_without_model_name_never_defaults_to_a_share():
         assert subject in result.effective_question
 
 
+def test_explicit_subject_with_missing_model_identity_requires_clarification():
+    for subject in ("基金", "债券", "外汇", "半导体", "600001"):
+        result = resolve_chat_request(
+            f"分析{subject}近五交易日走势", ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "none", "", "trend"),
+        )
+        assert isinstance(result, Clarification), subject
+        assert result.missing_field == "subject", subject
+        assert "A股大盘" not in result.question, subject
+
+
 def test_explicit_financial_period_wins_over_conflicting_model_time():
     cases = (
         ("2025年", "2024年第三季度", "2025年"),

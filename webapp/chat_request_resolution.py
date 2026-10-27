@@ -262,6 +262,20 @@ def resolve_chat_request(
     text = question.strip()
     pending_fresh = isinstance(pending, Mapping) and _pending_is_fresh(pending, now)
     previous_market_route = None if pending_fresh else _previous_market_route(previous_context)
+    # Missing model identity must not turn an explicit asset/company into
+    # broad-market authorization. A trusted pending/previous slot may still
+    # resolve a short followup through the existing session-bound path.
+    if (
+        analysis.category == "market_analysis" and analysis.subject_kind == "none"
+        and not pending_fresh and previous_market_route is None
+        and (
+            any(term in text for term in _NON_A_SHARE_SUBJECTS)
+            or re.search(r"(?<!\d)\d{6}(?!\d)", text)
+        )
+    ):
+        return Clarification(
+            "请明确要分析的具体标的及市场范围。", "subject", "market_trend", text,
+        )
     orphan_horizon = is_orphan_market_horizon(text)
     generic_market = _generic_market_question(text)
     default_market_subject = (
