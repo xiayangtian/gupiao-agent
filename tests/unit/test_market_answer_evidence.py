@@ -57,6 +57,31 @@ def _market_source(**changes):
     return SourceResult(**values)
 
 
+@pytest.mark.parametrize("side", ["bid1", "ask1", "bid5", "ask5"])
+@pytest.mark.parametrize("metric,field,unit", [
+    ("price", "price", "元/股"), ("volume", "volume", "手"),
+])
+def test_tencent_order_book_is_not_last_price_or_total_volume(side, metric, field, unit):
+    api = _api()
+    from webapp.chat_models import Scope
+
+    source = _market_source(payload=({
+        "symbol": "sh601398", "time": "2026-10-19 14:55:00",
+        "bid_ask": {side: {field: 8.59}},
+    },))
+    draft = api.parse_market_answer_draft(json.dumps(_draft(
+        metric=metric, unit=unit, value_pointer=f"/0/bid_ask/{side}/{field}",
+    ), ensure_ascii=False))
+    result = api.validate_market_answer_claims(
+        draft, sources=(source,), existing_facts=(),
+        scope=Scope.company_only("601398", "合成公司"),
+        window=None, intent="market_quote",
+    )
+    assert result.status == "blocked"
+    assert not result.facts
+    assert result.rejected == ("ambiguous_metric_semantics",)
+
+
 def test_market_answer_draft_accepts_only_the_declared_schema():
     api = _api()
     parsed = api.parse_market_answer_draft(json.dumps(_draft(), ensure_ascii=False))

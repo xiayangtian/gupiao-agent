@@ -336,6 +336,11 @@ def _validate_source_claim(
         return None, "source_value_mismatch"
     if not _semantic_anchor(claim.metric, claim.value_pointer):
         return None, "ambiguous_metric_semantics"
+    # Tencent's five-level order book reuses price/volume field names for
+    # resting orders, not the last trade price or aggregate traded volume.
+    if (source.provider == "tencent" and source.operation == "quote"
+            and "bid_ask" in _validate_pointer_text(claim.value_pointer)[:-1]):
+        return None, "ambiguous_metric_semantics"
     # Tencent quote/K-line volume is returned in lots (手), not shares.
     # Matching the raw number does not authorize relabeling its native unit.
     if (source.provider == "tencent" and source.operation in {"quote", "kline"}
