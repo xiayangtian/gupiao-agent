@@ -54,7 +54,7 @@ _MARKET_UNITS: dict[str, frozenset[str]] = {
     "market_volume_ratio_coverage": frozenset({"百分比", "%", "％"}),
 }
 _METRIC_FIELD_ALIASES: dict[str, frozenset[str]] = {
-    "price": frozenset({"price", "last_price", "latest_price", "current_price"}),
+    "price": frozenset({"price", "last_price", "latest_price", "current_price", "close"}),
     "previous_close": frozenset({"pre_close", "prev_close", "previous_close"}),
     "price_change": frozenset({"change", "price_change", "change_amount"}),
     "price_change_pct": frozenset({"change_pct", "price_change_pct", "change_percent"}),

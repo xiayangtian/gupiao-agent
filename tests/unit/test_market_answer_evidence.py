@@ -112,6 +112,39 @@ def test_limit_counts_require_limit_specific_source_fields(metric, field, accept
         assert result.rejected == ("ambiguous_metric_semantics",)
 
 
+@pytest.mark.parametrize("field,unit,code,day,accepted", [
+    ("close", "元/股", "601398", "2026-10-19", True),
+    ("open", "元/股", "601398", "2026-10-19", False),
+    ("close", "点", "601398", "2026-10-19", False),
+    ("close", "元/股", "600000", "2026-10-19", False),
+    ("close", "元/股", "601398", "2026-10-16", False),
+])
+def test_equity_kline_close_is_price_evidence_without_bypassing_anchors(field, unit, code, day, accepted):
+    api = _api()
+    from webapp.chat_models import Scope
+
+    source = _market_source(operation="kline", payload={
+        "symbol": "sh601398",
+        "bars": [{"date": "2026-10-19", field: 8.59}],
+    })
+    draft = api.parse_market_answer_draft(json.dumps(_draft(
+        unit=unit, company_code=code, period=day,
+        value_pointer=f"/bars/0/{field}", identity_pointer="/symbol",
+        time_pointer="/bars/0/date",
+    ), ensure_ascii=False))
+    result = api.validate_market_answer_claims(
+        draft, sources=(source,), existing_facts=(),
+        scope=Scope.company_only("601398", "合成公司"),
+        window=None, intent="market_trend",
+    )
+    assert result.status == ("passed" if accepted else "blocked")
+    assert bool(result.facts) == accepted
+    if accepted:
+        assert result.facts[0].metric == "price"
+        assert result.facts[0].value == 8.59
+        assert result.facts[0].evidence_ids == ("call-1#/bars/0/close",)
+
+
 @pytest.mark.parametrize("operation", ["quote", "kline"])
 @pytest.mark.parametrize("unit", ["股", "手"])
 def test_tencent_volume_claim_preserves_native_lot_unit(operation, unit):
