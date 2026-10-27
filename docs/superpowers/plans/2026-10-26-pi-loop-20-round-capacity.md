@@ -90,3 +90,9 @@ python3 -m scripts.pi_improvement.validation --worktree "$PWD" \
 ## 阶段交接成功判据
 
 阶段 A 只有在默认/上限/20轮 controller、early `no_issue`、round-20 repair、sandbox、文档与设计台账均通过，且 local main 已集成后才完成。阶段 B loop 目标 run id 为 `chat-analysis-coverage-20261026`；其分支/worktree/report 按现有 CLI 命名自动生成并保留。
+
+## 2026-10-27 实施补正：扩展工具轮次边界
+
+- 初次实施遗漏了 `pi_tools.ts` 与 `pi_tools_core.mjs`：两处仍硬编码 5 轮，导致主控制器到第 6 轮时扩展确定性失败。
+- 修复 `8229d33` 由 Python runner 将共享 `MAX_ROUNDS` 传入可信扩展环境；入口解析并传递 `maxRounds`，核心工具以其校验 `roundNumber`。工具、网络和沙箱权限不变。
+- 固定 OS sandbox 聚焦回归（CLI/controller/models/runner/worktree/tools/design registry）125 passed；`node --check scripts/pi_improvement/pi_tools_core.mjs` 和 `git diff --check` 通过。
