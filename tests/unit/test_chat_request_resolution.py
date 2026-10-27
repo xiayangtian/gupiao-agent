@@ -92,6 +92,31 @@ def test_equity_price_performance_cannot_be_downgraded_to_snapshot():
         assert result.window_origin == "explicit"
 
 
+def test_explicit_daily_price_series_cannot_be_downgraded_to_snapshot():
+    for wording in ("每日收盘价", "逐日收盘价", "历史收盘价", "每日股价", "历史股价", "逐日的股价"):
+        result = resolve_chat_request(
+            f"查询600001近五交易日的{wording}", ScopeRequest.auto(), None, NOW,
+            analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                               "今日", stock_code="600001"),
+        )
+        assert isinstance(result, ResolvedRequest)
+        assert result.route.intent == "market_trend", wording
+        assert result.allowed_source_kinds == frozenset({"market_kline"})
+        assert result.market_window.trading_days == 5
+        assert result.window_origin == "explicit"
+
+
+def test_latest_closing_price_remains_snapshot():
+    result = resolve_chat_request(
+        "查询600001最新收盘价", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
+                           stock_code="600001"),
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_quote"
+    assert result.allowed_source_kinds == frozenset({"market_quote"})
+
+
 def test_simple_equity_snapshot_remains_quote():
     result = resolve_chat_request(
         "600001最新股价是多少？", ScopeRequest.auto(), None, NOW,

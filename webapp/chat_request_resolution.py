@@ -328,6 +328,7 @@ def resolve_chat_request(
         route.intent == "market_quote" and analysis.subject_kind == "equity"
         and (
             any(term in text for term in ("走势", "趋势", "股价表现", "区间涨跌", "累计涨跌", "股价变化"))
+            or re.search(r"(?:每日|逐日|历史)(?:的)?(?:收盘价|股价)", text)
             or ("分析" in text and any(term in text for term in ("行情", "股价", "价格")))
         )
     ):
