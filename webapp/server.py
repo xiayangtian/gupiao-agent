@@ -113,6 +113,9 @@ from .chat_scope import ScopeRequest, ScopeResolution, ScopeResolver
 from .chat_time import MarketWindow, resolve_financial_period, resolve_financial_period_range, resolve_market_window, select_market_bars
 from .market_breadth import get_market_snapshot, load_a_share_index_kline
 from .chat_store import ChatStore
+from .agent_graph.builder import build_agent_graph
+from .agent_graph.checkpoint_store import GraphCheckpointStore
+from .agent_graph.runtime import AgentGraphRuntime
 from .chat_evaluation import FAILURE_CODES
 from .research_export import ExportValidationError, ResearchExporter
 from .research_workspace import ResearchWorkspaceQuery, ResearchWorkspaceStore
@@ -231,8 +234,44 @@ def _shutdown_task_manager() -> None:
             task_manager = None
 
 
+agent_graph_checkpoint_store: Optional[GraphCheckpointStore] = None
+agent_graph_runtime: Optional[AgentGraphRuntime] = None
+_agent_graph_checkpoint_lifecycle_lock = threading.Lock()
+
+
+def _agent_graph_checkpoint_db_path() -> str:
+    configured = os.getenv("CHAT_AGENT_CHECKPOINT_DB_PATH")
+    return configured or str(DATA_DIR / "chat_agent_checkpoints.sqlite3")
+
+
+def _startup_agent_graph_checkpoint_store() -> None:
+    global agent_graph_checkpoint_store, agent_graph_runtime
+    with _agent_graph_checkpoint_lifecycle_lock:
+        if agent_graph_checkpoint_store is None:
+            agent_graph_checkpoint_store = GraphCheckpointStore.open(_agent_graph_checkpoint_db_path())
+        if agent_graph_runtime is None:
+            graph = build_agent_graph(checkpointer=agent_graph_checkpoint_store.checkpointer, model=None, services={})
+            agent_graph_runtime = AgentGraphRuntime(graph)
+        app.state.agent_graph_checkpoint_store = agent_graph_checkpoint_store
+        app.state.agent_graph_runtime = agent_graph_runtime
+
+
+def _shutdown_agent_graph_checkpoint_store() -> None:
+    global agent_graph_checkpoint_store, agent_graph_runtime
+    with _agent_graph_checkpoint_lifecycle_lock:
+        store = agent_graph_checkpoint_store
+        agent_graph_checkpoint_store = None
+        agent_graph_runtime = None
+        app.state.agent_graph_checkpoint_store = None
+        app.state.agent_graph_runtime = None
+    if store is not None:
+        store.close()
+
+
 app.router.add_event_handler("startup", _remove_legacy_research_memory_sidecar)
 app.router.add_event_handler("startup", _startup_task_manager)
+app.router.add_event_handler("startup", _startup_agent_graph_checkpoint_store)
+app.router.add_event_handler("shutdown", _shutdown_agent_graph_checkpoint_store)
 app.router.add_event_handler("shutdown", _shutdown_task_manager)
 
 

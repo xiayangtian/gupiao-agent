@@ -57,6 +57,29 @@ def test_startup_fails_loudly_when_legacy_research_memory_sidecar_cannot_be_remo
         server._remove_legacy_research_memory_sidecar()
 
 
+def test_agent_graph_checkpoint_store_is_owned_by_application_lifespan(tmp_path, monkeypatch):
+    db_path = tmp_path / "agent-checkpoints.sqlite3"
+    monkeypatch.setenv("CHAT_AGENT_CHECKPOINT_DB_PATH", str(db_path))
+    monkeypatch.setattr(server, "agent_graph_checkpoint_store", None)
+    monkeypatch.setattr(server, "agent_graph_runtime", None)
+
+    with TestClient(server.app):
+        store = server.agent_graph_checkpoint_store
+        assert store is not None
+        assert store.db_path == db_path.resolve()
+        assert server.app.state.agent_graph_checkpoint_store is store
+        runtime = server.agent_graph_runtime
+        assert runtime is not None
+        assert server.app.state.agent_graph_runtime is runtime
+        assert db_path.is_file()
+
+    assert server.agent_graph_checkpoint_store is None
+    assert server.app.state.agent_graph_checkpoint_store is None
+    assert server.agent_graph_runtime is None
+    assert server.app.state.agent_graph_runtime is None
+    assert store._closed is True
+
+
 def test_startup_lifecycle_removes_legacy_research_memory_sidecar(tmp_path, monkeypatch):
     memory = tmp_path / "research_memory.json"
     memory.write_text('{"entries": []}', encoding="utf-8")

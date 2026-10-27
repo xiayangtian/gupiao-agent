@@ -1,3 +1,4 @@
+from collections import Counter
 from pathlib import Path
 import re
 
@@ -50,15 +51,24 @@ def _targets(cell: str, prefix: str):
     return [target for target in LINK_RE.findall(cell) if target.startswith(prefix)]
 
 
-def test_every_design_spec_has_one_primary_registry_row_and_readable_links():
+def test_every_design_spec_has_a_registry_row_and_readable_links():
     records = _main_records()
     anchors = [record["anchor"] for record in records]
     assert len(anchors) == len(set(anchors))
 
     recorded_specs = [target for record in records for target in _targets(record["spec"], "specs/")]
     expected_specs = sorted(path.relative_to(REGISTRY.parent).as_posix() for path in SPECS.glob("*.md"))
-    assert sorted(recorded_specs) == expected_specs
-    assert len(recorded_specs) == len(set(recorded_specs))
+    assert sorted(set(recorded_specs)) == expected_specs
+
+    # A single overall design may be split into independently tracked implementation stages.
+    spec_counts = Counter(recorded_specs)
+    for spec, count in spec_counts.items():
+        if count > 1:
+            staged_records = [record for record in records if spec in _targets(record["spec"], "specs/")]
+            staged_plans = [target for record in staged_records for target in _targets(record["plan"], "plans/")]
+            assert all(len(_targets(record["plan"], "plans/")) == 1 for record in staged_records)
+            assert len(staged_plans) == len(set(staged_plans))
+            assert len({record["title"] for record in staged_records}) == count
 
     for record in records:
         for target in _targets(record["spec"], "specs/") + _targets(record["plan"], "plans/"):

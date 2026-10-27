@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "suite_id": "chat-agent-contract-v1",
+  "cases": [
+    {
+      "case_id": "general-rag-success",
+      "question": "SYNTHETIC: summarize the filing for company 600519",
+      "scope": {"mode": "company_only", "companies": ["600519"]},
+      "intent": "report_fact",
+      "allowed_tools": ["local_rag"],
+      "terminal_status": "completed",
+      "required_events": ["done"],
+      "forbidden_events": ["error", "stopped"]
+    },
+    {
+      "case_id": "market-source-unavailable-partial",
+      "question": "SYNTHETIC: quote for company 600519",
+      "scope": {"mode": "company_only", "companies": ["600519"]},
+      "intent": "realtime_market",
+      "allowed_tools": ["market_quote"],
+      "terminal_status": "partial",
+      "required_events": ["done"],
+      "forbidden_events": ["error"]
+    },
+    {
+      "case_id": "scope-clarification-no-source-call",
+      "question": "SYNTHETIC: analyze this company",
+      "scope": null,
+      "intent": "report_fact",
+      "allowed_tools": [],
+      "terminal_status": "waiting_consent",
+      "required_events": ["clarification_required"],
+      "forbidden_events": ["tool_call", "done"]
+    },
+    {
+      "case_id": "explicit-cancel-stops-run",
+      "question": "SYNTHETIC: cancel this run",
+      "scope": {"mode": "company_only", "companies": ["600519"]},
+      "intent": "report_fact",
+      "allowed_tools": ["local_rag"],
+      "terminal_status": "stopped",
+      "required_events": ["stopped"],
+      "forbidden_events": ["done"]
+    },
+    {
+      "case_id": "sse-disconnect-persists-once",
+      "question": "SYNTHETIC: continue after the stream disconnects",
+      "scope": {"mode": "company_only", "companies": ["600519"]},
+      "intent": "report_fact",
+      "allowed_tools": ["local_rag"],
+      "terminal_status": "completed",
+      "required_events": ["done"],
+      "forbidden_events": ["error", "stopped"],
+      "persistence_contract": "exactly_once_after_detach"
+    }
+  ]
+}
