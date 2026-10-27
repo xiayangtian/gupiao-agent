@@ -73,7 +73,7 @@ def test_financial_period_model_hint_remains_compatible_without_explicit_period(
 
 
 def test_equity_price_performance_cannot_be_downgraded_to_snapshot():
-    for wording in ("股价表现", "区间涨跌", "股价变化"):
+    for wording in ("累计涨跌", "股价表现", "区间涨跌", "股价变化"):
         result = resolve_chat_request(
             f"600001近五交易日的{wording}如何？", ScopeRequest.auto(), None, NOW,
             analysis=_analysis("market_analysis", "equity", "合成公司", "quote",
