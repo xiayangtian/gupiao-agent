@@ -29,6 +29,9 @@ _REPORT_QUARTER_PERIOD_RE = re.compile(
     r"(?:(?:19|20)\d{2}\s*年\s*)?(?:第\s*)?[一二三四1234]\s*季度(?:的)?\s*"
     r"(?:报告|财报|季报|披露|公告)"
 )
+_REPORT_YEAR_PERIOD_RE = re.compile(
+    r"(?<!\d)(?:19|20)\d{2}\s*年\s*(?:度报告|半年报|中报|年报|报|财报)"
+)
 _HALF_YEAR_RE = re.compile(r"(?:(?:最近|近来|近|过去(?:的)?)\s*)?半年(?:之内|内|以来)?")
 _FUZZY_MARKET_HORIZONS = ("短期", "短线", "中期", "中线", "长期", "长线")
 _MAX_MARKET_WINDOW_MONTHS = 800
@@ -74,7 +77,8 @@ def _chinese_count(text: str) -> int | None:
 
 def _market_time_expression_text(text: str) -> str:
     """Remove report-period phrases before searching the whole query for market horizons."""
-    return _REPORT_QUARTER_PERIOD_RE.sub(lambda match: " " * len(match.group(0)), text or "")
+    text = _REPORT_QUARTER_PERIOD_RE.sub(lambda match: " " * len(match.group(0)), text or "")
+    return _REPORT_YEAR_PERIOD_RE.sub(lambda match: " " * len(match.group(0)), text)
 
 
 def _parse_market_duration(text: str) -> tuple[int, str] | None:

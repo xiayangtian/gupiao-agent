@@ -148,6 +148,24 @@ def test_report_period_does_not_become_a_rolling_market_window(report_period):
     assert not api.has_market_period_expression(question)
 
 
+@pytest.mark.parametrize("report_period", [
+    "2025年年报", "2025年报", "2025年度报告", "2025年半年报",
+])
+def test_annual_report_period_does_not_override_market_window(report_period):
+    api = _api()
+    question = f"分析600001的{report_period}披露日期及近五交易日股价走势"
+
+    assert api.market_window_error(question) is None
+    window = api.resolve_market_window(question, NOW)
+    assert window is not None
+    assert window.trading_days == 5
+    assert api.resolve_financial_period(question) == "2025年"
+
+    no_horizon = f"分析600001股价走势及{report_period}披露日期"
+    assert not api.has_market_period_expression(no_horizon)
+    assert api.resolve_market_window(no_horizon, NOW) is None
+
+
 def test_explicit_rolling_quarter_window_survives_nearby_report_period():
     api = _api()
     question = "分析600001近三季度走势及第三季度报告披露日期"
