@@ -22,6 +22,9 @@ else:
 SANDBOX_EXECUTABLE = Path("/usr/bin/sandbox-exec")
 MAX_TEST_PATHS = 20
 MAX_OUTPUT_BYTES = 256 * 1024
+# Failed runs print their pytest summary last, so keep a bounded tail as well.
+MAX_OUTPUT_HEAD_BYTES = 192 * 1024
+MAX_OUTPUT_TAIL_BYTES = MAX_OUTPUT_BYTES - MAX_OUTPUT_HEAD_BYTES
 VALIDATION_TIMEOUT_SECONDS = 600
 _TEST_PATH = re.compile(r"^tests/unit/test_[A-Za-z0-9_.-]+\.py$")
 _SANDBOX_PROTECTED_COMPONENTS = {
@@ -396,8 +399,19 @@ def _run_bounded_process(
     assert process.stdout is not None
     selector = selectors.DefaultSelector()
     selector.register(process.stdout, selectors.EVENT_READ)
-    output = bytearray()
+    head = bytearray()
+    tail = bytearray()
+    dropped = 0
     deadline = time.monotonic() + timeout_seconds
+
+    def _render() -> str:
+        if dropped <= 0:
+            return head.decode("utf-8", errors="replace")
+        marker = f"\n[... validation output truncated: {dropped} bytes omitted ...]\n".encode("utf-8")
+        return head.decode("utf-8", errors="replace") + marker.decode("utf-8") + tail.decode(
+            "utf-8", errors="replace"
+        )
+
     try:
         while selector.get_map():
             remaining = deadline - time.monotonic()
@@ -414,13 +428,18 @@ def _run_bounded_process(
                     selector.unregister(key.fileobj)
                     key.fileobj.close()
                     continue
-                if len(output) + len(chunk) > MAX_OUTPUT_BYTES:
-                    output.extend(chunk[: max(0, MAX_OUTPUT_BYTES - len(output))])
-                    _terminate_process_group(process)
-                    detail = output.decode("utf-8", errors="replace")
-                    return 125, f"{detail}\nvalidation output exceeded the size limit"
-                output.extend(chunk)
-        return process.wait(timeout=2), output.decode("utf-8", errors="replace")
+                room = MAX_OUTPUT_HEAD_BYTES - len(head)
+                if room > 0:
+                    head.extend(chunk[:room])
+                    chunk = chunk[room:]
+                if not chunk:
+                    continue
+                tail.extend(chunk)
+                if len(tail) > MAX_OUTPUT_TAIL_BYTES:
+                    excess = len(tail) - MAX_OUTPUT_TAIL_BYTES
+                    del tail[:excess]
+                    dropped += excess
+        return process.wait(timeout=2), _render()
     except subprocess.TimeoutExpired:
         _terminate_process_group(process)
         return 124, "validation command timed out"

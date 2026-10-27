@@ -256,3 +256,37 @@ def test_validation_cli_emits_one_json_result(monkeypatch, capsys, tmp_path):
         "exit_code": 0,
         "output": "1 passed",
     }
+
+
+def _bounded_process(argv, *, timeout_seconds=60):
+    return validation._run_bounded_process(
+        tuple(argv), cwd=Path.cwd(), env=dict(os.environ), timeout_seconds=timeout_seconds
+    )
+
+
+def test_bounded_process_reports_success_when_output_exceeds_the_capture_cap():
+    program = (
+        "import sys\n"
+        "sys.stdout.write('H' * (400 * 1024))\n"
+        "sys.stdout.write('\\nTAIL-SENTINEL\\n')\n"
+    )
+    code, output = _bounded_process([sys.executable, "-c", program])
+
+    assert code == 0
+    assert len(output.encode("utf-8")) <= validation.MAX_OUTPUT_BYTES + 4096
+    assert "validation output truncated" in output
+    assert "TAIL-SENTINEL" in output, "the failing summary tail must survive truncation"
+
+
+def test_bounded_process_preserves_nonzero_exit_and_failure_tail_after_truncation():
+    program = (
+        "import sys\n"
+        "sys.stdout.write('noise ' * (60 * 1024))\n"
+        "sys.stdout.write('\\nFAILED tests/unit/test_x.py::test_y\\n')\n"
+        "raise SystemExit(1)\n"
+    )
+    code, output = _bounded_process([sys.executable, "-c", program])
+
+    assert code == 1
+    assert "validation output truncated" in output
+    assert "FAILED tests/unit/test_x.py::test_y" in output
