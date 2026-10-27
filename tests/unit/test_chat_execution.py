@@ -708,6 +708,43 @@ def test_daily_recap_accepts_akshare_index_facts_with_previous_bar_for_compariso
     assert market_task_status("market_recap", Scope.whole_corpus(), window, indices + [snapshot], "passed") == "completed"
 
 
+@pytest.mark.parametrize("intent,operation", [("market_quote", "quote"), ("market_trend", "kline")])
+@pytest.mark.parametrize("identifiers", [
+    {"symbol": "sh600002", "code": "600001"},
+    {"symbol": "sh600001", "code": "600002"},
+    {"symbol": "sh600001", "stock_code": "600002"},
+    {"symbol": "sh600001", "ticker": "600002"},
+    {"code": "600001", "stock_code": "600002"},
+    {"stock_code": "600001", "ticker": "600002"},
+])
+def test_market_task_rejects_conflicting_row_identifiers(intent, operation, identifiers):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceResult
+
+    window = MarketWindow("合成区间", "explicit", date(2026, 10, 8), date(2026, 10, 9), None)
+    source = SourceResult("conflicting-subject", "tencent", operation, "market", "success",
+        as_of="2026-10-09", payload=tuple(
+            dict(identifiers, date=day, price=10, close=10)
+            for day in ("2026-10-08", "2026-10-09")
+        ))
+    assert market_task_status(
+        intent, Scope.company_only("600001", "合成公司"), window, [source], "passed",
+    ) != "completed"
+
+
+@pytest.mark.parametrize("identifiers", [
+    {"symbol": "sh600001", "code": "600001", "stock_code": "600001", "ticker": "SH600001"},
+    {"code": "600001"}, {"stock_code": "600001"}, {"ticker": "sh600001"},
+])
+def test_company_symbol_matching_keeps_consistent_aliases(identifiers):
+    from webapp.chat_execution import _company_symbol_matches
+
+    assert _company_symbol_matches(identifiers, "600001")
+
+
 def test_source_coverage_is_projected_into_bounded_tool_artifact_summary():
     from webapp.chat_execution import project_sources
     from webapp.chat_models import Scope

@@ -136,9 +136,13 @@ def _row_symbol(row: Mapping[str, object]) -> str:
 
 def _company_symbol_matches(row: Mapping[str, object], company_code: str) -> bool:
     expected = company_code.strip().lower()
-    return any(
+    # Every supplied alias must agree: a matching secondary code cannot
+    # rescue a row whose primary symbol (or another alias) is another company.
+    candidates = tuple(str(row[key]).strip().lower()
+                       for key in ("symbol", "code", "stock_code", "ticker") if row.get(key))
+    return bool(candidates) and all(
         candidate == expected or candidate.removeprefix("sh").removeprefix("sz").removeprefix("bj") == expected
-        for candidate in (_row_symbol(row), str(row.get("code") or "").strip().lower())
+        for candidate in candidates
     )
 
 
