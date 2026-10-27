@@ -30,7 +30,7 @@ _REPORT_QUARTER_PERIOD_RE = re.compile(
     r"(?:报告|财报|季报|披露|公告)"
 )
 _REPORT_YEAR_PERIOD_RE = re.compile(
-    r"(?<!\d)(?:19|20)\d{2}\s*年\s*(?:度报告|半年报|中报|年报|报|财报)"
+    r"(?<!\d)(?:19|20)\d{2}\s*年\s*(?:度报告|半年度报告|半年报|中报|年报|报|财报)"
 )
 # Report titles are not rolling six-month market horizons.
 _HALF_YEAR_RE = re.compile(r"(?:(?:最近|近来|近|过去(?:的)?)\s*)?半年(?!报|度报告)(?:之内|内|以来)?")

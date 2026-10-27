@@ -241,7 +241,7 @@ def test_report_period_does_not_become_a_rolling_market_window(report_period):
 
 
 @pytest.mark.parametrize("report_period", [
-    "2025年年报", "2025年报", "2025年度报告", "2025年半年报",
+    "2025年年报", "2025年报", "2025年度报告", "2025年半年报", "2025年半年度报告",
 ])
 def test_report_period_does_not_override_market_window(report_period):
     api = _api()
@@ -252,7 +252,7 @@ def test_report_period_does_not_override_market_window(report_period):
     assert window is not None
     assert window.trading_days == 5
     expected_financial_period = (
-        "2025-01-01至2025-06-30" if report_period == "2025年半年报" else "2025年"
+        "2025-01-01至2025-06-30" if report_period in {"2025年半年报", "2025年半年度报告"} else "2025年"
     )
     assert api.resolve_financial_period(question) == expected_financial_period
 
