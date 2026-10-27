@@ -34,6 +34,28 @@ def test_tencent_quote_error_flags_survive_projection(error_flag, wrapped):
     assert "synthetic provider failure" not in str(result)
 
 
+@pytest.mark.parametrize("error_flag", [
+    {"error": "synthetic row failure"}, {"success": False}, {"isError": True},
+])
+@pytest.mark.parametrize("row_key", [None, "data", "results", "rows", "quotes"])
+def test_tencent_quote_row_errors_are_not_projected_into_evidence(error_flag, row_key):
+    from webapp.source_runtime import SourceCall
+    from webapp.source_adapters import normalize_source
+
+    row = {"symbol": "600900", "price": 10.5, "time": "2026-10-27T10:00:00+08:00"}
+    failed_row = {**row, **error_flag}
+    raw = [row, failed_row] if row_key is None else {
+        "as_of": row["time"], row_key: [row, failed_row],
+    }
+    result = normalize_source(SourceCall("tencent", "quote", "market", {"symbol": "600900"}), raw)
+
+    assert result.status == "failed"
+    assert result.error_code == "provider_error"
+    assert result.payload is None
+    assert result.content == ""
+    assert "synthetic row failure" not in str(result)
+
+
 def test_valid_rows_are_bounded_and_unknown_time_stays_unknown():
     from webapp.source_runtime import SourceCall
     from webapp.source_adapters import normalize_source

@@ -122,6 +122,9 @@ def _project_tencent_quote(value: Any) -> Any:
     def project_row(row: Any) -> Any:
         if not isinstance(row, Mapping):
             return row
+        # Row-level failures must not disappear with non-quote metadata.
+        if row.get("error") or row.get("success") is False or row.get("isError") is True:
+            raise ValueError("provider_error")
         return {key: cell for key, cell in row.items()
                 if key in _TENCENT_QUOTE_SCALAR_FIELDS and _safe_cell(cell)}
 
