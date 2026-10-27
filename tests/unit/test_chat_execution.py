@@ -710,6 +710,37 @@ def test_daily_recap_requires_index_row_dates_not_response_time(operation, date_
     ) == ("partial" if date_field is None else "completed")
 
 
+@pytest.mark.parametrize("operation", ["kline", "a_share_index_kline"])
+@pytest.mark.parametrize("alias", ["code", "stock_code", "ticker"])
+@pytest.mark.parametrize("value,expected", [
+    ("600001", "partial"), ("sz000001", "partial"),
+    ("000001", "completed"), ("SH000001", "completed"),
+])
+def test_daily_recap_requires_consistent_index_identifiers(operation, alias, value, expected):
+    from datetime import date
+    from webapp.chat_execution import market_task_status
+    from webapp.chat_models import Scope
+    from webapp.chat_time import MarketWindow
+    from webapp.source_runtime import SourceCoverage, SourceResult
+
+    window = MarketWindow("今日", "explicit", date(2026, 10, 9), date(2026, 10, 9), None)
+    indices = []
+    for i, symbol in enumerate(("sh000001", "sz399001", "sz399006", "sh000688")):
+        row = {"symbol": symbol, "date": "2026-10-09", "close": 100}
+        if i == 0:
+            row[alias] = value
+        indices.append(SourceResult(
+            f"alias-index-{i}", "fixture", operation, "market", "success", payload=(row,),
+        ))
+    snapshot = SourceResult(
+        "alias-snapshot", "akshare", "a_share_market_snapshot", "market", "success",
+        coverage=SourceCoverage(returned_rows=1, data_window="2026-10-09"),
+    )
+    assert market_task_status(
+        "market_recap", Scope.whole_corpus(), window, [*indices, snapshot], "passed",
+    ) == expected
+
+
 def test_daily_market_recap_requires_four_matching_indices_and_full_market_snapshot():
     from datetime import date
 

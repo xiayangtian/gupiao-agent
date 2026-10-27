@@ -179,7 +179,12 @@ def _matching_index_sources(
         for row in _source_rows(source):
             symbol = _row_symbol(row)
             # A response timestamp cannot date an otherwise undated index bar.
-            if (symbol in expected and _date_in_window(
+            # All supplied aliases must identify this index, including exchange.
+            aliases_match = all(
+                str(row[key]).strip().lower() in {symbol, symbol[2:]}
+                for key in ("symbol", "code", "stock_code", "ticker") if row.get(key)
+            )
+            if (symbol in expected and aliases_match and _date_in_window(
                     _source_date(source, row, allow_source_fallback=False), window)
                     and _has_usable_close(row)):
                 existing = matches.get(symbol)
