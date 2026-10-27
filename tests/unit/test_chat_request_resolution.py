@@ -315,6 +315,34 @@ def test_model_analysis_overrides_case_sensitive_keyword_route_for_a_share():
     assert result.route.requires_company is False
 
 
+def test_low_confidence_implicit_today_market_attribution_defaults_to_market_sources():
+    result = resolve_chat_request(
+        "为什么今天跌得这么狠？", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("financial_knowledge", "none", "", "explain"),
+    )
+
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_recap"
+    assert result.market_window.label == "今日"
+    assert result.allowed_source_kinds == frozenset({"market_indices", "market_overview", "web_search"})
+
+
+def test_implicit_market_attribution_does_not_expand_equity_or_non_a_share_subjects():
+    equity = resolve_chat_request(
+        "为什么600001今天跌得这么狠？", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("financial_knowledge", "equity", "合成公司", "explain", stock_code="600001"),
+    )
+    commodity = resolve_chat_request(
+        "为什么黄金今天跌得这么狠？", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("financial_knowledge", "commodity", "黄金", "explain"),
+    )
+
+    assert isinstance(equity, ResolvedRequest)
+    assert equity.route.intent == "general_knowledge"
+    assert isinstance(commodity, ResolvedRequest)
+    assert commodity.route.intent == "general_knowledge"
+
+
 def test_generic_market_request_defaults_to_a_share_and_today():
     result = resolve_chat_request(
         "分析行情", ScopeRequest.auto(), None, NOW,

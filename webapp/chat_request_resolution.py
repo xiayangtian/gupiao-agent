@@ -170,6 +170,27 @@ def _clarification_for(
     return None
 
 
+def _implicit_broad_market_attribution(text: str, analysis: ChatIntentAnalysis) -> bool:
+    """Recover an underspecified low-confidence question about today's market move.
+
+    This is deliberately narrow: an explicit entity, financial-report term, or
+    non-A-share asset must never be silently widened to the A-share market.
+    """
+    if analysis.subject_kind not in {"none", "broad_market"}:
+        return False
+    has_cause = any(term in text for term in ("为什么", "为何", "原因", "怎么回事", "怎么会"))
+    has_move = any(term in text for term in (
+        "下跌", "下挫", "暴跌", "大跌", "跌", "回落", "走弱", "跳水",
+        "上涨", "上行", "大涨", "暴涨", "反弹", "拉升",
+    ))
+    has_recent_window = any(term in text for term in ("今天", "今日", "昨天", "昨日"))
+    if not (has_cause and has_move and has_recent_window):
+        return False
+    if any(term in text for term in (*_FINANCIAL_TERMS, *_NON_A_SHARE_SUBJECTS)):
+        return False
+    return re.search(r"(?<!\d)\d{6}(?!\d)", text) is None
+
+
 def _generic_market_question(text: str) -> bool:
     if any(term in text for term in ("什么是", "解释", "含义", "概念", "定义")):
         return False
@@ -278,6 +299,7 @@ def resolve_chat_request(
         )
     orphan_horizon = is_orphan_market_horizon(text)
     generic_market = _generic_market_question(text)
+    implicit_market_attribution = _implicit_broad_market_attribution(text, analysis)
     default_market_subject = (
         analysis.category == "market_analysis"
         and not _has_explicit_market_subject(text, analysis)
@@ -297,7 +319,7 @@ def resolve_chat_request(
                     and analysis.task_kind in {"quote", "trend", "recap"})
             ))
         )
-    ) or default_market_subject
+    ) or default_market_subject or implicit_market_attribution
     explicit_overseas = any(term in text for term in ("港股", "香港股", "美股", "境外市场", "海外市场"))
     contextual_window_update = bool(previous_market_route and (
         orphan_horizon or (generic_market and not explicit_overseas)

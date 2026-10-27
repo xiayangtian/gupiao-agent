@@ -642,6 +642,69 @@ def test_chat_stream_defaults_generic_market_request_to_a_share_today(client, en
     assert kline_calls == ["sh000001", "sz399001", "sz399006", "sh000688"]
 
 
+def test_low_confidence_today_decline_attribution_uses_market_evidence_not_knowledge_fallback(
+    client, env, monkeypatch, tmp_path,
+):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from financial_report_fetcher.rag.config import RagConfig
+    from webapp.chat_store import ChatStore
+    from webapp.chat_intent import ChatIntentAnalysis
+    from webapp.execution_planner import PlanningResult, safe_market_plan
+
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    monkeypatch.setattr(server, "chat_store", ChatStore(str(tmp_path / "implicit-market-attribution.json")))
+    monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_args, **_kwargs: ChatIntentAnalysis(
+        "financial_knowledge", "none", "", "", "explain", "", False, "",
+    ))
+    monkeypatch.setattr(server.RagConfig, "load", classmethod(lambda _cls: RagConfig(
+        mcp_tools=False, web_search=False, mcp_max_tool_calls=9,
+    )))
+    monkeypatch.setattr(server, "_build_chat_tool_defs", lambda _cfg: None)
+    index_calls = []
+
+    def fake_kline(symbol, *, period, count, adjust):
+        index_calls.append(symbol)
+        assert period == "day"
+        return [
+            {"date": (today - timedelta(days=1)).isoformat(), "close": 1000.0, "symbol": symbol},
+            {"date": today.isoformat(), "close": 990.0, "symbol": symbol},
+        ]
+
+    monkeypatch.setattr(server.tencent_quote, "kline", fake_kline)
+
+    class FixedPlanner:
+        def __init__(self, *_args):
+            pass
+        def plan(self, _question, _scope, capabilities, *, authoritative_intent=None, **_kwargs):
+            plan = safe_market_plan(authoritative_intent, capabilities.available_kinds,
+                                    capabilities.max_external_calls)
+            return PlanningResult("validated" if plan else "unavailable", plan)
+
+    class BoundedAnswerer:
+        def answer_from_context(self, _question, **kwargs):
+            assert kwargs["market_analysis"] is True
+            assert kwargs["market_intent"] == "market_recap"
+            assert any(source.category == "market" and source.payload for source in kwargs["context"].sources)
+            yield {"type": "done", "answer": "指数样本显示今日回落；但本轮没有新闻证据，不能确认下跌原因。",
+                   "market_claims": [], "market_draft_error": "", "citations": [], "model": "fixture", "usage": {}}
+
+    monkeypatch.setattr(server, "ExecutionPlanner", FixedPlanner)
+    monkeypatch.setattr(server, "rag_qa", BoundedAnswerer())
+    events = _read_sse(client.post("/api/chat/stream", json={
+        "question": "为什么今天跌得这么狠？", "use_mcp": False,
+    }))
+
+    plan = _event(events, "execution_plan")
+    run = _event(events, "done")["run"]
+    assert plan["source_mode"] == "market_recap"
+    assert "指数样本显示今日回落" in _event(events, "done")["answer"]
+    assert "不能确认下跌原因" in _event(events, "done")["answer"]
+    assert run["status"] == "partial"
+    assert index_calls == ["sh000001", "sz399001", "sz399006", "sh000688"]
+
+
 def test_orphan_hong_kong_market_request_does_not_call_a_share_sources(client, env, monkeypatch, tmp_path):
     from financial_report_fetcher.rag.config import RagConfig
     from webapp.chat_store import ChatStore
