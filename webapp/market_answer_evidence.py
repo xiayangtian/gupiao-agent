@@ -367,10 +367,12 @@ def _validate_source_claim(
 
     # Retrieval/global timestamps must not relabel an explicitly dated quote row.
     # Historical rows may legitimately predate source.as_of when anchored locally.
-    if isinstance(row, Mapping) and row.get("time") not in (None, ""):
-        row_day = _date_from(row["time"])
-        if row_day is None or claim.period != row_day.isoformat():
-            return None, "market_time_mismatch"
+    if isinstance(row, Mapping):
+        for key in ("time", "date"):
+            if row.get(key) not in (None, ""):
+                row_day = _date_from(row[key])
+                if row_day is None or claim.period != row_day.isoformat():
+                    return None, "market_time_mismatch"
 
     observed_time = source.as_of
     if claim.time_pointer:

@@ -139,6 +139,61 @@ def test_tencent_volume_claim_preserves_native_lot_unit(operation, unit):
         assert result.rejected == ("market_unit_mismatch",)
 
 
+@pytest.mark.parametrize("row_date,accepted", [
+    ("2026-10-16", False),
+    ("invalid-date", False),
+    ("2026-10-19", True),
+])
+@pytest.mark.parametrize("time_pointer", ["", "/as_of"])
+def test_kline_row_date_cannot_be_overridden_by_retrieval_time(row_date, accepted, time_pointer):
+    api = _api()
+    from webapp.chat_models import Scope
+
+    source = _market_source(
+        operation="kline", request_context={"symbol": "sh000001"},
+        payload={"as_of": "2026-10-19", "bars": [{"date": row_date, "close": 3000}]},
+    )
+    draft = api.parse_market_answer_draft(json.dumps(_draft(
+        metric="index_close", value=3000, unit="点", entity_scope="index",
+        company_code="000001", value_pointer="/bars/0/close",
+        identity_pointer="", time_pointer=time_pointer,
+    ), ensure_ascii=False))
+    result = api.validate_market_answer_claims(
+        draft, sources=(source,), existing_facts=(),
+        scope=Scope.company_only("000001", "合成指数"),
+        window=None, intent="market_trend",
+    )
+    if accepted:
+        assert result.status == "passed"
+        assert result.facts[0].period == row_date
+    else:
+        assert result.status == "blocked"
+        assert not result.facts
+        assert result.rejected == ("market_time_mismatch",)
+
+
+def test_historical_kline_claim_retains_its_row_date():
+    api = _api()
+    from webapp.chat_models import Scope
+
+    source = _market_source(
+        operation="kline", request_context={"symbol": "sh000001"},
+        payload={"bars": [{"date": "2026-10-16", "close": 3000}]},
+    )
+    draft = api.parse_market_answer_draft(json.dumps(_draft(
+        metric="index_close", value=3000, unit="点", entity_scope="index",
+        company_code="000001", period="2026-10-16", value_pointer="/bars/0/close",
+        identity_pointer="", time_pointer="/bars/0/date",
+    ), ensure_ascii=False))
+    result = api.validate_market_answer_claims(
+        draft, sources=(source,), existing_facts=(),
+        scope=Scope.company_only("000001", "合成指数"),
+        window=None, intent="market_trend",
+    )
+    assert result.status == "passed"
+    assert result.facts[0].period == "2026-10-16"
+
+
 def test_market_claim_is_bound_to_the_current_source_value_identity_and_time():
     api = _api()
     from webapp.chat_models import Scope
