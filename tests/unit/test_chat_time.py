@@ -45,6 +45,25 @@ def test_timestamp_strings_select_same_shanghai_day_as_datetimes(timestamp):
     assert string_result.status == datetime_result.status
 
 
+@pytest.mark.parametrize("expression", ["近21年", "近30年", "近三十年"])
+def test_financial_rolling_period_never_silently_truncates(expression):
+    assert _api().resolve_financial_period_range(expression, NOW) is None
+
+
+def test_financial_rolling_period_preserves_limit_and_leap_day():
+    resolve = _api().resolve_financial_period_range
+    assert resolve("近20年", NOW) == (date(2006, 10, 5), date(2026, 10, 5))
+    assert resolve("近一年", datetime(2024, 2, 29, tzinfo=SH)) == (
+        date(2023, 2, 28), date(2024, 2, 29),
+    )
+
+
+def test_financial_rolling_period_rejects_calendar_underflow():
+    assert _api().resolve_financial_period_range(
+        "近20年", datetime(10, 1, 1, tzinfo=SH),
+    ) is None
+
+
 def test_last_week_is_previous_calendar_week_in_shanghai():
     api = _api()
     window = api.resolve_market_window("A股上周复盘", NOW)
@@ -335,11 +354,11 @@ def test_financial_period_range_resolves_rolling_years_and_quarters_with_fixed_c
     ("十二", "12", 12),
     ("十九", "19", 19),
     ("二十", "20", 20),
-    ("二十一", "21", 20),  # Preserve the existing bounded lookback.
+    ("二十一", "21", None),  # Over-limit periods fail rather than truncate.
 ])
 def test_financial_rolling_years_chinese_and_numeric_periods_agree(chinese, numeric, years):
     api = _api()
-    expected = (date(2026 - years, 10, 5), date(2026, 10, 5))
+    expected = (date(2026 - years, 10, 5), date(2026, 10, 5)) if years is not None else None
     expression = api.resolve_financial_period(f"近{chinese}年净利润趋势")
     assert expression == f"近{chinese}年"
     assert api.resolve_financial_period_range(expression, NOW) == expected

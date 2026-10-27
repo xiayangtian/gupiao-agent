@@ -256,9 +256,10 @@ def resolve_financial_period_range(expression: str, now: datetime | None = None)
         return date(number, 1, 1), date(number, 12, 31)
     if rolling:
         count = _chinese_count(rolling.group(1))
-        if count is None or count < 1:
+        # Reject unsupported spans instead of verifying a shorter period than
+        # the user requested. Keep the existing twenty-year safety bound.
+        if count is None or not 1 <= count <= 20 or count >= today.year:
             return None
-        count = min(20, count)
         try:
             start = today.replace(year=today.year - count)
         except ValueError:
