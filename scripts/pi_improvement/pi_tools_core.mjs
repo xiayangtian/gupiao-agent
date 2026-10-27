@@ -33,6 +33,48 @@ const MAX_VALIDATION_OUTPUT_BYTES = 12 * 1024;
 const MAX_TOOL_RESULT_BYTES = 30 * 1024;
 const dec = new TextDecoder("utf-8", { fatal: true });
 
+export function readTrustedContext(environment = process.env) {
+  const root = environment.PI_IMPROVEMENT_ROOT;
+  const roundNumber = Number(environment.PI_IMPROVEMENT_ROUND);
+  const maxRounds = Number(environment.PI_IMPROVEMENT_MAX_ROUNDS);
+  const pythonExecutable = environment.PI_IMPROVEMENT_PYTHON;
+  const gitExecutable = environment.PI_IMPROVEMENT_GIT;
+  const validationScript = environment.PI_IMPROVEMENT_VALIDATION_SCRIPT;
+  if (
+    typeof root !== "string" || !path.isAbsolute(root) ||
+    !Number.isInteger(roundNumber) || roundNumber < 1 ||
+    !Number.isInteger(maxRounds) || maxRounds < 1 ||
+    typeof pythonExecutable !== "string" || !path.isAbsolute(pythonExecutable) ||
+    typeof gitExecutable !== "string" || !path.isAbsolute(gitExecutable) ||
+    typeof validationScript !== "string" || !path.isAbsolute(validationScript)
+  ) {
+    throw new Error("Pi improvement controller context is missing or invalid");
+  }
+
+  let protectedPaths = [];
+  const rawProtectedPaths = environment.PI_IMPROVEMENT_PROTECTED_PATHS;
+  if (rawProtectedPaths) {
+    try {
+      protectedPaths = JSON.parse(rawProtectedPaths);
+    } catch {
+      throw new Error("Pi improvement protected path policy is invalid");
+    }
+  }
+  if (!Array.isArray(protectedPaths) || protectedPaths.some((item) => typeof item !== "string" || item.length === 0)) {
+    throw new Error("Pi improvement protected path policy is invalid");
+  }
+
+  return Object.freeze({
+    root: path.resolve(root),
+    roundNumber,
+    maxRounds,
+    pythonExecutable: path.resolve(pythonExecutable),
+    gitExecutable: path.resolve(gitExecutable),
+    validationScript: path.resolve(validationScript),
+    protectedPaths: Object.freeze([...protectedPaths]),
+  });
+}
+
 function textResult(text, details = undefined, extra = {}) {
   return { content: [{ type: "text", text }], details, ...extra };
 }
@@ -71,7 +113,11 @@ function assertContext(context) {
   if (!context || typeof context.root !== "string" || !path.isAbsolute(context.root)) {
     throw new Error("controller supplied an invalid worktree root");
   }
-  if (!Number.isInteger(context.roundNumber) || context.roundNumber < 1 || context.roundNumber > 5) {
+  if (
+    !Number.isInteger(context.maxRounds) || context.maxRounds < 1 ||
+    !Number.isInteger(context.roundNumber) || context.roundNumber < 1 ||
+    context.roundNumber > context.maxRounds
+  ) {
     throw new Error("controller supplied an invalid round number");
   }
   if (typeof context.pythonExecutable !== "string" || !path.isAbsolute(context.pythonExecutable)) {

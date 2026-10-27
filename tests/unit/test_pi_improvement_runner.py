@@ -66,7 +66,9 @@ def test_runner_accepts_round_twenty_and_sets_matching_prompt_and_environment(tm
 
     args = fake_pi_recorded_args(tmp_path)
     assert "Round: 20 of 20" in args[-1]
-    assert fake_pi_recorded_environment(tmp_path)["PI_IMPROVEMENT_ROUND"] == "20"
+    environment = fake_pi_recorded_environment(tmp_path)
+    assert environment["PI_IMPROVEMENT_ROUND"] == "20"
+    assert environment["PI_IMPROVEMENT_MAX_ROUNDS"] == "20"
 
 
 def test_runner_loads_context_files_as_repository_relative_prompt_data(tmp_path):

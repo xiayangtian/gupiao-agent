@@ -41,14 +41,20 @@ const pi = {
   on(event, handler) { lifecycle.set(event, handler); },
   setActiveTools(names) { active = names; },
 };
-registerImprovementTools(pi, {
-  root,
-  protectedPaths: JSON.parse(process.argv[7] || '[]'),
-  roundNumber: 1,
-  pythonExecutable,
-  gitExecutable,
-  validationScript,
-}, Type);
+try {
+  registerImprovementTools(pi, {
+    root,
+    protectedPaths: JSON.parse(process.argv[7] || '[]'),
+    roundNumber: Number(process.argv[8] || '1'),
+    maxRounds: Number(process.argv[9] || '20'),
+    pythonExecutable,
+    gitExecutable,
+    validationScript,
+  }, Type);
+} catch (error) {
+  console.log(JSON.stringify({ contextError: error.message }));
+  process.exit(0);
+}
 const activeDuringLoad = [...active];
 const sessionStart = lifecycle.get('session_start');
 if (sessionStart) await sessionStart({}, {});
@@ -66,7 +72,31 @@ console.log(JSON.stringify({ tools: tools.map((tool) => tool.name), modes: tools
 """
 
 
-def _run_core(root: Path, calls=(), env=None, validation_script: Path | None = None, protected_paths=()):
+_CONTEXT_SCRIPT = r"""
+import { pathToFileURL } from 'node:url';
+const { readTrustedContext } = await import(pathToFileURL(process.argv[1]).href);
+console.log(JSON.stringify(readTrustedContext(JSON.parse(process.argv[2]))));
+"""
+
+
+def _read_context(root: Path, env):
+    node = shutil.which("node")
+    assert node
+    completed = subprocess.run(
+        [node, "--input-type=module", "-e", _CONTEXT_SCRIPT, str(_CORE), json.dumps(env)],
+        cwd=root,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return json.loads(completed.stdout)
+
+
+def _run_core(
+    root: Path, calls=(), env=None, validation_script: Path | None = None,
+    protected_paths=(), round_number=1, max_rounds=20,
+):
     node = shutil.which("node")
     git = shutil.which("git")
     assert node and git
@@ -75,7 +105,11 @@ def _run_core(root: Path, calls=(), env=None, validation_script: Path | None = N
     if env:
         process_env.update(env)
     completed = subprocess.run(
-        [node, "--input-type=module", "-e", _NODE_SCRIPT, str(_CORE), str(root), sys.executable, str(script), json.dumps(calls), git, json.dumps(protected_paths)],
+        [
+            node, "--input-type=module", "-e", _NODE_SCRIPT, str(_CORE), str(root),
+            sys.executable, str(script), json.dumps(calls), git, json.dumps(protected_paths),
+            str(round_number), str(max_rounds),
+        ],
         cwd=root,
         env=process_env,
         text=True,
@@ -88,6 +122,37 @@ def _run_core(root: Path, calls=(), env=None, validation_script: Path | None = N
 
 def _tool_result(payload, index=0):
     return payload["results"][index]
+
+
+def test_extension_context_uses_the_controller_supplied_round_limit():
+    root = Path(__file__).resolve().parents[2]
+    context = _read_context(root, {
+        "PI_IMPROVEMENT_ROOT": str(root),
+        "PI_IMPROVEMENT_ROUND": "6",
+        "PI_IMPROVEMENT_MAX_ROUNDS": "20",
+        "PI_IMPROVEMENT_PYTHON": sys.executable,
+        "PI_IMPROVEMENT_GIT": shutil.which("git"),
+        "PI_IMPROVEMENT_VALIDATION_SCRIPT": str(root / "scripts" / "pi_improvement" / "validation.py"),
+        "PI_IMPROVEMENT_PROTECTED_PATHS": "[]",
+    })
+
+    assert context["roundNumber"] == 6
+    assert context["maxRounds"] == 20
+
+
+def test_core_accepts_round_six_and_twenty_with_twenty_round_context():
+    root = Path(__file__).resolve().parents[2]
+    for round_number in (6, 20):
+        payload = _run_core(root, round_number=round_number, max_rounds=20)
+        assert "contextError" not in payload
+        assert payload["tools"] == _TOOL_NAMES
+
+
+def test_core_rejects_rounds_outside_the_controller_supplied_limit():
+    root = Path(__file__).resolve().parents[2]
+    for round_number, max_rounds in ((21, 20), (1, 0)):
+        payload = _run_core(root, round_number=round_number, max_rounds=max_rounds)
+        assert payload.get("contextError")
 
 
 def test_core_registers_only_the_seven_allowlisted_tools():

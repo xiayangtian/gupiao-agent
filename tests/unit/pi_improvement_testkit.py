@@ -72,7 +72,7 @@ def make_fake_pi(
         "with open(args_path, 'w', encoding='utf-8') as stream:\n"
         "    json.dump(sys.argv[1:], stream)\n"
         "with open(env_path, 'w', encoding='utf-8') as stream:\n"
-        "    json.dump({key: os.environ.get(key) for key in ('PI_IMPROVEMENT_ROOT', 'PI_IMPROVEMENT_ROUND', 'PI_IMPROVEMENT_PYTHON', 'PI_IMPROVEMENT_GIT', 'PI_IMPROVEMENT_VALIDATION_SCRIPT', 'PI_SKIP_VERSION_CHECK', 'NODE_OPTIONS', 'NODE_PATH', 'OPENAI_API_KEY')}, stream)\n"
+        "    json.dump({key: os.environ.get(key) for key in ('PI_IMPROVEMENT_ROOT', 'PI_IMPROVEMENT_ROUND', 'PI_IMPROVEMENT_MAX_ROUNDS', 'PI_IMPROVEMENT_PYTHON', 'PI_IMPROVEMENT_GIT', 'PI_IMPROVEMENT_VALIDATION_SCRIPT', 'PI_SKIP_VERSION_CHECK', 'NODE_OPTIONS', 'NODE_PATH', 'OPENAI_API_KEY')}, stream)\n"
         "for event in events:\n"
         "    print(json.dumps(event, ensure_ascii=False, separators=(',', ':')), flush=True)\n"
         "if stderr_text:\n"
