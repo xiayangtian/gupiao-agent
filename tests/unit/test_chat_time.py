@@ -79,6 +79,32 @@ def test_natural_days_share_the_calendar_day_limit(phrase):
     assert _api().resolve_market_window(f"000001股价走势{phrase}", NOW) is None
 
 
+@pytest.mark.parametrize("expression", [
+    "2026-9-29至2026-10-2", "2026-09-29至2026-10-02",
+])
+def test_explicit_date_range_accepts_unpadded_month_and_day(expression):
+    window = _api().resolve_market_window(f"600001股价走势{expression}", NOW)
+
+    assert window is not None
+    assert window.start_date == date(2026, 9, 29)
+    assert window.end_date == date(2026, 10, 2)
+
+
+@pytest.mark.parametrize("expression", ["2026-9-2", "2026-09-02"])
+def test_explicit_single_date_accepts_unpadded_month_and_day(expression):
+    window = _api().resolve_market_window(f"600001股价{expression}", NOW)
+
+    assert window is not None
+    assert window.start_date == window.end_date == date(2026, 9, 2)
+
+
+@pytest.mark.parametrize("expression", [
+    "2026-2-30", "2026-13-1", "2026-10-6", "2026-10-2至2026-9-29",
+])
+def test_unpadded_dates_preserve_calendar_and_future_validation(expression):
+    assert _api().resolve_market_window(f"600001股价走势{expression}", NOW) is None
+
+
 def test_explicit_date_range_is_inclusive():
     window = _api().resolve_market_window("2026-09-29至2026-10-02股价", NOW)
 

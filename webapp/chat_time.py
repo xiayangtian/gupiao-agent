@@ -51,6 +51,11 @@ def _parse_date(value: Any) -> date | None:
     if not text:
         return None
     try:
+        # Request date expressions allow one- or two-digit months and days.
+        # Normalize exact dates only; retain existing timestamp parsing.
+        match = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
+        if match:
+            return date(*(int(part) for part in match.groups()))
         return date.fromisoformat(text[:10])
     except ValueError:
         return None
