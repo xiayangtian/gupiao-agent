@@ -1,0 +1,1 @@
+superpowers/specs/2026-10-27-chat-agent-langgraph-migration-design.md
