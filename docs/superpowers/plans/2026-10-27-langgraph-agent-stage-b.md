@@ -81,4 +81,4 @@
 - [x] 聚焦 graph/RAG/policy/scope/API/recovery 验证：Agent graph/来源/上下文/RAG/请求解析/ASGI/运行恢复/历史契约共 606 passed。`compileall` 与 `git diff --check` 通过。
 - [x] 合同对比以 run status、冻结 scope、工具策略、物理预算、证据 artifact/fact、历史单次持久化、断线/取消终态为判据；未以措辞相似性推断质量提升。general web 无可核验来源时返回受控 limitation，财报答案缺页码引用时标 partial。
 - [x] 只切换普通知识/RAG/general-web 图路径；行情/研究未迁移且仍只进入旧 handler。此为阶段 B，不声明全体 Agent 已迁移。
-- [ ] 合入本地 `main` 并记录合并 SHA；完成后更新功能目录与设计台账阶段 B 证据。远端 push 未授权，不执行。
+- [x] 本地 `main` 从 `855131b` 快进至 `10e0b7c`；合入后聚焦 graph/RAG/policy/scope/API/recovery/history suite 606 passed。功能目录与设计台账记录该 SHA；远端 push 未授权，未执行。

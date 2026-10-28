@@ -133,9 +133,9 @@
 - Modify: `docs/FEATURE-CATALOG.md` 仅在本阶段可见能力改变时；阶段 A 不宣称用户能力已迁移。
 - Modify: `docs/superpowers/DESIGN-REGISTRY.md`：记录阶段 A 的实现状态与后续阶段关系。
 
-- [ ] 执行阶段 A 所有五个新增单测文件；执行 agent contract、chat_runs、recovery、scope/policy、RAG QA 的聚焦旧回归。
-- [ ] 执行 Python compile 检查、`pip check`、`git diff --check`；检查测试不产生 provider 网络请求。
-- [ ] 确认 runtime 仅由 app lifespan 建立且生产问答仍走旧实现；旧 endpoint/SSE contract 基线一致。
-- [ ] 记录 LangGraph/checkpointer/model adapter 精确版本、并发/重启实测及未验证功能，不写“全系统已迁移”。
-- [ ] 如果任何存储并发、provider tool-call 或安全字段测试失败，阶段 A 阻塞并保留旧线上路径，不切换用户流量。
-- [ ] 提交阶段 A 验收记录；阶段 B 只有阶段 A 证据通过后才能开始接线。
+- [x] 执行阶段 A 新增单测与 agent contract/运行恢复/scope/policy/RAG 聚焦回归；阶段 A focused suite 133 passed。
+- [x] 执行 Python compile、isolated dependency `pip check`、`git diff --check`；测试仅用 fake provider、不发起真实来源/模型请求。
+- [x] runtime 由 app lifespan 创建/关闭；阶段 A 时 `/api/chat/stream` 仍用原实现，旧 endpoint/SSE contract 保持。
+- [x] 记录 LangGraph 1.2.18、SQLite saver 3.1.2、langchain-openai 1.0.3/OpenAI SDK 1.109.1；4 并发线程各执行 20 次 transition，关闭重开后可读且隔离。SQLite 仅验证单机本地，不宣称多进程/托管适用。
+- [x] 阶段 A focused checks 无存储并发、provider schema 或安全字段失败；未启用用户流量，阶段 B 通过后再单独切换所覆盖路由。
+- [x] 阶段 A 基础设施提交 `e47471d`，与阶段 B 一并于 `10e0b7c` 快进合入本地 `main`；阶段 B 已开始并完成，不代表全 Agent 迁移。
