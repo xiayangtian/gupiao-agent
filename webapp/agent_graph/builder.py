@@ -1,7 +1,7 @@
 """Graph construction entry point.
 
-Stage A exposes a deterministic smoke graph only. User-facing production routes
-remain on the existing executor until their domain graphs pass later stage gates.
+User-facing graph builders are introduced stage by stage. Server routing must
+keep each domain on its legacy path or fail closed until that domain passes its gate.
 """
 
 from __future__ import annotations
@@ -26,6 +26,10 @@ from webapp.agent_graph.nodes.generation import (
 )
 from webapp.agent_graph.nodes.tools import dispatch_tools, generate_with_tools
 from webapp.agent_graph.nodes.verification import verify_answer_candidate
+from webapp.agent_graph.nodes.market import (
+    execute_next_market_step, finish_market_sources, next_market_node, synthesize_market_answer,
+    validate_market_request, verify_market_answer,
+)
 from webapp.agent_graph.tools import ControlledToolRegistry
 
 
@@ -73,8 +77,8 @@ def build_routing_graph(*, checkpointer: Any):
 def build_general_chat_graph(*, checkpointer: Any, model: Any, services: Any):
     """Build frozen routing, clarification, RAG, direct-knowledge, and web paths.
 
-    Market/research paths remain on their single legacy handlers until their
-    later migration stages pass their own gates.
+    The market subgraph has a dedicated builder and is routed by the server only
+    behind its Stage C gate; research remains on its legacy handler until Stage D.
     """
     _require_checkpointer(checkpointer)
     builder = StateGraph(AgentGraphState)
@@ -104,6 +108,7 @@ def build_general_chat_graph(*, checkpointer: Any, model: Any, services: Any):
         "clarification": "clarification",
         "local_rag": "retrieve_rag" if rag_qa is not None else "route_unavailable",
         "general_web": "web_agent" if isinstance(tool_registry, ControlledToolRegistry) else "route_unavailable",
+        "market_graph": "route_unavailable",
         "legacy_market": "route_unavailable",
         "legacy_research": "route_unavailable",
         "blocked": "route_unavailable",
@@ -125,6 +130,34 @@ def build_general_chat_graph(*, checkpointer: Any, model: Any, services: Any):
     builder.add_edge("finalize_answer", END)
     builder.add_edge("clarification", END)
     builder.add_edge("route_unavailable", END)
+    return builder.compile(checkpointer=checkpointer)
+
+
+def build_market_graph(*, checkpointer: Any, services: Any):
+    """Build a checkpointed market-source subgraph over frozen server contracts."""
+    _require_checkpointer(checkpointer)
+    builder = StateGraph(AgentGraphState)
+    builder.add_node("validate_market", lambda state: validate_market_request(state, services=services))
+    builder.add_node("execute_market_step", lambda state: execute_next_market_step(state, services=services))
+    builder.add_node("finish_market_sources", finish_market_sources)
+    builder.add_node("synthesize_market", lambda state: synthesize_market_answer(state, services=services))
+    builder.add_node("verify_market", lambda state: verify_market_answer(state, services=services))
+    builder.add_edge(START, "validate_market")
+    builder.add_conditional_edges("validate_market", lambda state: (
+        "execute" if state.get("route") == "market_graph" and not state.get("market_error_code") else "end"
+    ), {"execute": "execute_market_step", "end": END})
+    builder.add_conditional_edges("execute_market_step", lambda state: (
+        "stop" if state.get("stage") == "terminal" else
+        "execute" if next_market_node(state) == "execute" else
+        "synthesize" if callable(_service(services, "market_synthesizer"))
+        and callable(_service(services, "market_verifier")) else "finish"
+    ), {
+        "execute": "execute_market_step", "synthesize": "synthesize_market",
+        "finish": "finish_market_sources", "stop": END,
+    })
+    builder.add_edge("synthesize_market", "verify_market")
+    builder.add_edge("verify_market", END)
+    builder.add_edge("finish_market_sources", END)
     return builder.compile(checkpointer=checkpointer)
 
 

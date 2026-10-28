@@ -75,7 +75,7 @@ def safe_market_plan(
     steps: list[ExecutionStep] = [ExecutionStep(required_kind, required_kind, True)]
     if (intent == "market_recap" and "market_overview" in available_kinds
             and max_external_calls >= costs.get("market_indices", 4) + costs.get("market_overview", 3)):
-        steps.append(ExecutionStep("overview", "market_overview", True, (required_kind,)))
+        steps.append(ExecutionStep("overview", "market_overview", False, (required_kind,)))
     answer_dependencies = tuple(step.id for step in steps)
     steps.append(ExecutionStep("answer", "answer", True, answer_dependencies))
     plan = ExecutionPlan(

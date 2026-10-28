@@ -1,10 +1,12 @@
 import sqlite3
 import threading
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 
 from webapp.chat_models import Scope, SourcePolicy
 from webapp.source_call_ledger import SQLiteSourceCallLedger
 from webapp.source_runtime import CallBudget, SourceCall, SourceResult, SourceRuntime
+from webapp.source_adapters import normalize_source
 
 
 def _ledger(path):
@@ -46,6 +48,35 @@ def test_completed_source_result_reuses_persisted_content_after_runtime_restart(
     assert first.call_id == second.call_id
     assert calls == ["called"]
     assert second_runtime.budget.snapshot() == {"total": 1, "market": 0, "web": 1}
+    connection.close()
+
+
+def test_cached_market_quote_rehydrates_bounded_payload_after_runtime_restart(tmp_path):
+    path = tmp_path / "market-quote-ledger.sqlite3"
+    connection, ledger = _ledger(path)
+    scope = replace(Scope.company_only("600519", "Synthetic Company"),
+                    source_policy=SourcePolicy(local_pdf=False, market_data=True))
+    call = SourceCall("tencent", "quote", "market", {"symbol": "600519"})
+    original = normalize_source(call, {
+        "as_of": "2026-10-28",
+        "data": [{"symbol": "600519", "price": 123.4, "date": "2026-10-28"}],
+    })
+    calls = []
+    first_runtime = SourceRuntime(scope, CallBudget(total=1, market=1, web=0),
+                                  lambda _call: True, ledger=ledger, run_id="run-market-quote-1")
+    first = first_runtime.call(call, lambda: calls.append("called") or original)
+    connection.close()
+    connection, ledger = _ledger(path)
+    second_runtime = SourceRuntime(scope, CallBudget(total=1, market=1, web=0),
+                                   lambda _call: True, ledger=ledger, run_id="run-market-quote-1")
+    second = second_runtime.call(call, lambda: calls.append("duplicated") or original)
+
+    assert first.payload == second.payload == ({"symbol": "600519", "price": 123.4},)
+    assert second.as_of == "2026-10-28"
+    assert first.call_id == second.call_id
+    assert second.request_context == {"symbol": "600519"}
+    assert calls == ["called"]
+    assert second_runtime.budget.snapshot() == {"total": 1, "market": 1, "web": 0}
     connection.close()
 
 

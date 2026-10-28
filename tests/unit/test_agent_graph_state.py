@@ -88,6 +88,33 @@ def test_question_cannot_smuggle_credentials_into_checkpoint_state():
         validate_graph_input(raw)
 
 
+def test_state_accepts_market_graph_route_for_frozen_market_contract():
+    raw = _valid_state()
+    raw.update({
+        "route": "market_graph",
+        "source_mode": "external_market",
+        "intent_decision": {
+            "intent": "realtime_market", "confidence": "high", "needs_local_pdf": False,
+            "needs_market_data": True, "needs_web": False, "comparison_periods": [],
+        },
+        "tool_policy": ToolPolicy(
+            intent="realtime_market", max_calls=1,
+        ).to_dict(),
+    })
+
+    assert validate_graph_input(raw)["route"] == "market_graph"
+
+
+def test_market_plan_budget_is_checkpointed_and_strictly_bounded():
+    raw = _valid_state()
+    raw["market_plan_budget"] = 16
+    assert checkpoint_projection(validate_graph_input(raw))["market_plan_budget"] == 16
+
+    raw["market_plan_budget"] = True
+    with pytest.raises(ValueError, match="market_plan_budget"):
+        validate_graph_input(raw)
+
+
 def test_state_accepts_bounded_route_and_retrieval_projection():
     raw = _valid_state()
     raw.update({

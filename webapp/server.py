@@ -88,10 +88,12 @@ from .chat_execution import (
 )
 from .chat_intent import ChatIntentAnalysis
 from .chat_intent_analyzer import ChatIntentAnalysisError, ChatIntentAnalyzer
-from .chat_request_resolution import Clarification, ResolvedRequest, resolve_chat_request, serialize_market_window
+from .chat_request_resolution import (
+    Clarification, ResolvedRequest, resolve_chat_request, serialize_market_window,
+)
 from .chat_runs import ChatEventChannel, ChatRunCancelled, ChatRunControl, ChatRunDeadlineExceeded, ChatRunRegistry
 from .source_adapters import SourceAccess
-from .source_runtime import AnswerContext, SourceCall, SourceCoverage, SourceResult
+from .source_runtime import AnswerContext, SourceCall, SourceCoverage, SourceResult, SourceRuntime
 from .search_usage_store import SearchUsageStore
 from .chat_facts import FactNormalizer, derive_available_facts, detect_conflicts
 from .chat_models import (
@@ -100,10 +102,11 @@ from .chat_models import (
 )
 from .market_answer_evidence import parse_market_answer_draft, validate_market_answer_claims
 from .chat_policy import ToolAvailability, ToolPolicyResolver
-from .execution_plan import ExecutionPlan
+from .execution_plan import ExecutionPlan, ExecutionStep
 from .execution_planner import ExecutionPlanner, PlanningCapabilities, PlanningResult, safe_market_plan
 from .execution_executor import (
-    ExecutionExecutor, include_previous_market_bar, market_kline_grain, market_kline_request_count,
+    ExecutionExecutor, ExecutionResult, ExecutionStepResult, include_previous_market_bar,
+    market_kline_grain, market_kline_request_count,
 )
 from .chat_verifier import (
     BLOCKED_ANSWER_NOTICE, ClaimVerifier, has_authorized_retrieval_evidence,
@@ -113,8 +116,11 @@ from .chat_scope import ScopeRequest, ScopeResolution, ScopeResolver
 from .chat_time import MarketWindow, resolve_financial_period, resolve_financial_period_range, resolve_market_window, select_market_bars
 from .market_breadth import get_market_snapshot, load_a_share_index_kline
 from .chat_store import ChatStore
-from .agent_graph.builder import build_agent_graph, build_general_chat_graph
+from .agent_graph.builder import build_agent_graph, build_general_chat_graph, build_market_graph
 from .agent_graph.nodes.intake import prepare_agent_graph_state
+from .agent_graph.nodes.market import source_result_from_state, source_result_to_state
+from .agent_graph.market_plan import build_market_plan
+from .agent_graph.state import validate_graph_input
 from .agent_graph.model_provider import create_chat_model
 from .agent_graph.routing import resolve_agent_route
 from .agent_graph.tools import ControlledToolRegistry, ToolSpec
@@ -166,6 +172,7 @@ def _positive_int_env(name: str, default: int) -> int:
 
 
 LANGGRAPH_GENERAL_CHAT_ENABLED = os.getenv("CHAT_AGENT_GRAPH_GENERAL_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
+LANGGRAPH_MARKET_CHAT_ENABLED = os.getenv("CHAT_AGENT_GRAPH_MARKET_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
 CHAT_RUN_MAX_WORKERS = _positive_int_env("CHAT_RUN_MAX_WORKERS", 4)
 CHAT_RUN_EVENT_BUFFER = _positive_int_env("CHAT_RUN_EVENT_BUFFER", 64)
 CHAT_RUN_TIMEOUT_SECONDS = _positive_int_env("CHAT_RUN_TIMEOUT_SECONDS", 120)
@@ -785,6 +792,315 @@ def _build_langgraph_request(
         history=history,
     )
     return runtime, state, graph_policy, route
+
+
+def _market_graph_callbacks(
+    *, chat_qa: Any, scope: Scope, question: str, market_intent: str,
+    market_window: MarketWindow, history: Sequence[Mapping[str, Any]],
+    personal_background: str, answer_depth: str, brief_requested: bool,
+) -> tuple[Callable[[Mapping[str, Any]], Mapping[str, Any]], Callable[[Mapping[str, Any]], Mapping[str, Any]]]:
+    """Build synthesis/verification services over graph-checkpointed source results."""
+    def sources_from_state(state: Mapping[str, Any]) -> list[SourceResult]:
+        sources = []
+        for item in state.get("market_step_results", []):
+            result = item.get("result") if isinstance(item, Mapping) else None
+            raw_sources = result.get("sources", []) if isinstance(result, Mapping) else []
+            for raw in raw_sources if isinstance(raw_sources, list) else []:
+                if isinstance(raw, Mapping):
+                    sources.append(source_result_from_state(raw))
+        return sources
+
+    def visible_context(sources: Sequence[SourceResult]) -> tuple[AnswerContext, list[Fact]]:
+        projection = project_sources(sources, scope)
+        facts = list(projection.facts)
+        if (market_intent == "market_recap" and market_window.start_date is not None
+                and market_window.start_date == market_window.end_date):
+            relations = tuple(relation for phrase, relation in (("同比", "yoy"), ("环比", "qoq"))
+                              if phrase in question)
+            facts.extend(derive_available_facts(
+                facts, relations=relations, percentage_points="百分点" in question, index_delta=True,
+            ))
+        fact_ids: set[str] = set()
+        facts = [fact for fact in facts if not (fact.id in fact_ids or fact_ids.add(fact.id))]
+        visible_by_id: dict[str, Fact] = {}
+        projected_sources = []
+        for source in sources:
+            call_prefix = f"{source.call_id}:" if source.call_id else ""
+            pointer_prefix = f"{source.call_id}#" if source.call_id else ""
+            tool_evidence_id = f"tool:{source.provider}:{source.operation}"
+            source_facts = tuple(
+                fact for fact in facts
+                if source.category == "market" and fact.source_category in {"market", "mcp"}
+                and any(evidence_id == tool_evidence_id
+                        or (call_prefix and evidence_id.startswith(call_prefix))
+                        or (pointer_prefix and evidence_id.startswith(pointer_prefix))
+                        for evidence_id in fact.evidence_ids)
+            )
+            source_facts = _market_prompt_facts(
+                source_facts, operation=source.operation, intent=market_intent, window=market_window,
+            )
+            visible_by_id.update({fact.id: fact for fact in source_facts})
+            projected_sources.append(
+                replace(source, facts=source_facts, content="" if source_facts else source.content)
+                if source.category == "market" else source
+            )
+        return AnswerContext(tuple(projected_sources)), list(visible_by_id.values())
+
+    def synthesize(state: Mapping[str, Any]) -> Mapping[str, Any]:
+        sources = sources_from_state(state)
+        if market_task_status(market_intent, scope, market_window, sources, "passed") == "failed":
+            return {"answer": "本轮未取得与请求对象和时间范围匹配的可核验行情数据。",
+                    "market_claims": [], "market_draft_error": "", "model": ""}
+        context, _facts = visible_context(sources)
+        answer_question = question
+        if market_task_status(market_intent, scope, market_window, sources, "passed") == "partial":
+            answer_question += "\n\n服务端限制：行情证据仅覆盖列明的主体、日期和来源；不得推断未覆盖时段或把指数样本表述为整体市场广度。"
+        answerer = getattr(chat_qa, "answer_from_context", None)
+        if not callable(answerer):
+            return {"answer": "", "market_claims": [], "market_draft_error": "invalid_market_draft", "model": ""}
+        kwargs: dict[str, Any] = {
+            "context": context, "history": list(history), "scope": scope, "run_id": "",
+            "market_analysis": True, "market_intent": market_intent,
+            "market_window": market_window, "answer_depth": answer_depth,
+            "brief_requested": brief_requested,
+        }
+        try:
+            parameters = inspect.signature(answerer).parameters
+            accepts_kwargs = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
+            if not accepts_kwargs:
+                kwargs = {key: value for key, value in kwargs.items() if key in parameters}
+            events = _with_chat_background(answerer, personal_background)(answer_question, **kwargs)
+            terminal = next((event for event in events if isinstance(event, Mapping) and event.get("type") == "done"), None)
+        except Exception:
+            terminal = None
+        if terminal is None:
+            return {"answer": "", "market_claims": [], "market_draft_error": "invalid_market_draft", "model": ""}
+        claims = terminal.get("market_claims")
+        return {
+            "answer": terminal.get("answer") if isinstance(terminal.get("answer"), str) else "",
+            "market_claims": claims if isinstance(claims, list) else [],
+            "market_draft_error": terminal.get("market_draft_error") or "",
+            "model": terminal.get("model") if isinstance(terminal.get("model"), str) else "",
+        }
+
+    def verify(state: Mapping[str, Any]) -> Mapping[str, Any]:
+        sources = sources_from_state(state)
+        context, facts = visible_context(sources)
+        draft_data = state.get("market_draft")
+        issues: list[VerificationIssue] = []
+        answer = ""
+        if not isinstance(draft_data, Mapping) or draft_data.get("market_draft_error"):
+            issues.append(VerificationIssue("invalid_market_draft", "blocked", "行情回答未能形成可核验结构。"))
+        else:
+            answer = str(draft_data.get("answer") or "")
+            try:
+                draft = parse_market_answer_draft(json.dumps({
+                    "answer": answer, "claims": draft_data.get("market_claims", []),
+                }, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+                validation = validate_market_answer_claims(
+                    draft, sources=context.sources, existing_facts=facts, scope=scope,
+                    window=market_window, intent=market_intent,
+                )
+                issues.extend(_market_claim_issues(validation.rejected))
+            except (TypeError, ValueError, OverflowError):
+                issues.append(VerificationIssue("invalid_market_draft", "blocked", "行情回答未能形成可核验结构。"))
+        conflicts = detect_conflicts(facts)
+        report = ClaimVerifier().verify(
+            answer, scope, facts, (), conflicts, window=market_window, answer_intent=market_intent,
+        )
+        combined = list(report.issues)
+        known = {(item.code, item.severity) for item in combined}
+        combined.extend(item for item in issues if (item.code, item.severity) not in known)
+        if combined and any(item.severity == "blocked" for item in combined):
+            report = VerificationReport("blocked", tuple(combined), report.supported_fact_ids)
+        elif combined:
+            report = VerificationReport("partial", tuple(combined), report.supported_fact_ids)
+        verification = report.status
+        source_status = market_task_status(market_intent, scope, market_window, sources, verification)
+        answer_status = resolve_answer_status(
+            stopped=False, failed=source_status == "failed", waiting_consent=False,
+            required_missing=False,
+            had_source_failure=any(item.status != "success" for item in sources),
+            retrieval_degraded=False, verification=verification,
+        )
+        if source_status == "partial" and answer_status == "completed":
+            answer_status = "partial"
+        return {"verification_report": report.to_dict(), "answer_status": answer_status}
+
+    return synthesize, verify
+
+
+def _run_market_plan_graph(
+    *, session_id: str, run_id: str, question: str, scope: Scope,
+    decision: IntentDecision, policy: ToolPolicy, market_intent: str,
+    source_mode: str, market_window: MarketWindow, plan: ExecutionPlan,
+    budget_runtime: SourceRuntime, source_handlers: Mapping[str, Callable[..., Any]],
+    available_kinds: set[str], step_costs: Mapping[str, int], plan_budget: int,
+    chat_qa: Any, history: Sequence[Mapping[str, Any]], personal_background: str,
+    answer_depth: str, brief_requested: bool,
+    on_step: Callable[[str, ExecutionStepResult], None] | None = None,
+    control: ChatRunControl | None = None,
+) -> tuple[ExecutionResult, dict[str, Any] | None]:
+    """Execute a validated market plan one source step per durable graph node."""
+    store = agent_graph_checkpoint_store
+    if store is None:
+        raise RuntimeError("market graph checkpoint store is unavailable")
+    if market_intent not in {"market_quote", "market_trend", "market_recap"}:
+        raise ValueError("unsupported market graph intent")
+    source_policy = replace(
+        scope.source_policy,
+        market_data=True,
+        web=scope.source_policy.web or (
+            decision.needs_web and policy.source_policy.web and "web_search" in policy.allowed_tools
+        ),
+    )
+    graph_scope = replace(scope, source_policy=source_policy)
+    graph_policy = replace(
+        policy,
+        source_policy=replace(
+            policy.source_policy, market_data=True,
+            web=policy.source_policy.web and "web_search" in policy.allowed_tools,
+        ),
+    )
+    usage = budget_runtime.budget.snapshot()
+    limits = budget_runtime.budget.limits()
+    source_limit = max(limits.get("total", 0), usage.get("total", 0))
+    initial = prepare_agent_graph_state(
+        session_id=session_id, run_id=run_id, question=question, scope=graph_scope,
+        intent_decision=decision, tool_policy=graph_policy, source_mode=source_mode,
+        history=history,
+        budget={
+            "model_calls": 0, "source_calls": usage.get("total", 0),
+            "max_model_calls": 1, "max_source_calls": source_limit,
+        },
+    )
+    window_data = serialize_market_window(market_window)
+    market_plan = {
+        "objective": plan.objective, "source_mode": plan.source_mode,
+        "steps": [{"id": step.id, "kind": step.kind, "required": step.required,
+                   "depends_on": list(step.depends_on)} for step in plan.steps],
+        "acceptance": list(plan.acceptance), "search_query": plan.search_query,
+    }
+    initial.update({
+        "market_intent": market_intent, "market_window": window_data,
+        "market_plan": market_plan, "market_plan_budget": plan_budget,
+        "market_step_index": 0,
+        "market_step_results": [],
+    })
+    initial = validate_graph_input(initial)
+
+    def execute_step(step_data: Mapping[str, Any], _state: Mapping[str, Any]) -> dict[str, Any]:
+        step = ExecutionStep.from_dict(step_data)
+        handler = source_handlers.get(step.kind)
+        if not callable(handler):
+            return {"status": "unavailable", "error": "此阶段数据源尚不可用",
+                    "sources": [], "source_calls": 0}
+        if on_step is not None:
+            on_step("started", ExecutionStepResult(step.id, step.kind, "running"))
+        before = budget_runtime.budget.snapshot().get("total", 0)
+        try:
+            value = handler(question, scope)
+            values = value if isinstance(value, (tuple, list)) else (value,)
+            sources = [item for item in values if isinstance(item, SourceResult)]
+            after = budget_runtime.budget.snapshot().get("total", before)
+            if not sources:
+                status, error = "unavailable", "来源未返回可核验数据"
+            elif all(item.status == "success" for item in sources):
+                status, error = "success", ""
+            elif any(item.status in {"success", "partial"} for item in sources):
+                status, error = "partial", "来源部分可用"
+            elif all(item.status == "unavailable" for item in sources):
+                status, error = "unavailable", "来源暂不可用"
+            else:
+                status, error = "failed", "来源调用失败"
+            if on_step is not None:
+                row_status = "completed" if status == "success" else status
+                phase = "failed" if status in {"failed", "unavailable"} else "completed"
+                on_step(phase, ExecutionStepResult(step.id, step.kind, row_status, error=error))
+            return {
+                "status": status, "error": error,
+                "sources": [source_result_to_state(item) for item in sources],
+                "source_calls": max(0, after - before),
+            }
+        except (ChatRunCancelled, ChatRunDeadlineExceeded):
+            if on_step is not None:
+                on_step("failed", ExecutionStepResult(step.id, step.kind, "stopped", error="运行已停止"))
+            raise
+        except Exception:
+            after = budget_runtime.budget.snapshot().get("total", before)
+            if on_step is not None:
+                on_step("failed", ExecutionStepResult(step.id, step.kind, "failed", error="来源调用失败"))
+            return {"status": "failed", "error": "来源调用失败", "sources": [],
+                    "source_calls": max(0, after - before)}
+
+    market_kinds = {kind for kind in available_kinds if kind in {
+        "market_quote", "market_kline", "market_indices", "market_overview", "web_search",
+    }}
+    costs = dict(step_costs)
+    market_synthesizer, market_verifier = _market_graph_callbacks(
+        chat_qa=chat_qa, scope=scope, question=question, market_intent=market_intent,
+        market_window=market_window, history=history, personal_background=personal_background,
+        answer_depth=answer_depth, brief_requested=brief_requested,
+    )
+    graph = build_market_graph(
+        checkpointer=store.checkpointer,
+        services={
+            "market_step_executor": execute_step,
+            "available_market_kinds": market_kinds,
+            "market_step_costs": costs,
+            "market_synthesizer": market_synthesizer,
+            "market_verifier": market_verifier,
+            "control": control,
+        },
+    )
+    graph_config = {"configurable": {"thread_id": AgentGraphRuntime.thread_id_for_run(run_id)}}
+    final_state = graph.invoke(initial, config=graph_config, durability="sync")
+    step_rows: list[ExecutionStepResult] = []
+    sources: list[SourceResult] = []
+    required_missing = False
+    for item in final_state.get("market_step_results", []):
+        status = {
+            "success": "completed", "partial": "partial", "failed": "failed",
+            "unavailable": "unavailable", "skipped": "skipped",
+        }.get(item.get("status"), "failed")
+        step_rows.append(ExecutionStepResult(
+            item["id"], item["kind"], status, error=item.get("error", ""),
+        ))
+        required = next((row.required for row in plan.steps if row.id == item.get("id")), False)
+        required_missing = required_missing or (required and status in {"failed", "unavailable", "skipped"})
+        result_data = item.get("result")
+        if isinstance(result_data, Mapping):
+            raw_sources = result_data.get("sources", [])
+            if isinstance(raw_sources, list):
+                for raw_source in raw_sources:
+                    if isinstance(raw_source, Mapping):
+                        sources.append(source_result_from_state(raw_source))
+    for step in plan.steps:
+        if step.kind == "answer":
+            status = "pending" if required_missing or final_state.get("answer_status") in {"stopped", "failed"} else "completed"
+            step_rows.append(ExecutionStepResult(step.id, step.kind, status))
+    graph_failed = (
+        final_state.get("route") != "market_graph" or bool(final_state.get("market_error_code"))
+    )
+    verification = final_state.get("verification_report")
+    verification_status = verification.get("status") if isinstance(verification, Mapping) else ""
+    stopped = final_state.get("answer_status") == "stopped"
+    verification_failed = verification_status not in {"passed", "partial"} and not stopped
+    if graph_failed or verification_failed:
+        required_missing = True
+    projected = project_sources(sources, scope)
+    hits = tuple(hit for source in sources for hit in source.retrieval_hits)
+    execution = ExecutionResult(
+        tuple(step_rows), dict(projected.source_summary),
+        AnswerContext(tuple(sources), hits, required_missing),
+    )
+    draft = final_state.get("market_draft")
+    if graph_failed or verification_failed or not isinstance(draft, Mapping):
+        draft = {
+            "answer": "行情图未能完成通过核验的回答，本轮无法提供已核验行情结论。",
+            "market_claims": [], "market_draft_error": "invalid_market_draft", "model": "",
+        }
+    return execution, dict(draft)
 
 
 def _has_unresolved_external_failure(sources: Any) -> bool:
@@ -3560,6 +3876,11 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         and "web_search" in available_kinds
         and not search_is_explicitly_disabled(body.question)
     )
+    market_graph_route = (
+        LANGGRAPH_MARKET_CHAT_ENABLED and not knowledge_mode
+        and not resolved_request.context_only_followup
+        and route.intent in {"market_quote", "market_trend", "market_recap"}
+    )
     if knowledge_mode:
         # Server-owned answer-only plan; no model plan can choose a source.
         planning = PlanningResult("financial_fallback" if market_data_fallback else "validated",
@@ -3573,6 +3894,17 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             "acceptance": ["只使用当前会话上一轮安全上下文，不调用检索或外部来源"],
         })
         planning = PlanningResult("context_only", context_plan)
+        tools = None
+    elif market_graph_route:
+        # Freeze a deterministic server-owned market plan before SSE publication;
+        # the LangGraph subgraph, not the legacy execution planner/executor, owns
+        # source-step ordering, durable execution, synthesis, and verification.
+        plan = build_market_plan(
+            route.intent, scope, available_kinds, recap_budget,
+            step_costs=recap_step_costs,
+            proactive_web_search=proactive_web_search,
+        )
+        planning = PlanningResult("validated" if plan is not None else "unavailable", plan)
         tools = None
     else:
         planning = ExecutionPlanner(_plan_json).plan(
@@ -3930,6 +4262,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
 
         def _produce() -> Any:
             nonlocal knowledge_mode, knowledge_notice
+            market_graph_draft: dict[str, Any] | None = None
 
             def _answer_without_sources() -> Any:
                 answer_from_context = getattr(chat_qa, "answer_from_context", None)
@@ -3968,9 +4301,15 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 body.use_mcp and active_source_mode == "market_recap"
                 and market_window and market_window.label == "今日"
             )
+            market_ledger = (
+                agent_graph_checkpoint_store.source_call_ledger
+                if LANGGRAPH_MARKET_CHAT_ENABLED and route.intent in {"market_quote", "market_trend", "market_recap"}
+                and agent_graph_checkpoint_store is not None else None
+            )
             runtime = _source_runtime_for_run(
                 scope, policy, cfg, use_mcp=body.use_mcp,
                 source_mode=active_source_mode, control=run_control, daily_recap=daily_recap_runtime,
+                ledger=market_ledger, run_id=run_id if market_ledger is not None else "",
             )
             builder_parameters = inspect.signature(_build_chat_tool_executor).parameters
             execute_tool = (
@@ -4255,15 +4594,58 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                               "kind": step.kind, "status": step.status,
                               "error": step.error if phase == "failed" else ""})
 
-                result = ExecutionExecutor(
-                    retrieve=retrieve if "retrieve" in {step.kind for step in planning.plan.steps} else None,
-                    market_quote=quote if "market_quote" in {step.kind for step in planning.plan.steps} else None,
-                    market_kline=kline if "market_kline" in {step.kind for step in planning.plan.steps} else None,
-                    market_indices=indices if "market_indices" in {step.kind for step in planning.plan.steps} else None,
-                    market_overview=overview if body.use_mcp and "market_overview" in {step.kind for step in planning.plan.steps} else None,
-                    web_search=search if "web_search" in policy.allowed_tools else None,
-                ).execute(planning.plan, body.question, scope, on_step=report_execution_step,
-                           control=run_control)
+                market_intent = route.intent if route.intent in {"market_quote", "market_trend", "market_recap"} else ""
+                if market_graph_route and market_intent:
+                    market_handlers = {
+                        "market_quote": quote, "market_kline": kline,
+                        "market_indices": indices, "market_overview": overview,
+                        "web_search": search,
+                    }
+                    market_handlers = {
+                        kind: handler for kind, handler in market_handlers.items()
+                        if kind in {step.kind for step in planning.plan.steps}
+                    }
+                    try:
+                        if market_window is None or agent_graph_checkpoint_store is None:
+                            raise RuntimeError("market graph infrastructure unavailable")
+                        result, market_graph_draft = _run_market_plan_graph(
+                            session_id=sid, run_id=run_id, question=body.question,
+                            scope=scope, decision=decision, policy=policy,
+                            market_intent=market_intent, source_mode=planning.plan.source_mode,
+                            market_window=market_window, plan=planning.plan,
+                            budget_runtime=runtime, source_handlers=market_handlers,
+                            available_kinds=available_kinds,
+                            step_costs=recap_step_costs or {"market_overview": 3, "market_indices": 4},
+                            plan_budget=recap_budget,
+                            chat_qa=chat_qa, history=history, personal_background=personal_background,
+                            answer_depth=answer_depth, brief_requested=brief_requested,
+                            on_step=report_execution_step, control=run_control,
+                        )
+                    except Exception as exc:
+                        market_graph_draft = {
+                            "answer": "市场图执行失败，本轮未能完成行情核验，请稍后重试。",
+                            "market_claims": [], "market_draft_error": "invalid_market_draft", "model": "",
+                        }
+                        logger.warning("chat_market_graph_failed run_id=%s error_type=%s", run_id, type(exc).__name__)
+                        result = ExecutionResult(
+                            (ExecutionStepResult("market_graph", "market_quote", "unavailable",
+                                                 error="市场图执行不可用"),),
+                            {"local_pdf": "未使用", "market_data": "不可用", "web": "未使用"},
+                            AnswerContext((), (), True),
+                        )
+                else:
+                    market_executor = ExecutionExecutor(
+                        retrieve=retrieve if "retrieve" in {step.kind for step in planning.plan.steps} else None,
+                        market_quote=quote if "market_quote" in {step.kind for step in planning.plan.steps} else None,
+                        market_kline=kline if "market_kline" in {step.kind for step in planning.plan.steps} else None,
+                        market_indices=indices if "market_indices" in {step.kind for step in planning.plan.steps} else None,
+                        market_overview=overview if body.use_mcp and "market_overview" in {step.kind for step in planning.plan.steps} else None,
+                        web_search=search if "web_search" in policy.allowed_tools else None,
+                    )
+                    result = market_executor.execute(
+                        planning.plan, body.question, scope, on_step=report_execution_step,
+                        control=run_control,
+                    )
                 state.source_summary = result.source_summary
                 state.required_sources_missing = result.context.required_missing
                 state.had_external_failure = _has_unresolved_external_failure(result.context.sources)
@@ -4333,7 +4715,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     or (intent_analysis.category == "market_analysis"
                         and not is_market_request and not market_sources_available)
                 )
-                if market_fallback_required:
+                if market_fallback_required and market_graph_draft is None:
                     knowledge_mode = True
                     if state.execution_plan is not None:
                         state.execution_plan["knowledge_fallback"] = True
@@ -4348,6 +4730,18 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 answer_question = body.question
                 if is_market_request and state.market_evidence_status == "partial":
                     answer_question += "\n\n服务端限制：行情证据仅覆盖列明的主体、日期和来源；不得推断未覆盖时段或把指数样本表述为整体市场广度。"
+                if market_graph_draft is not None:
+                    state.market_answer_mode = is_market_request
+                    state.market_claims = market_graph_draft.get("market_claims", [])
+                    state.market_draft_error = market_graph_draft.get("market_draft_error", "invalid_market_draft")
+                    yield {
+                        "type": "done", "answer": market_graph_draft.get("answer", ""),
+                        "market_claims": state.market_claims,
+                        "market_draft_error": state.market_draft_error,
+                        "model": market_graph_draft.get("model", ""),
+                        "citations": [], "web_sources": [],
+                    }
+                    return
                 _supplement_context.current = {"session_id": sid, "payload": None}
                 try:
                     answer_from_context = chat_qa.answer_from_context
@@ -4730,7 +5124,11 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                             answer_verification_blocked = False
                     if answer_verification_blocked:
                         if route.intent in {"market_quote", "market_trend", "market_recap"}:
-                            answer = "已取得行情来源数据，但回答未通过数字证据核验，无法可靠生成行情结论。"
+                            answer = (
+                                "未取得与本次请求的主体和时间范围匹配的可核验行情数据，因此无法完成行情分析。"
+                                if state.market_evidence_status == "failed" or state.required_sources_missing
+                                else "已取得行情来源数据，但回答未通过数字证据核验，无法可靠生成行情结论。"
+                            )
                         else:
                             answer = BLOCKED_ANSWER_NOTICE
                     elif state.verification_report.status == "blocked":

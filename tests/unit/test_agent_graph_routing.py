@@ -33,7 +33,10 @@ def _policy(intent, tools=()):
      _policy("event_attribution", ("web_search",)), _scope(local_pdf=False, web=True),
      "general_web", "general_web"),
     (IntentDecision("realtime_market", "high", False, needs_market_data=True),
-     _policy("realtime_market"), _scope(local_pdf=False), "external_market", "legacy_market"),
+     ToolPolicy(intent="realtime_market", max_calls=1,
+                source_policy=SourcePolicy(local_pdf=False, market_data=True)),
+     replace(_scope(local_pdf=False), source_policy=SourcePolicy(local_pdf=False, market_data=True)),
+     "external_market", "market_graph"),
     (IntentDecision("research_task", "high", True, needs_web=True),
      _policy("research_task", ("web_search",)), _scope(web=True), "mixed", "legacy_research"),
 ])
@@ -44,6 +47,32 @@ def test_frozen_contract_routes_to_exact_single_path(decision, policy, scope, so
         scope=scope.to_dict(),
         source_mode=source_mode,
     ) == expected
+
+
+def test_market_route_requires_frozen_market_authority_and_market_source_mode():
+    decision = IntentDecision("realtime_market", "high", False, True)
+    policy = ToolPolicy(
+        intent="realtime_market", allowed_tools=(), max_calls=1,
+        source_policy=SourcePolicy(local_pdf=False, market_data=True),
+    )
+    scope = replace(_scope(local_pdf=False), source_policy=SourcePolicy(local_pdf=False, market_data=True))
+
+    assert resolve_agent_route(
+        intent_decision=decision.to_dict(), tool_policy=policy.to_dict(),
+        scope=scope.to_dict(), source_mode="external_market",
+    ) == "market_graph"
+    assert resolve_agent_route(
+        intent_decision=decision.to_dict(), tool_policy=policy.to_dict(),
+        scope=scope.to_dict(), source_mode="market_recap",
+    ) == "market_graph"
+    assert resolve_agent_route(
+        intent_decision=decision.to_dict(), tool_policy=policy.to_dict(),
+        scope=scope.to_dict(), source_mode="general_web",
+    ) == "blocked"
+    assert resolve_agent_route(
+        intent_decision=decision.to_dict(), tool_policy=_policy("realtime_market"),
+        scope=scope.to_dict(), source_mode="external_market",
+    ) == "blocked"
 
 
 def test_mixed_rag_and_web_authority_fails_closed_until_both_sources_are_in_graph():
@@ -119,6 +148,25 @@ def _graph_input(scope, decision, policy, source_mode, **fields):
         "budget": {"model_calls": 0, "source_calls": 0, "max_model_calls": 2, "max_source_calls": 0},
         "stage": "planning", "events": [], **fields,
     }
+
+
+def test_general_chat_graph_keeps_unimplemented_market_path_fail_closed(tmp_path):
+    scope = replace(_scope(local_pdf=False), source_policy=SourcePolicy(local_pdf=False, market_data=True))
+    decision = IntentDecision("realtime_market", "high", False, True)
+    policy = ToolPolicy(
+        intent="realtime_market", max_calls=1,
+        source_policy=SourcePolicy(local_pdf=False, market_data=True),
+    )
+    state = _graph_input(scope, decision, policy, "external_market")
+    model = FakeListChatModel(responses=[])
+    with SqliteSaver.from_conn_string(str(tmp_path / "market-fail-closed.sqlite3")) as saver:
+        graph = build_general_chat_graph(checkpointer=saver, model=model, services={})
+        result = graph.invoke(state, config={"configurable": {"thread_id": "market-fail-closed-1"}})
+
+    assert result["route"] == "market_graph"
+    assert result["answer_error_code"] == "route_not_migrated"
+    assert result.get("answer_run") is None
+    assert result["budget"]["model_calls"] == 0
 
 
 def test_general_chat_graph_direct_knowledge_finalizes_without_retrieval(tmp_path):

@@ -284,6 +284,20 @@ class SourceRuntime:
                         ledger_claim.status, content=ledger_claim.content,
                         as_of=ledger_claim.as_of, error_code=ledger_claim.error_code,
                     )
+                    if call.category == "market" and ledger_claim.content:
+                        # The ledger intentionally stores bounded normalized JSON, not raw provider data.
+                        # Rehydrate only when that projection is sufficient for the original adapter.
+                        try:
+                            from webapp.source_adapters import normalize_source
+                            restored = normalize_source(call, ledger_claim.content)
+                            if restored.payload is not None:
+                                result = replace(
+                                    restored, call_id=ledger_claim.call_id, status=ledger_claim.status,
+                                    error_code=ledger_claim.error_code,
+                                    as_of=ledger_claim.as_of or restored.as_of,
+                                )
+                        except (TypeError, ValueError):
+                            pass
                     self._cache[key] = result
                     return result
                 if ledger_claim.disposition == "unknown":

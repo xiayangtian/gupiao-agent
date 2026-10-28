@@ -1,5 +1,8 @@
 import json
 import threading
+from dataclasses import replace
+from datetime import date
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
@@ -14,8 +17,11 @@ from webapp.chat_models import EvidenceArtifact, Scope, SourcePolicy, ToolPolicy
 from webapp.chat_policy import ToolAvailability
 from webapp.chat_store import ChatStore
 from webapp.chat_runs import ChatRunRegistry
-from webapp.execution_plan import ExecutionPlan
+from webapp.execution_plan import ExecutionPlan, ExecutionStep
 from webapp.execution_planner import PlanningResult
+from webapp.chat_policy import QuestionRoute
+from webapp.chat_request_resolution import ResolvedRequest
+from webapp.chat_time import MarketWindow
 from webapp.source_runtime import CallBudget, SourceResult, SourceRuntime
 from financial_report_fetcher.rag.qa import RagQA
 
@@ -118,6 +124,65 @@ def test_asgi_general_knowledge_uses_graph_and_persists_one_compatible_run(tmp_p
                     & set(data)) for _, data in events)
     assert (tmp_path / "graph.sqlite3").is_file()
     assert server.agent_graph_checkpoint_store is None
+
+
+def test_asgi_market_graph_failure_does_not_fall_back_to_legacy_answer(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHAT_AGENT_CHECKPOINT_DB_PATH", str(tmp_path / "market-fail-closed.sqlite3"))
+    monkeypatch.setattr(server, "LANGGRAPH_MARKET_CHAT_ENABLED", True)
+    monkeypatch.setattr(server, "LANGGRAPH_GENERAL_CHAT_ENABLED", False)
+    monkeypatch.setattr(server, "DATA_DIR", tmp_path)
+    store = ChatStore(str(tmp_path / "market-sessions.json"))
+    monkeypatch.setattr(server, "chat_store", store)
+    monkeypatch.setattr(server, "task_manager", type("NoopTasks", (), {"shutdown": lambda self: None})())
+    fake_ai = MagicMock()
+    fake_ai.api_key = "synthetic-test-key"
+    monkeypatch.setattr(server, "ai_client", fake_ai)
+    monkeypatch.setattr(server, "_prepare_chat_memory", lambda *_args: "")
+    monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_args: ChatIntentAnalysis(
+        "market_analysis", "none", "equity", "2026-10-28", "quote", "今日", False, "",
+    ))
+    window = MarketWindow("今日", "explicit", date(2026, 10, 28), date(2026, 10, 28), None)
+    monkeypatch.setattr(server, "resolve_chat_request", lambda *_args, **_kwargs: ResolvedRequest(
+        QuestionRoute("market_quote", True, True), "获取贵州茅台今日股价", window, None,
+        "explicit", frozenset({"market_quote"}),
+    ))
+    scope = replace(Scope.company_only("600519", "Synthetic Company"),
+                    source_policy=SourcePolicy(local_pdf=False, market_data=True))
+    monkeypatch.setattr(server, "_resolve_scope", lambda *_args, **_kwargs: server.ScopeResolution(scope, ""))
+    def forbidden_legacy_orchestrator(*_args, **_kwargs):
+        raise AssertionError("enabled market graph must not invoke legacy planner/executor")
+
+    monkeypatch.setattr(server, "ExecutionPlanner", forbidden_legacy_orchestrator)
+    monkeypatch.setattr(server, "ExecutionExecutor", forbidden_legacy_orchestrator)
+    monkeypatch.setattr(server.RagConfig, "load", staticmethod(lambda: SimpleNamespace(
+        web_search_timeout=1, web_search=False, mcp_tools=False, mcp_tool_whitelist=[],
+        mcp_max_tool_calls=2, market_recap_max_tool_calls=2,
+    )))
+    monkeypatch.setattr(server, "_run_market_plan_graph", lambda **_kwargs: (_ for _ in ()).throw(
+        RuntimeError("synthetic graph failure"),
+    ))
+    qa_calls = []
+
+    class LegacyQA:
+        def answer_from_context(self, *_args, **_kwargs):
+            qa_calls.append("legacy")
+            raise AssertionError("market graph failure must not invoke legacy answer generation")
+
+    monkeypatch.setattr(server, "_chat_qa_or_degraded", lambda: LegacyQA())
+    session = store.create_session()
+
+    with TestClient(server.app) as client:
+        response = client.post("/api/chat/stream", json={
+            "question": "获取贵州茅台今日股价", "session_id": session["id"], "use_mcp": False,
+        })
+
+    events = _events(response)
+    done = next(data for name, data in events if name == "done")
+    assert response.status_code == 200
+    assert "未取得" in done["answer"]
+    assert "已取得行情来源数据" not in done["answer"]
+    assert done["run"]["status"] == "failed"
+    assert qa_calls == []
 
 
 def test_asgi_migrated_route_fails_closed_instead_of_falling_back_if_graph_unavailable(tmp_path, monkeypatch):

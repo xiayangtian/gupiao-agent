@@ -13,6 +13,36 @@
       "forbidden_events": ["error", "stopped"]
     },
     {
+      "case_id": "market-quote-verified-success",
+      "question": "SYNTHETIC: quote for company 600519 today",
+      "scope": {"mode": "company_only", "companies": ["600519"]},
+      "intent": "realtime_market",
+      "allowed_tools": ["market_quote"],
+      "terminal_status": "completed",
+      "required_events": ["done"],
+      "forbidden_events": ["error"]
+    },
+    {
+      "case_id": "market-trend-partial-coverage",
+      "question": "SYNTHETIC: analyze recent trend for company 600519",
+      "scope": {"mode": "company_only", "companies": ["600519"]},
+      "intent": "realtime_market",
+      "allowed_tools": ["market_kline"],
+      "terminal_status": "partial",
+      "required_events": ["done"],
+      "forbidden_events": ["error"]
+    },
+    {
+      "case_id": "market-recap-no-event-attribution-evidence",
+      "question": "SYNTHETIC: explain why the market moved today without event evidence",
+      "scope": {"mode": "whole_corpus", "companies": []},
+      "intent": "realtime_market",
+      "allowed_tools": ["market_indices", "market_overview", "web_search"],
+      "terminal_status": "partial",
+      "required_events": ["done"],
+      "forbidden_events": ["error"]
+    },
+    {
       "case_id": "market-source-unavailable-partial",
       "question": "SYNTHETIC: quote for company 600519",
       "scope": {"mode": "company_only", "companies": ["600519"]},

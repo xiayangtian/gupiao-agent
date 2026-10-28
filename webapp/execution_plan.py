@@ -136,9 +136,9 @@ def validate_execution_plan(
             index_cost = costs.get("market_indices", 4)
             overview_cost = costs.get("market_overview", 3)
             if index_cost + overview_cost <= max_external_calls and not any(
-                step.kind == "market_overview" and step.required for step in plan.steps
+                step.kind == "market_overview" for step in plan.steps
             ):
-                issues.append(PlanIssue("required_market_source", "预算允许时市场复盘必须尝试已授权的市场概览来源。"))
+                issues.append(PlanIssue("missing_optional_overview", "预算允许时市场复盘应尝试已授权的可选市场概览来源。"))
     external = 0
     if any(isinstance(cost, bool) or not isinstance(cost, int) or cost < 0 for cost in costs.values()):
         issues.append(PlanIssue("invalid_step_cost", "来源步骤调用成本必须为非负整数。"))

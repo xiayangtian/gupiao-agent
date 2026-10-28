@@ -9,7 +9,7 @@ from webapp.chat_models import IntentDecision, Scope, ToolPolicy
 
 GraphRoute = Literal[
     "clarification", "direct_knowledge", "local_rag", "general_web",
-    "legacy_market", "legacy_research", "blocked",
+    "market_graph", "legacy_market", "legacy_research", "blocked",
 ]
 
 _VALID_SOURCE_MODES = frozenset({
@@ -53,7 +53,17 @@ def resolve_agent_route(
     if intent.intent == "research_task":
         return "legacy_research"
     if intent.intent == "realtime_market":
-        return "legacy_market"
+        if (not intent.needs_market_data or intent.needs_local_pdf
+                or source_mode not in {"external_market", "market_recap"}
+                or not frozen_scope.source_policy.market_data
+                or not policy.source_policy.market_data):
+            return "blocked"
+        if intent.needs_web and (
+            not frozen_scope.source_policy.web or not policy.source_policy.web
+            or "web_search" not in policy.allowed_tools
+        ):
+            return "blocked"
+        return "market_graph"
 
     if source_mode == "general_knowledge":
         if (intent.needs_local_pdf or intent.needs_market_data or intent.needs_web

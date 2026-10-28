@@ -69,12 +69,18 @@ def test_contract_baseline_covers_required_legacy_behaviors():
     cases = {case["case_id"]: case for case in _load_cases()}
     assert set(cases) == {
         "general-rag-success",
+        "market-quote-verified-success",
+        "market-trend-partial-coverage",
+        "market-recap-no-event-attribution-evidence",
         "market-source-unavailable-partial",
         "scope-clarification-no-source-call",
         "explicit-cancel-stops-run",
         "sse-disconnect-persists-once",
     }
     assert cases["general-rag-success"]["terminal_status"] == "completed"
+    assert cases["market-quote-verified-success"]["terminal_status"] == "completed"
+    assert cases["market-trend-partial-coverage"]["terminal_status"] == "partial"
+    assert cases["market-recap-no-event-attribution-evidence"]["terminal_status"] == "partial"
     assert cases["market-source-unavailable-partial"]["terminal_status"] == "partial"
     assert cases["scope-clarification-no-source-call"]["allowed_tools"] == []
     assert cases["explicit-cancel-stops-run"]["required_events"] == ["stopped"]

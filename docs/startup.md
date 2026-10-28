@@ -65,6 +65,7 @@ Copy-Item config.example.yaml config.yaml
 | `AI_MODEL` | 否 | 默认 `DeepSeek-V4-Flash`；深度分析可换 `DeepSeek-V4-Pro` |
 | `CHINA_STOCK_MCP_CMD` | 否 | china-stock-mcp 启动命令，默认 `uvx china-stock-mcp` |
 | `CHAT_AGENT_GRAPH_GENERAL_ENABLED` | 否 | 默认 `1`；设为 `0` 可临时将普通常识/RAG/Web 问答回退到既有执行路径 |
+| `CHAT_AGENT_GRAPH_MARKET_ENABLED` | 否 | 默认 `1`；设为 `0` 可临时将行情报价/走势/复盘问答回退到既有执行路径；图执行失败不会静默回退 |
 | `CHAT_AGENT_CHECKPOINT_DB_PATH` | 否 | LangGraph SQLite 检查点数据库路径，默认 `data/chat_agent_checkpoints.sqlite3`；仅支持单机单服务进程部署 |
 
 AI 配置优先级为：显式构造参数 > 环境变量 > `config.yaml` > 代码默认值。

@@ -6,6 +6,7 @@ import json
 import math
 import re
 from collections.abc import Mapping
+from datetime import date
 from typing import Any, Literal, NotRequired, TypedDict
 
 from webapp.chat_models import (
@@ -50,6 +51,14 @@ class AgentGraphState(TypedDict):
     answer_status: NotRequired[str]
     source_degraded: NotRequired[bool]
     history: NotRequired[list[dict[str, str]]]
+    market_intent: NotRequired[str]
+    market_window: NotRequired[dict[str, Any]]
+    market_plan: NotRequired[dict[str, Any]]
+    market_plan_budget: NotRequired[int]
+    market_step_index: NotRequired[int]
+    market_step_results: NotRequired[list[dict[str, Any]]]
+    market_error_code: NotRequired[str]
+    market_draft: NotRequired[dict[str, Any]]
 
 
 _STATE_KEYS = frozenset({
@@ -60,6 +69,7 @@ _STATE_KEYS = frozenset({
     "clarification_message", "clarification_options", "pending_tool_calls", "tool_transcript",
     "tool_calls_used", "tool_round", "facts", "evidence_artifacts", "tool_artifacts",
     "conflicts", "verification_report", "answer_status", "source_degraded", "history",
+    "market_intent", "market_window", "market_plan", "market_plan_budget", "market_step_index", "market_step_results", "market_error_code", "market_draft",
 })
 _REQUIRED_KEYS = frozenset({
     "state_version", "session_id", "run_id", "question", "scope",
@@ -78,12 +88,17 @@ _ANSWER_RUN_KEYS = frozenset({
 })
 _SERVER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _STAGES = frozenset({"created", "planning", "running", "verifying", "interrupted", "terminal"})
-_ROUTES = frozenset({"clarification", "direct_knowledge", "local_rag", "general_web", "legacy_market", "legacy_research", "blocked"})
+_ROUTES = frozenset({"clarification", "direct_knowledge", "local_rag", "general_web", "market_graph", "legacy_market", "legacy_research", "blocked"})
 _SOURCE_MODES = frozenset({"general_knowledge", "local_evidence", "external_market", "market_recap", "general_web", "mixed", "conversation_context"})
 _RETRIEVAL_HIT_KEYS = frozenset({"evidence_id", "report_id", "source", "section", "page", "text"})
 _RETRIEVAL_CONTEXT_STATUSES = frozenset({"not_started", "ready", "empty", "degraded", "budget_exceeded"})
 _RETRIEVAL_ERROR_CODES = frozenset({"", "rag_retrieval_failed"})
 _ANSWER_ERROR_CODES = frozenset({"", "answer_generation_failed", "answer_empty", "answer_too_long", "route_not_migrated", "context_budget_exceeded"})
+_MARKET_INTENTS = frozenset({"market_quote", "market_trend", "market_recap"})
+_MARKET_WINDOW_KEYS = frozenset({"kind", "label", "start_date", "end_date", "trading_days", "timezone"})
+_MARKET_STEP_RESULT_KEYS = frozenset({"id", "kind", "status", "error", "result"})
+_MARKET_ERROR_CODES = frozenset({"", "market_route_blocked", "market_step_failed"})
+_MARKET_DRAFT_KEYS = frozenset({"answer", "market_claims", "market_draft_error", "model"})
 _SENSITIVE_KEY_RE = re.compile(r"(?i)(?:api[_-]?key|authorization|password|secret|cookie|headers?)")
 _DOCUMENT_KEY_RE = re.compile(r"(?i)(?:pdf_(?:bytes|text|data|content)|document|page_content|full_text|raw_text|source_html)")
 _SECRET_VALUE_RE = re.compile(r"(?i)(?:\bsk-[A-Za-z0-9_-]{16,}\b|\bbearer\s+[A-Za-z0-9._-]{12,})")
@@ -246,6 +261,75 @@ def validate_graph_input(raw: Mapping[str, Any]) -> AgentGraphState:
     source_mode = raw.get("source_mode")
     if source_mode is not None and (not isinstance(source_mode, str) or source_mode not in _SOURCE_MODES):
         raise ValueError("invalid graph source_mode")
+    market_intent = raw.get("market_intent", "")
+    if market_intent and market_intent not in _MARKET_INTENTS:
+        raise ValueError("invalid market intent")
+    market_window = raw.get("market_window")
+    if market_window is not None:
+        window = _strict_domain_mapping(market_window, field="market_window", allowed_keys=_MARKET_WINDOW_KEYS)
+        if set(window) != _MARKET_WINDOW_KEYS:
+            raise ValueError("market_window is missing required fields")
+        if window.get("kind") not in {"calendar_week", "rolling_trading_days", "explicit"}:
+            raise ValueError("invalid market window kind")
+        _require_string(window.get("label"), "market window label", max_chars=80)
+        _require_string(window.get("timezone"), "market window timezone", max_chars=80)
+        for date_key in ("start_date", "end_date"):
+            day = window.get(date_key)
+            if day is not None:
+                if not isinstance(day, str):
+                    raise ValueError("market window date must be ISO date or null")
+                try:
+                    if date.fromisoformat(day).isoformat() != day:
+                        raise ValueError("market window date must be ISO date or null")
+                except ValueError as exc:
+                    raise ValueError("market window date must be ISO date or null") from exc
+        trading_days = window.get("trading_days")
+        if trading_days is not None and (type(trading_days) is not int or not 1 <= trading_days <= 800):
+            raise ValueError("market window trading_days is invalid")
+        market_window = _json_safe_copy(dict(window), field="market_window")
+    market_plan = raw.get("market_plan")
+    if market_plan is not None:
+        if not isinstance(market_plan, Mapping) or len(market_plan) > 5:
+            raise ValueError("market_plan must be a bounded object")
+        market_plan = _json_safe_copy(market_plan, field="market_plan")
+    market_plan_budget = raw.get("market_plan_budget")
+    if market_plan_budget is not None and (type(market_plan_budget) is not int or not 0 <= market_plan_budget <= 64):
+        raise ValueError("market_plan_budget is invalid")
+    market_step_index = raw.get("market_step_index", 0)
+    if type(market_step_index) is not int or not 0 <= market_step_index <= 8:
+        raise ValueError("market_step_index is invalid")
+    raw_market_results = raw.get("market_step_results", [])
+    if not isinstance(raw_market_results, list) or len(raw_market_results) > 8:
+        raise ValueError("market_step_results is invalid")
+    market_step_results = []
+    for item in raw_market_results:
+        item = _strict_domain_mapping(item, field="market step result", allowed_keys=_MARKET_STEP_RESULT_KEYS)
+        if set(item) != _MARKET_STEP_RESULT_KEYS:
+            raise ValueError("market step result is incomplete")
+        if (not isinstance(item.get("id"), str) or not item["id"]
+                or not isinstance(item.get("kind"), str) or not isinstance(item.get("status"), str)
+                or item["status"] not in {"success", "partial", "failed", "unavailable", "skipped"}
+                or not isinstance(item.get("error"), str) or len(item["error"]) > 200
+                or not isinstance(item.get("result"), Mapping)):
+            raise ValueError("market step result has invalid fields")
+        market_step_results.append(_json_safe_copy(dict(item), field="market step result"))
+    market_error_code = raw.get("market_error_code", "")
+    if market_error_code not in _MARKET_ERROR_CODES:
+        raise ValueError("invalid market error code")
+    market_draft = raw.get("market_draft")
+    if market_draft is not None:
+        market_draft = _strict_domain_mapping(market_draft, field="market_draft", allowed_keys=_MARKET_DRAFT_KEYS)
+        if set(market_draft) != _MARKET_DRAFT_KEYS:
+            raise ValueError("market_draft is incomplete")
+        if (not isinstance(market_draft.get("answer"), str) or len(market_draft["answer"]) > 12_000
+                or not isinstance(market_draft.get("market_claims"), list)
+                or len(market_draft["market_claims"]) > 80
+                or market_draft.get("market_draft_error") not in {"", "invalid_market_draft"}
+                or not isinstance(market_draft.get("model"), str) or len(market_draft["model"]) > 120):
+            raise ValueError("market_draft has invalid fields")
+        if any(not isinstance(item, Mapping) for item in market_draft["market_claims"]):
+            raise ValueError("market_draft claims must be objects")
+        market_draft = _json_safe_copy(dict(market_draft), field="market_draft")
     priority_report_id = raw.get("priority_report_id")
     if priority_report_id is not None:
         priority_report_id = _require_string(priority_report_id, "priority_report_id", max_chars=256)
@@ -431,6 +515,14 @@ def validate_graph_input(raw: Mapping[str, Any]) -> AgentGraphState:
         "answer_status": answer_status,
         "source_degraded": source_degraded,
         "history": normalized_history,
+        "market_intent": market_intent,
+        "market_window": market_window,
+        "market_plan": market_plan,
+        "market_plan_budget": market_plan_budget,
+        "market_step_index": market_step_index,
+        "market_step_results": market_step_results,
+        "market_error_code": market_error_code,
+        "market_draft": market_draft,
     }
     serialized = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     if len(serialized.encode("utf-8")) > _MAX_STATE_BYTES:

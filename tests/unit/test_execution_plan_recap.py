@@ -79,13 +79,28 @@ def test_authoritative_market_quote_rejects_rag_even_when_company_scope_exists()
 def test_market_recap_requires_indices_and_uses_overview_when_budget_allows():
     plan = ExecutionPlan.from_dict({"objective":"今日A股复盘", "source_mode":"market_recap", "steps":[
         {"id":"indices","kind":"market_indices","required":True},
-        {"id":"overview","kind":"market_overview","required":True},
+        {"id":"overview","kind":"market_overview","required":False,"depends_on":["indices"]},
         {"id":"answer","kind":"answer","depends_on":["indices","overview"]}], "acceptance":["as_of"]})
     valid, issues = validate_execution_plan(
         plan, Scope.whole_corpus(), {"market_indices", "market_overview"}, 7,
         step_costs={"market_indices": 4, "market_overview": 3}, authoritative_intent="market_recap",
     )
     assert valid == plan and not issues
+
+
+def test_recap_overview_may_be_optional_but_must_be_scheduled_when_budget_allows():
+    plan = ExecutionPlan.from_dict({
+        "objective": "复盘", "source_mode": "market_recap",
+        "steps": [{"id": "indices", "kind": "market_indices", "required": True},
+                  {"id": "answer", "kind": "answer", "depends_on": ["indices"]}],
+        "acceptance": ["披露覆盖"],
+    })
+    valid, issues = validate_execution_plan(
+        plan, Scope.whole_corpus(), {"market_indices", "market_overview"}, 7,
+        step_costs={"market_indices": 4, "market_overview": 3}, authoritative_intent="market_recap",
+    )
+    assert valid is None
+    assert any(issue.code == "missing_optional_overview" for issue in issues)
 
 
 def test_market_plan_cannot_complete_with_answer_only_or_wrong_required_source():
