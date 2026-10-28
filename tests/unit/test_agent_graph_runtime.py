@@ -38,6 +38,7 @@ def test_runtime_streams_projected_events_and_uses_server_generated_thread_id(tm
         assert thread_id == runtime.thread_id_for_run("run-runtime-1")
         assert thread_id != "run-runtime-1"
         assert events[-1]["data"]["answer"] == "Synthetic LangGraph runtime completed."
+        assert runtime.final_state("run-runtime-1")["stage"] == "terminal"
 
 
 def test_runtime_rejects_run_id_mismatch_and_uncheckpointable_state(tmp_path):

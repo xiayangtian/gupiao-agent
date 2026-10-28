@@ -194,11 +194,23 @@ class CallBudget:
     def limits(self) -> dict[str, int]:
         return dict(self._limits)
 
+    def sync_usage(self, usage: Mapping[str, int]) -> None:
+        """Restore durable source attempts without reopening already spent budget."""
+        if set(usage) - {"total", "market", "web"}:
+            raise ValueError("usage contains an unknown counter")
+        with self._lock:
+            for name in ("total", "market", "web"):
+                value = usage.get(name, 0)
+                if type(value) is not int or value < 0:
+                    raise ValueError("usage counters must be non-negative integers")
+                self._used[name] = max(self._used[name], value)
+
 
 class SourceRuntime:
     """One answer's frozen scope, authorization gate, attempt budget, and result cache."""
 
-    def __init__(self, scope: Scope, budget: CallBudget, authorize: Callable[[SourceCall], bool], *, control: Any = None) -> None:
+    def __init__(self, scope: Scope, budget: CallBudget, authorize: Callable[[SourceCall], bool], *, control: Any = None,
+                 ledger: Any = None, run_id: str = "") -> None:
         if not isinstance(scope, Scope):
             raise ValueError("scope must be a Scope")
         if not isinstance(budget, CallBudget):
@@ -209,6 +221,13 @@ class SourceRuntime:
         self.budget = budget
         self.authorize = authorize
         self.control = control
+        self.ledger = ledger
+        self.run_id = run_id
+        if ledger is not None:
+            if not all(callable(getattr(ledger, name, None)) for name in ("claim", "complete", "usage")):
+                raise ValueError("ledger must implement claim, complete and usage")
+            if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 128:
+                raise ValueError("a bounded run_id is required with a source call ledger")
         self._guard = Lock()
         self._locks: dict[str, Lock] = {}
         self._cache: dict[str, SourceResult] = {}
@@ -251,8 +270,41 @@ class SourceRuntime:
             cached = self._cache.get(key)
             if cached is not None:
                 return cached
+            ledger_claim = None
+            if self.ledger is not None:
+                self.budget.sync_usage(self.ledger.usage(self.run_id))
+                ledger_claim = self.ledger.claim(
+                    run_id=self.run_id, scope=self.scope.to_dict(), call=call,
+                    limits=self.budget.limits(),
+                )
+                if ledger_claim.disposition == "cached":
+                    self.budget.sync_usage(self.ledger.usage(self.run_id))
+                    result = SourceResult(
+                        ledger_claim.call_id, call.provider, call.operation, call.category,
+                        ledger_claim.status, content=ledger_claim.content,
+                        as_of=ledger_claim.as_of, error_code=ledger_claim.error_code,
+                    )
+                    self._cache[key] = result
+                    return result
+                if ledger_claim.disposition == "unknown":
+                    self.budget.sync_usage(self.ledger.usage(self.run_id))
+                    result = SourceResult(
+                        ledger_claim.call_id, call.provider, call.operation, call.category,
+                        "unavailable", error_code="interrupted_unknown_outcome",
+                    )
+                    self._cache[key] = result
+                    return result
+                if ledger_claim.disposition == "budget_exhausted":
+                    self.budget.sync_usage(self.ledger.usage(self.run_id))
+                    return self.unavailable(call, "budget_exhausted")
             if not self.budget.reserve(call.category):
-                return self.unavailable(call, "budget_exhausted")
+                result = (SourceResult(ledger_claim.call_id, call.provider, call.operation, call.category,
+                                       "unavailable", error_code="budget_exhausted")
+                          if ledger_claim is not None else self.unavailable(call, "budget_exhausted"))
+                if self.ledger is not None and ledger_claim is not None:
+                    self.ledger.complete(run_id=self.run_id, claim=ledger_claim, result=result)
+                    self.budget.sync_usage(self.ledger.usage(self.run_id))
+                return result
             from webapp.chat_evidence import safe_arguments_summary
             arguments_summary = safe_arguments_summary(call.arguments)
             try:
@@ -260,14 +312,17 @@ class SourceRuntime:
                 if not isinstance(result, SourceResult):
                     raise TypeError("source invoker must return SourceResult")
                 # Identity and the redacted argument summary always come from the server-created SourceCall.
-                result = replace(result, call_id=self._next_id(), provider=call.provider,
-                                 operation=call.operation, category=call.category,
+                result = replace(result, call_id=ledger_claim.call_id if ledger_claim else self._next_id(),
+                                 provider=call.provider, operation=call.operation, category=call.category,
                                  arguments_summary=arguments_summary,
                                  request_context=market_request_context(call))
             except Exception:
-                result = SourceResult(self._next_id(), call.provider, call.operation,
-                                      call.category, "failed", error_code="source_failed",
-                                      arguments_summary=arguments_summary,
+                result = SourceResult(ledger_claim.call_id if ledger_claim else self._next_id(),
+                                      call.provider, call.operation, call.category, "failed",
+                                      error_code="source_failed", arguments_summary=arguments_summary,
                                       request_context=market_request_context(call))
+            if self.ledger is not None and ledger_claim is not None:
+                self.ledger.complete(run_id=self.run_id, claim=ledger_claim, result=result)
+                self.budget.sync_usage(self.ledger.usage(self.run_id))
             self._cache[key] = result
             return result

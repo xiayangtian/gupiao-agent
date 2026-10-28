@@ -9,6 +9,8 @@ from typing import Any
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
+from webapp.source_call_ledger import SQLiteSourceCallLedger
+
 _DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "data" / "chat_agent_checkpoints.sqlite3"
 _ENV_DB_PATH = "CHAT_AGENT_CHECKPOINT_DB_PATH"
 
@@ -26,6 +28,7 @@ class GraphCheckpointStore:
         self.db_path = db_path
         self._manager = manager
         self.checkpointer = saver
+        self.source_call_ledger = SQLiteSourceCallLedger(saver.conn, saver.lock)
         self._closed = False
 
     @classmethod
@@ -50,6 +53,7 @@ class GraphCheckpointStore:
             saver.setup()
             saver.conn.execute("PRAGMA busy_timeout=5000")
             saver.conn.commit()
+            store.source_call_ledger.setup()
         except BaseException as exc:
             manager.__exit__(type(exc), exc, exc.__traceback__)
             raise

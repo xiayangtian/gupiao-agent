@@ -49,3 +49,12 @@ class AgentGraphRuntime:
             data = dict(projected["data"])
             data["run_id"] = run_id
             yield {"event": projected["event"], "data": data}
+
+    def final_state(self, run_id: str) -> dict[str, Any]:
+        """Read the persisted terminal snapshot for server-side AnswerRun projection."""
+        config = {"configurable": {"thread_id": self.thread_id_for_run(run_id)}}
+        snapshot = self._graph.get_state(config)
+        values = getattr(snapshot, "values", None)
+        if not isinstance(values, Mapping):
+            return {}
+        return checkpoint_projection(values)

@@ -8,7 +8,10 @@ import re
 from collections.abc import Mapping
 from typing import Any, Literal, NotRequired, TypedDict
 
-from webapp.chat_models import AnswerRun, IntentDecision, Scope, ToolPolicy
+from webapp.chat_models import (
+    AnswerRun, EvidenceArtifact, Fact, FactConflict, IntentDecision, Scope,
+    ToolArtifact, ToolPolicy, VerificationReport,
+)
 
 
 class AgentGraphState(TypedDict):
@@ -16,18 +19,47 @@ class AgentGraphState(TypedDict):
     session_id: str
     run_id: str
     question: str
-    scope: dict[str, Any]
+    scope: dict[str, Any] | None
     intent_decision: NotRequired[dict[str, Any] | None]
     tool_policy: NotRequired[dict[str, Any] | None]
     budget: dict[str, Any]
     stage: Literal["created", "planning", "running", "verifying", "interrupted", "terminal"]
     events: list[dict[str, Any]]
     answer_run: NotRequired[dict[str, Any] | None]
+    route: NotRequired[str | None]
+    source_mode: NotRequired[str | None]
+    priority_report_id: NotRequired[str | None]
+    retrieval_hits: NotRequired[list[dict[str, Any]]]
+    retrieval_report_ids: NotRequired[list[str]]
+    retrieval_degraded: NotRequired[bool]
+    retrieval_context_status: NotRequired[str]
+    retrieval_error_code: NotRequired[str]
+    candidate_answer: NotRequired[str]
+    answer_error_code: NotRequired[str]
+    clarification_message: NotRequired[str]
+    clarification_options: NotRequired[list[str]]
+    pending_tool_calls: NotRequired[list[dict[str, Any]]]
+    tool_transcript: NotRequired[list[dict[str, Any]]]
+    tool_calls_used: NotRequired[int]
+    tool_round: NotRequired[int]
+    facts: NotRequired[list[dict[str, Any]]]
+    evidence_artifacts: NotRequired[list[dict[str, Any]]]
+    tool_artifacts: NotRequired[list[dict[str, Any]]]
+    conflicts: NotRequired[list[dict[str, Any]]]
+    verification_report: NotRequired[dict[str, Any] | None]
+    answer_status: NotRequired[str]
+    source_degraded: NotRequired[bool]
+    history: NotRequired[list[dict[str, str]]]
 
 
 _STATE_KEYS = frozenset({
     "state_version", "session_id", "run_id", "question", "scope",
     "intent_decision", "tool_policy", "budget", "stage", "events", "answer_run",
+    "route", "source_mode", "priority_report_id", "retrieval_hits", "retrieval_report_ids", "retrieval_degraded",
+    "retrieval_context_status", "retrieval_error_code", "candidate_answer", "answer_error_code",
+    "clarification_message", "clarification_options", "pending_tool_calls", "tool_transcript",
+    "tool_calls_used", "tool_round", "facts", "evidence_artifacts", "tool_artifacts",
+    "conflicts", "verification_report", "answer_status", "source_degraded", "history",
 })
 _REQUIRED_KEYS = frozenset({
     "state_version", "session_id", "run_id", "question", "scope",
@@ -46,6 +78,12 @@ _ANSWER_RUN_KEYS = frozenset({
 })
 _SERVER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _STAGES = frozenset({"created", "planning", "running", "verifying", "interrupted", "terminal"})
+_ROUTES = frozenset({"clarification", "direct_knowledge", "local_rag", "general_web", "legacy_market", "legacy_research", "blocked"})
+_SOURCE_MODES = frozenset({"general_knowledge", "local_evidence", "external_market", "market_recap", "general_web", "mixed", "conversation_context"})
+_RETRIEVAL_HIT_KEYS = frozenset({"evidence_id", "report_id", "source", "section", "page", "text"})
+_RETRIEVAL_CONTEXT_STATUSES = frozenset({"not_started", "ready", "empty", "degraded", "budget_exceeded"})
+_RETRIEVAL_ERROR_CODES = frozenset({"", "rag_retrieval_failed"})
+_ANSWER_ERROR_CODES = frozenset({"", "answer_generation_failed", "answer_empty", "answer_too_long", "route_not_migrated", "context_budget_exceeded"})
 _SENSITIVE_KEY_RE = re.compile(r"(?i)(?:api[_-]?key|authorization|password|secret|cookie|headers?)")
 _DOCUMENT_KEY_RE = re.compile(r"(?i)(?:pdf_(?:bytes|text|data|content)|document|page_content|full_text|raw_text|source_html)")
 _SECRET_VALUE_RE = re.compile(r"(?i)(?:\bsk-[A-Za-z0-9_-]{16,}\b|\bbearer\s+[A-Za-z0-9._-]{12,})")
@@ -176,7 +214,7 @@ def validate_graph_input(raw: Mapping[str, Any]) -> AgentGraphState:
         raise ValueError("session_id and run_id must be server-issued opaque identifiers")
     question = _require_string(raw["question"], "question", max_chars=_MAX_QUESTION_CHARS)
     question = _json_safe_copy(question, field="question")
-    scope = _normalize_scope(raw["scope"])
+    scope = _normalize_scope(raw["scope"]) if raw["scope"] is not None else None
     intent = _normalize_intent(raw.get("intent_decision"))
     policy = _normalize_policy(raw.get("tool_policy"), intent)
 
@@ -202,6 +240,164 @@ def validate_graph_input(raw: Mapping[str, Any]) -> AgentGraphState:
     if len(events) > 200 or any(not isinstance(event, Mapping) for event in events):
         raise ValueError("events must be a bounded list of objects")
 
+    route = raw.get("route")
+    if route is not None and (not isinstance(route, str) or route not in _ROUTES):
+        raise ValueError("invalid graph route")
+    source_mode = raw.get("source_mode")
+    if source_mode is not None and (not isinstance(source_mode, str) or source_mode not in _SOURCE_MODES):
+        raise ValueError("invalid graph source_mode")
+    priority_report_id = raw.get("priority_report_id")
+    if priority_report_id is not None:
+        priority_report_id = _require_string(priority_report_id, "priority_report_id", max_chars=256)
+        if scope is None or (scope["mode"] != "whole_corpus" and priority_report_id not in scope["report_ids"]):
+            raise ValueError("priority_report_id exceeds the frozen scope")
+    raw_hits = raw.get("retrieval_hits", [])
+    if not isinstance(raw_hits, list) or len(raw_hits) > 30:
+        raise ValueError("retrieval hits must be a bounded list")
+    retrieval_hits = []
+    for hit in raw_hits:
+        hit = _strict_domain_mapping(hit, field="retrieval hit", allowed_keys=_RETRIEVAL_HIT_KEYS)
+        if set(hit) != _RETRIEVAL_HIT_KEYS:
+            raise ValueError("retrieval hit is missing required fields")
+        normalized_hit = dict(hit)
+        for key in ("evidence_id", "report_id", "source", "section"):
+            _require_string(normalized_hit[key], f"retrieval hit {key}", max_chars=256)
+        page = normalized_hit["page"]
+        if page is not None and (type(page) is not int or page < 1):
+            raise ValueError("retrieval hit page must be a positive integer or null")
+        text = normalized_hit["text"]
+        if not isinstance(text, str) or len(text) > 300:
+            raise ValueError("retrieval hit text exceeds 300 characters")
+        retrieval_hits.append(_json_safe_copy(normalized_hit, field="retrieval hit"))
+
+    report_ids = raw.get("retrieval_report_ids", [])
+    if not isinstance(report_ids, list) or len(report_ids) > 100:
+        raise ValueError("retrieval_report_ids must be a bounded list")
+    report_ids = [_require_string(item, "retrieval report ID", max_chars=256) for item in report_ids]
+    if len(report_ids) != len(set(report_ids)):
+        raise ValueError("retrieval_report_ids must be unique")
+    retrieval_degraded = raw.get("retrieval_degraded", False)
+    if type(retrieval_degraded) is not bool:
+        raise ValueError("retrieval_degraded must be a boolean")
+    context_status = raw.get("retrieval_context_status", "not_started")
+    if not isinstance(context_status, str) or context_status not in _RETRIEVAL_CONTEXT_STATUSES:
+        raise ValueError("invalid retrieval_context_status")
+    retrieval_error = raw.get("retrieval_error_code", "")
+    if not isinstance(retrieval_error, str) or retrieval_error not in _RETRIEVAL_ERROR_CODES:
+        raise ValueError("invalid retrieval_error_code")
+    candidate_answer = raw.get("candidate_answer", "")
+    if not isinstance(candidate_answer, str) or len(candidate_answer) > 20_000:
+        raise ValueError("candidate_answer exceeds the size limit")
+    candidate_answer = _json_safe_copy(candidate_answer, field="candidate_answer")
+    answer_error = raw.get("answer_error_code", "")
+    if not isinstance(answer_error, str) or answer_error not in _ANSWER_ERROR_CODES:
+        raise ValueError("invalid answer_error_code")
+    clarification_message = raw.get("clarification_message", "")
+    if not isinstance(clarification_message, str) or len(clarification_message) > 500:
+        raise ValueError("clarification_message exceeds the size limit")
+    clarification_message = _json_safe_copy(clarification_message, field="clarification_message")
+    clarification_options = raw.get("clarification_options", [])
+    if (not isinstance(clarification_options, list) or len(clarification_options) > 10
+            or any(not isinstance(item, str) or len(item) > 160 for item in clarification_options)):
+        raise ValueError("clarification_options must be a bounded list of strings")
+    clarification_options = _json_safe_copy(clarification_options, field="clarification_options")
+    raw_pending = raw.get("pending_tool_calls", [])
+    if not isinstance(raw_pending, list) or len(raw_pending) > 20:
+        raise ValueError("pending_tool_calls must be a bounded list")
+    pending_tool_calls = []
+    for call in raw_pending:
+        call = _strict_domain_mapping(call, field="pending tool call", allowed_keys=frozenset({"id", "name", "arguments"}))
+        if set(call) != {"id", "name", "arguments"} or not isinstance(call["arguments"], Mapping):
+            raise ValueError("pending tool call is malformed")
+        call_id = _require_string(call["id"], "tool call ID", max_chars=128)
+        name = _require_string(call["name"], "tool name", max_chars=64)
+        arguments = _json_safe_copy(call["arguments"], field="tool arguments")
+        if len(json.dumps(arguments, ensure_ascii=False).encode("utf-8")) > 8_000:
+            raise ValueError("tool arguments exceed the size limit")
+        pending_tool_calls.append({"id": call_id, "name": name, "arguments": arguments})
+    raw_transcript = raw.get("tool_transcript", [])
+    if not isinstance(raw_transcript, list) or len(raw_transcript) > 100:
+        raise ValueError("tool_transcript must be a bounded list")
+    tool_transcript = []
+    for item in raw_transcript:
+        if not isinstance(item, Mapping):
+            raise ValueError("tool transcript entry must be an object")
+        role = item.get("role")
+        if role == "assistant":
+            item = _strict_domain_mapping(item, field="tool transcript", allowed_keys=frozenset({"role", "tool_calls"}))
+            calls = item.get("tool_calls")
+            if not isinstance(calls, list) or not calls or len(calls) > 20:
+                raise ValueError("assistant tool transcript is malformed")
+            safe_calls = []
+            for call in calls:
+                call = _strict_domain_mapping(call, field="tool transcript call", allowed_keys=frozenset({"id", "name", "arguments"}))
+                if set(call) != {"id", "name", "arguments"} or not isinstance(call["arguments"], Mapping):
+                    raise ValueError("tool transcript call is malformed")
+                safe_calls.append({
+                    "id": _require_string(call["id"], "tool call ID", max_chars=128),
+                    "name": _require_string(call["name"], "tool name", max_chars=64),
+                    "arguments": _json_safe_copy(call["arguments"], field="tool transcript arguments"),
+                })
+            tool_transcript.append({"role": "assistant", "tool_calls": safe_calls})
+        elif role == "tool":
+            item = _strict_domain_mapping(item, field="tool transcript", allowed_keys=frozenset({"role", "tool_call_id", "name", "content"}))
+            if set(item) != {"role", "tool_call_id", "name", "content"}:
+                raise ValueError("tool transcript result is malformed")
+            tool_transcript.append({
+                "role": "tool",
+                "tool_call_id": _require_string(item["tool_call_id"], "tool call ID", max_chars=128),
+                "name": _require_string(item["name"], "tool name", max_chars=64),
+                "content": _require_string(item["content"], "tool result", max_chars=4_000),
+            })
+        else:
+            raise ValueError("tool transcript role is invalid")
+        tool_transcript[-1] = _json_safe_copy(tool_transcript[-1], field="tool transcript")
+    tool_calls_used = raw.get("tool_calls_used", 0)
+    tool_round = raw.get("tool_round", 0)
+    domain_lists = {}
+    for field, model, limit in (
+        ("facts", Fact, 200), ("evidence_artifacts", EvidenceArtifact, 100),
+        ("tool_artifacts", ToolArtifact, 100), ("conflicts", FactConflict, 100),
+    ):
+        items = raw.get(field, [])
+        if not isinstance(items, list) or len(items) > limit:
+            raise ValueError(f"{field} must be a bounded list")
+        try:
+            normalized_items = [model.from_dict(item).to_dict() for item in items]
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"invalid {field}: {exc}") from exc
+        if any(normalized != item for normalized, item in zip(normalized_items, items)):
+            raise ValueError(f"{field} contains non-canonical entries")
+        domain_lists[field] = normalized_items
+    verification_report = raw.get("verification_report")
+    if verification_report is not None:
+        try:
+            verification_report = VerificationReport.from_dict(verification_report).to_dict()
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"invalid verification_report: {exc}") from exc
+    answer_status = raw.get("answer_status", "")
+    if answer_status not in {"", "completed", "partial", "failed", "stopped", "waiting_consent"}:
+        raise ValueError("invalid answer_status")
+    source_degraded = raw.get("source_degraded", False)
+    if type(source_degraded) is not bool:
+        raise ValueError("source_degraded must be a boolean")
+    history = raw.get("history", [])
+    if not isinstance(history, list) or len(history) > 20:
+        raise ValueError("history must be a bounded list")
+    normalized_history = []
+    for item in history:
+        item = _strict_domain_mapping(item, field="history message", allowed_keys=frozenset({"role", "content"}))
+        if set(item) != {"role", "content"} or item.get("role") not in {"user", "assistant"}:
+            raise ValueError("history message is malformed")
+        content = item.get("content")
+        if not isinstance(content, str) or len(content) > 4_000:
+            raise ValueError("history content exceeds the size limit")
+        normalized_history.append(_json_safe_copy({"role": item["role"], "content": content}, field="history"))
+    if type(tool_calls_used) is not int or not 0 <= tool_calls_used <= 100:
+        raise ValueError("tool_calls_used must be a bounded non-negative integer")
+    if type(tool_round) is not int or not 0 <= tool_round <= 100:
+        raise ValueError("tool_round must be a bounded non-negative integer")
+
     result: dict[str, Any] = {
         "state_version": 1,
         "session_id": session_id,
@@ -214,6 +410,27 @@ def validate_graph_input(raw: Mapping[str, Any]) -> AgentGraphState:
         "stage": stage,
         "events": _json_safe_copy(events, field="events"),
         "answer_run": _json_safe_copy(_normalize_answer_run(raw.get("answer_run")), field="answer_run"),
+        "route": route,
+        "source_mode": source_mode,
+        "priority_report_id": priority_report_id,
+        "retrieval_hits": retrieval_hits,
+        "retrieval_report_ids": report_ids,
+        "retrieval_degraded": retrieval_degraded,
+        "retrieval_context_status": context_status,
+        "retrieval_error_code": retrieval_error,
+        "candidate_answer": candidate_answer,
+        "answer_error_code": answer_error,
+        "clarification_message": clarification_message,
+        "clarification_options": clarification_options,
+        "pending_tool_calls": pending_tool_calls,
+        "tool_transcript": tool_transcript,
+        "tool_calls_used": tool_calls_used,
+        "tool_round": tool_round,
+        **domain_lists,
+        "verification_report": verification_report,
+        "answer_status": answer_status,
+        "source_degraded": source_degraded,
+        "history": normalized_history,
     }
     serialized = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     if len(serialized.encode("utf-8")) > _MAX_STATE_BYTES:

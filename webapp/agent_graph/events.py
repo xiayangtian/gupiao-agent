@@ -9,19 +9,22 @@ from typing import Any
 _EVENT_FIELDS: dict[str, dict[str, int]] = {
     "delta": {"content": 50_000},
     "reasoning_stage": {"stage": 64, "message": 500},
+    "clarification": {"message": 500},
     "done": {"answer": 20_000},
     "error": {"code": 80},
     "stopped": {"message": 500},
     "tool_call": {"tool": 100},
     "tool_result": {"tool": 100},
 }
+_LIST_FIELDS = {"clarification": "options", "done": "clarification_options"}
+_BOOL_FIELDS = {"done": "clarification"}
 
 
 def _event_payload(event_name: Any, data: Any) -> dict[str, Any] | None:
     if not isinstance(event_name, str) or event_name not in _EVENT_FIELDS or not isinstance(data, Mapping):
         return None
     allowed = _EVENT_FIELDS[event_name]
-    projected: dict[str, str] = {}
+    projected: dict[str, Any] = {}
     for key, max_chars in allowed.items():
         if key not in data:
             continue
@@ -29,6 +32,18 @@ def _event_payload(event_name: Any, data: Any) -> dict[str, Any] | None:
         if not isinstance(value, str) or len(value) > max_chars:
             return None
         projected[key] = value
+    list_field = _LIST_FIELDS.get(event_name)
+    if list_field in data:
+        values = data[list_field]
+        if (not isinstance(values, list) or len(values) > 10
+                or any(not isinstance(item, str) or len(item) > 160 for item in values)):
+            return None
+        projected[list_field] = list(values)
+    bool_field = _BOOL_FIELDS.get(event_name)
+    if bool_field in data:
+        if type(data[bool_field]) is not bool:
+            return None
+        projected[bool_field] = data[bool_field]
     if event_name == "delta" and not projected.get("content"):
         return None
     if event_name == "reasoning_stage" and not {"stage", "message"}.issubset(projected):
@@ -37,6 +52,10 @@ def _event_payload(event_name: Any, data: Any) -> dict[str, Any] | None:
         return None
     if event_name == "tool_result" and not projected.get("tool"):
         return None
+    if event_name == "clarification" and "message" not in projected:
+        return None
+    if event_name == "done" and projected.get("clarification") is True and "clarification_options" not in projected:
+        projected["clarification_options"] = []
     return {"event": event_name, "data": projected}
 
 

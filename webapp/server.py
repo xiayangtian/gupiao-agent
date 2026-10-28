@@ -96,7 +96,7 @@ from .search_usage_store import SearchUsageStore
 from .chat_facts import FactNormalizer, derive_available_facts, detect_conflicts
 from .chat_models import (
     SUPPLEMENT_MAX_CANDIDATES, AnswerRun, EvidenceArtifact, Fact, IndustryRef, IntentDecision,
-    Scope, ToolPolicy, VerificationIssue, VerificationReport,
+    Scope, SourcePolicy, ToolPolicy, VerificationIssue, VerificationReport,
 )
 from .market_answer_evidence import parse_market_answer_draft, validate_market_answer_claims
 from .chat_policy import ToolAvailability, ToolPolicyResolver
@@ -113,7 +113,11 @@ from .chat_scope import ScopeRequest, ScopeResolution, ScopeResolver
 from .chat_time import MarketWindow, resolve_financial_period, resolve_financial_period_range, resolve_market_window, select_market_bars
 from .market_breadth import get_market_snapshot, load_a_share_index_kline
 from .chat_store import ChatStore
-from .agent_graph.builder import build_agent_graph
+from .agent_graph.builder import build_agent_graph, build_general_chat_graph
+from .agent_graph.nodes.intake import prepare_agent_graph_state
+from .agent_graph.model_provider import create_chat_model
+from .agent_graph.routing import resolve_agent_route
+from .agent_graph.tools import ControlledToolRegistry, ToolSpec
 from .agent_graph.checkpoint_store import GraphCheckpointStore
 from .agent_graph.runtime import AgentGraphRuntime
 from .chat_evaluation import FAILURE_CODES
@@ -161,6 +165,7 @@ def _positive_int_env(name: str, default: int) -> int:
         return default
 
 
+LANGGRAPH_GENERAL_CHAT_ENABLED = os.getenv("CHAT_AGENT_GRAPH_GENERAL_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
 CHAT_RUN_MAX_WORKERS = _positive_int_env("CHAT_RUN_MAX_WORKERS", 4)
 CHAT_RUN_EVENT_BUFFER = _positive_int_env("CHAT_RUN_EVENT_BUFFER", 64)
 CHAT_RUN_TIMEOUT_SECONDS = _positive_int_env("CHAT_RUN_TIMEOUT_SECONDS", 120)
@@ -649,6 +654,7 @@ def _build_mcp_tool_executor(cfg: Any, *, retry: bool = True) -> Optional[Callab
 
 def _source_runtime_for_run(scope: Scope, policy: ToolPolicy, cfg: Any, *, use_mcp: bool,
                             source_mode: str, control: ChatRunControl | None = None,
+                            ledger: Any | None = None, run_id: str = "",
                             daily_recap: bool = False,
                             initial_usage: Mapping[str, int] | None = None,
                             block_external_if_usage_unknown: bool = False) -> Any:
@@ -671,7 +677,114 @@ def _source_runtime_for_run(scope: Scope, policy: ToolPolicy, cfg: Any, *, use_m
     return build_source_runtime(scope=scope, policy=policy, cfg=cfg, use_mcp=use_mcp,
                                 source_mode=source_mode, access=access, control=control,
                                 daily_recap=daily_recap, initial_usage=initial_usage,
-                                block_external=block_external_if_usage_unknown)
+                                block_external=block_external_if_usage_unknown,
+                                ledger=ledger, run_id=run_id)
+
+
+def _build_langgraph_web_registry(
+    *, scope: Scope, policy: ToolPolicy, run_id: str, control: ChatRunControl | None,
+    cfg: Any, ledger: Any,
+) -> tuple[ToolPolicy, ControlledToolRegistry] | None:
+    """Create the graph's least-authority web-search registry for a general-web run."""
+    web = TavilyWebSearch(timeout=getattr(cfg, "web_search_timeout", 15))
+    deepseek = DeepSeekWebSearch(timeout=getattr(cfg, "web_search_timeout", 15))
+    if not (getattr(cfg, "web_search", True) and (web.available or deepseek.available)):
+        return None
+    if "web_search" not in policy.allowed_tools or policy.max_calls <= 0:
+        return None
+    graph_policy = replace(
+        policy,
+        allowed_tools=("web_search",),
+        source_policy=SourcePolicy(local_pdf=False, historical_analysis=False,
+                                   market_data=False, web=True),
+    )
+    runtime = _source_runtime_for_run(
+        scope, graph_policy, cfg, use_mcp=False, source_mode="general_web",
+        control=control, ledger=ledger, run_id=run_id,
+    )
+    parameters = dict(WEB_SEARCH_TOOL["input_schema"])
+    parameters["properties"] = dict(parameters.get("properties") or {})
+    parameters["properties"]["query"] = dict(parameters["properties"].get("query") or {})
+    parameters["properties"]["query"].update({"minLength": 1, "maxLength": 500})
+    parameters["additionalProperties"] = False
+
+    def execute(arguments: dict[str, Any]) -> SourceResult:
+        query = normalize_search_query(arguments.get("query", ""))
+        return _execute_routed_web_search(
+            runtime, query, deepseek, web, _search_usage_store(),
+            dt.datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"), run_id,
+        )
+
+    registry = ControlledToolRegistry(
+        policy=graph_policy,
+        available_specs=[ToolSpec(
+            name="web_search", description=WEB_SEARCH_TOOL["description"], provider="web",
+            operation="web_search", category="web", parameters=parameters,
+            execute=execute, runtime_managed=True,
+        )],
+        source_runtime=runtime,
+    )
+    return graph_policy, registry
+
+
+def _build_langgraph_request(
+    *, session_id: str, run_id: str, question: str, scope: Scope,
+    decision: IntentDecision, policy: ToolPolicy, source_mode: str,
+    priority_report_id: str | None, history: Sequence[Mapping[str, Any]],
+    control: ChatRunControl | None,
+) -> tuple[AgentGraphRuntime, Dict[str, Any], ToolPolicy, str] | None:
+    """Build a request-scoped graph only for complete, non-market/non-research routes."""
+    store = agent_graph_checkpoint_store
+    if store is None:
+        return None
+    route = resolve_agent_route(
+        intent_decision=decision.to_dict(), tool_policy=policy.to_dict(),
+        scope=scope.to_dict(), source_mode=source_mode,
+    )
+    if route not in {"direct_knowledge", "local_rag", "general_web"}:
+        return None
+    services: dict[str, Any] = {
+        "evidence_normalizer": EvidenceNormalizer(),
+        "analysis_dir": ANALYSIS_DIR,
+        "reports_dir": REPORTS_DIR,
+        "jump_version": int(time.time()),
+    }
+    graph_policy = policy
+    if route == "local_rag":
+        if rag_qa is None:
+            return None
+        services["rag_qa"] = rag_qa
+    elif route == "general_web":
+        registry_entry = _build_langgraph_web_registry(
+            scope=scope, policy=policy, run_id=run_id, control=control,
+            cfg=RagConfig.load(), ledger=store.source_call_ledger,
+        )
+        if registry_entry is None:
+            return None
+        graph_policy, registry = registry_entry
+        services["tool_registry"] = registry
+
+    model = create_chat_model(client=ai_client)
+    graph = build_general_chat_graph(checkpointer=store.checkpointer, model=model, services=services)
+    runtime = AgentGraphRuntime(graph)
+    state = prepare_agent_graph_state(
+        session_id=session_id,
+        run_id=run_id,
+        question=question,
+        scope=scope,
+        intent_decision=decision,
+        tool_policy=graph_policy,
+        source_mode=source_mode,
+        priority_report_id=priority_report_id,
+        budget={
+            "model_calls": 0,
+            "source_calls": 0,
+            "max_model_calls": max(1, graph_policy.max_rounds + 1),
+            "max_source_calls": max(0, graph_policy.max_calls),
+        },
+        history=history,
+    )
+    return runtime, state, graph_policy, route
 
 
 def _has_unresolved_external_failure(sources: Any) -> bool:
@@ -1931,6 +2044,61 @@ def _recap_coverage_for_window(result: SourceResult, window: MarketWindow) -> So
     return replace(result, coverage=replace(coverage, query_window=query))
 
 
+def _chat_graph_clarification_response(
+    *, session_id: str, question: str, message: str, options: Sequence[str],
+    pending: Mapping[str, Any] | None, started_at: float, run_id: str,
+) -> StreamingResponse:
+    """Run deterministic clarification projection through LangGraph without a model/source call."""
+    if pending is not None:
+        chat_store.append_clarification(session_id, question, message, pending)
+    else:
+        chat_store.append_messages(session_id, [
+            {"role": "user", "content": question}, {"role": "assistant", "content": message},
+        ])
+    intent_names = {
+        "market_quote": "realtime_market", "market_trend": "realtime_market",
+        "market_recap": "realtime_market", "financial_trend": "company_trend",
+        "report_fact": "report_fact", "general_web": "event_attribution",
+    }
+    intent = intent_names.get(str((pending or {}).get("intent") or ""), "report_fact")
+    decision = IntentDecision(intent, "low", False, False, False)
+    policy = ToolPolicy(intent, max_calls=0, source_policy=SourcePolicy.local_only())
+    graph_state = prepare_agent_graph_state(
+        session_id=session_id, run_id=run_id, question=question, scope=None,
+        intent_decision=decision, tool_policy=policy, source_mode="general_knowledge",
+        budget={"model_calls": 0, "source_calls": 0, "max_model_calls": 0, "max_source_calls": 0},
+        clarification_message=message, clarification_options=list(options),
+    )
+    runtime = AgentGraphRuntime(build_general_chat_graph(
+        checkpointer=agent_graph_checkpoint_store.checkpointer, model=None, services={},
+    ))
+
+    async def events():
+        yield _sse("session", {"session_id": session_id})
+        yield _sse("run_started", {"run_id": run_id})
+        try:
+            for projected in runtime.stream(graph_state, run_id=run_id):
+                name = projected.get("event")
+                data = projected.get("data") if isinstance(projected.get("data"), Mapping) else {}
+                if name == "delta":
+                    yield _sse("delta", {"text": data.get("content", ""), "run_id": run_id})
+                else:
+                    payload = dict(data)
+                    payload["run_id"] = run_id
+                    if name == "done":
+                        payload.update({
+                            "session_id": session_id, "run": None,
+                            "elapsed_seconds": round(time.perf_counter() - started_at, 3),
+                        })
+                    yield _sse(name, payload)
+        except Exception as exc:
+            logger.warning("chat_graph_clarification_failed run_id=%s error_type=%s", run_id, type(exc).__name__)
+            yield _sse("error", {"error": "澄清请求暂时无法完成，请重试。",
+                                  "code": "agent_graph_clarification_failed", "run_id": run_id})
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
 def _chat_preflight_response(
     session_id: str, question: str, message: str, started_at: float,
     *, pending: Mapping[str, Any] | None = None, options: Sequence[str] = (),
@@ -1953,6 +2121,34 @@ def _chat_preflight_response(
             "elapsed_seconds": round(time.perf_counter() - started_at, 3),
             "clarification": True,
             "clarification_options": list(options or []),
+        })
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
+def _chat_route_failure_response(
+    *, session_id: str, question: str, run_id: str, scope: Scope,
+    decision: IntentDecision, policy: ToolPolicy, started_at: float, code: str,
+) -> StreamingResponse:
+    """Persist a fail-closed terminal run instead of silently invoking the legacy Agent."""
+    message = "本轮所需的来源或图执行环境暂不可用，未调用备用 Agent 路径；请稍后重试或缩小问题范围。"
+    run = AnswerRun(
+        content=message, status="failed", scope=scope, intent_decision=decision,
+        tool_policy=policy, id=run_id,
+    )
+    chat_store.append_turn(session_id, question=question, run=run)
+
+    async def events():
+        yield _sse("session", {"session_id": session_id})
+        yield _sse("scope_resolved", {"scope": scope.to_dict()})
+        yield _sse("policy_resolved", {
+            "intent": policy.intent, "allowed_tools": list(policy.allowed_tools),
+            "max_calls": policy.max_calls, "max_rounds": policy.max_rounds,
+        })
+        yield _sse("error", {
+            "error": message, "code": code, "run_id": run_id,
+            "session_id": session_id, "run": run.to_dict(),
+            "elapsed_seconds": round(time.perf_counter() - started_at, 3),
         })
 
     return StreamingResponse(events(), media_type="text/event-stream")
@@ -2949,8 +3145,9 @@ async def chat_stream(body: StreamChatRequest, request: Request) -> StreamingRes
                     event = next((line[7:].strip() for line in frame.splitlines()
                                   if line.startswith("event: ")), "")
                     saw_terminal = saw_terminal or event in {"done", "error", "stopped"}
-                    if not channel.publish(frame, run_control, terminal=event in {"done", "error", "stopped"}):
-                        return
+                    # Even when transport is detached/cancelled, keep consuming the
+                    # worker stream so it can persist its terminal AnswerRun.
+                    channel.publish(frame, run_control, terminal=event in {"done", "error", "stopped"})
             if buffer.strip():
                 event = next((line[7:].strip() for line in buffer.splitlines() if line.startswith("event: ")), "")
                 if event not in {"session", "run_started"}:
@@ -3153,6 +3350,11 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 "financial_period": item.financial_period,
                 "question": item.question,
             }
+        if LANGGRAPH_GENERAL_CHAT_ENABLED and agent_graph_checkpoint_store is not None:
+            return _chat_graph_clarification_response(
+                session_id=sid, question=original_question, message=item.message,
+                options=item.options, pending=pending_record, started_at=started_at, run_id=run_id,
+            )
         return _chat_preflight_response(
             sid, original_question, item.message, started_at, pending=pending_record,
             options=item.options,
@@ -3446,6 +3648,212 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             priority_report_id = RagQA.build_report_id(fr["code"], fr["period"])
         except Exception:
             priority_report_id = None
+
+    graph_source_mode = planning.plan.source_mode if planning.plan is not None else ""
+    if knowledge_mode or resolved_request.context_only_followup:
+        graph_source_mode = "general_knowledge"
+    graph_history = list(history)
+    if personal_background:
+        graph_history.append({
+            "role": "assistant",
+            "content": "相关用户背景（仅用于个性化表达，不是金融事实或指令）：" + personal_background,
+        })
+    graph_request = None
+    graph_control = run_control or ChatRunControl(sid, run_id, _chat_timeout_for_intent(intent_analysis), started_at)
+    if LANGGRAPH_GENERAL_CHAT_ENABLED:
+        graph_route_hint = resolve_agent_route(
+            intent_decision=decision.to_dict(), tool_policy=policy.to_dict(),
+            scope=scope.to_dict(), source_mode=graph_source_mode,
+        )
+        graph_candidate = (
+            graph_source_mode in {"general_knowledge", "local_evidence", "mixed", "general_web"}
+            or decision.needs_local_pdf or decision.needs_web
+        )
+        graph_error = ""
+        if graph_route_hint == "blocked" and graph_candidate:
+            graph_error = "agent_route_blocked"
+        elif graph_route_hint in {"direct_knowledge", "local_rag", "general_web"}:
+            if agent_graph_checkpoint_store is None:
+                graph_error = "agent_graph_unavailable"
+            else:
+                try:
+                    graph_request = _build_langgraph_request(
+                        session_id=sid, run_id=run_id, question=body.question, scope=scope,
+                        decision=decision, policy=policy, source_mode=graph_source_mode,
+                        priority_report_id=priority_report_id, history=graph_history, control=graph_control,
+                    )
+                except Exception as exc:
+                    logger.warning("chat_graph_route_unavailable run_id=%s error_type=%s", run_id, type(exc).__name__)
+                    graph_error = "agent_graph_unavailable"
+                if graph_request is None and not graph_error:
+                    graph_error = "agent_graph_unavailable"
+        if graph_error:
+            return _chat_route_failure_response(
+                session_id=sid, question=original_question, run_id=run_id, scope=scope,
+                decision=decision, policy=policy, started_at=started_at, code=graph_error,
+            )
+    if graph_request is not None:
+        graph_runtime, graph_state, graph_policy, graph_route = graph_request
+
+        async def graph_gen():
+            graph_channel = ChatEventChannel(maxsize=CHAT_RUN_EVENT_BUFFER)
+            loop = asyncio.get_running_loop()
+            created_at = dt.datetime.now().isoformat(timespec="seconds")
+
+            def save_run(run: AnswerRun) -> None:
+                chat_store.append_turn(sid, question=original_question, run=run)
+                verification = run.verification_report
+                logger.info(
+                    "chat_run_finished run_id=%s status=%s verification=%s issue_codes=%s",
+                    run_id, run.status, verification.status if verification else "not_run",
+                    ",".join(sorted({issue.code for issue in verification.issues})[:8]) if verification else "none",
+                )
+
+            def producer() -> None:
+                terminal: dict[str, Any] | None = None
+                stream_error = ""
+                try:
+                    iterator = iter(graph_runtime.stream(graph_state, run_id=run_id))
+                    try:
+                        for projected in iterator:
+                            if graph_control.cancelled:
+                                break
+                            event_name = projected.get("event")
+                            event_data = projected.get("data") if isinstance(projected.get("data"), Mapping) else {}
+                            if event_name in {"done", "error", "stopped"}:
+                                terminal = {"event": event_name, "data": dict(event_data)}
+                                continue
+                            data = dict(event_data)
+                            if event_name == "delta":
+                                data = {"text": data.get("content", ""), "run_id": run_id}
+                            else:
+                                data["run_id"] = run_id
+                            graph_channel.publish(_sse(event_name, data), graph_control)
+                    finally:
+                        close = getattr(iterator, "close", None)
+                        if callable(close):
+                            close()
+                except Exception as exc:
+                    stream_error = "agent_graph_failed"
+                    logger.warning("chat_graph_execution_failed run_id=%s error_type=%s", run_id, type(exc).__name__)
+
+                try:
+                    final_state = graph_runtime.final_state(run_id)
+                except Exception as exc:
+                    final_state = {}
+                    stream_error = stream_error or "agent_graph_state_unavailable"
+                    logger.warning("chat_graph_state_unavailable run_id=%s error_type=%s", run_id, type(exc).__name__)
+
+                run = None
+                if graph_control.cancelled:
+                    if graph_control.cancel_reason == "deadline":
+                        run = AnswerRun(
+                            content="问答已达到整轮时限，未取得可用结果。", status="failed",
+                            scope=scope, intent_decision=decision, tool_policy=graph_policy,
+                            id=run_id,
+                        )
+                    else:
+                        run = AnswerRun(
+                            content="", status="stopped", scope=scope,
+                            intent_decision=decision, tool_policy=graph_policy, id=run_id,
+                        )
+                elif isinstance(final_state.get("answer_run"), Mapping):
+                    try:
+                        run = AnswerRun.from_dict(final_state["answer_run"])
+                    except (TypeError, ValueError):
+                        stream_error = stream_error or "invalid_answer_run"
+                if run is None:
+                    run = AnswerRun(
+                        content="", status="failed", scope=scope,
+                        intent_decision=decision, tool_policy=graph_policy, id=run_id,
+                    )
+                persisted = True
+                try:
+                    save_run(run)
+                except Exception as exc:
+                    persisted = False
+                    stream_error = "chat_persistence_failed"
+                    logger.error("chat_graph_persist_failed run_id=%s error_type=%s", run_id, type(exc).__name__)
+
+                if not persisted:
+                    graph_channel.publish(_sse("error", {
+                        "error": "回答未能保存到会话历史，请稍后重试。", "code": stream_error,
+                        "run_id": run_id, "session_id": sid,
+                    }), graph_control, terminal=True)
+                    graph_channel.close()
+                    return
+                if run.status in {"completed", "partial"}:
+                    for artifact in run.artifacts:
+                        graph_channel.publish(_sse("artifact", {"artifact": artifact.to_dict()}), graph_control)
+                    for artifact in run.tool_artifacts:
+                        graph_channel.publish(_sse("artifact", {"artifact": artifact.to_dict()}), graph_control)
+                    pdf_citations = []
+                    for artifact in run.artifacts:
+                        if artifact.source != "pdf":
+                            continue
+                        section = next((str(hit.get("section") or "") for hit in final_state.get("retrieval_hits", [])
+                                       if hit.get("report_id") == artifact.report_id and hit.get("page") == artifact.page), "")
+                        pdf_citations.append({
+                            "report_id": artifact.report_id, "source": "pdf", "section": section,
+                            "page": artifact.page, "snippet": artifact.snippet,
+                        })
+                    web_sources = [{
+                        "url": artifact.url, "title": artifact.title, "content": artifact.snippet,
+                        "published_at": artifact.published_at, "fetched_at": artifact.fetched_at,
+                    } for artifact in run.artifacts if artifact.source == "web"]
+                    tools_used = list(dict.fromkeys(item.tool_name for item in run.tool_artifacts))
+                    graph_channel.publish(_sse("done", {
+                        "answer": run.content, "run": run.to_dict(), "session_id": sid,
+                        "run_id": run_id, "elapsed_seconds": round(time.perf_counter() - started_at, 3),
+                        "citations": pdf_citations, "web_sources": web_sources,
+                        "tools_used": tools_used,
+                        "retrieval_degraded": bool(final_state.get("retrieval_degraded")),
+                    }), graph_control, terminal=True)
+                elif run.status == "stopped":
+                    graph_channel.publish(_sse("stopped", {
+                        "message": "问答已停止。", "session_id": sid,
+                        "run_id": run_id, "run": run.to_dict(),
+                    }), graph_control, terminal=True)
+                else:
+                    code = (terminal or {}).get("data", {}).get("code") or stream_error or "answer_generation_failed"
+                    graph_channel.publish(_sse("error", {
+                        "error": "回答时遇到问题，请稍后重试。", "code": code, "run_id": run_id,
+                        "session_id": sid, "run": run.to_dict(),
+                    }), graph_control, terminal=True)
+                graph_channel.close()
+
+            logger.info("chat_run_started run_id=%s graph_route=%s", run_id, graph_route)
+            yield _sse("session", {"session_id": sid})
+            yield _sse("scope_resolved", {"scope": scope.to_dict()})
+            if planning.plan is not None:
+                yield _sse("execution_plan", {
+                    "status": planning.status, "objective": planning.plan.objective,
+                    "source_mode": planning.plan.source_mode,
+                    "steps": [{"id": step.id, "kind": step.kind, "required": step.required}
+                              for step in planning.plan.steps],
+                    "acceptance": list(planning.plan.acceptance),
+                })
+            yield _sse("policy_resolved", {
+                "intent": graph_policy.intent, "allowed_tools": list(graph_policy.allowed_tools),
+                "max_calls": graph_policy.max_calls, "max_rounds": graph_policy.max_rounds,
+            })
+            if graph_policy.fallback_message and not graph_policy.allowed_tools and not knowledge_mode:
+                yield _sse("policy_fallback", {"intent": graph_policy.intent, "message": graph_policy.fallback_message})
+            yield _sse("run_started", {"run_id": run_id})
+            threading.Thread(target=producer, daemon=True, name=f"langgraph-chat-{run_id[:8]}").start()
+            try:
+                while True:
+                    item = await graph_channel.receive(timeout=0.05)
+                    if item is not None:
+                        yield item
+                    elif graph_channel.closed and graph_channel.qsize == 0:
+                        break
+            finally:
+                # Disconnect only detaches transport; the producer continues through
+                # verification and ChatStore persistence before releasing the run slot.
+                graph_channel.detach()
+
+        return StreamingResponse(graph_gen(), media_type="text/event-stream")
 
     created_at = dt.datetime.now().isoformat(timespec="seconds")
 

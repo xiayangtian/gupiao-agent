@@ -21,6 +21,24 @@ def test_custom_progress_event_projects_only_allowlisted_fields():
     }
 
 
+def test_clarification_event_projects_only_bounded_message_and_options():
+    projected = project_graph_event(("custom", {
+        "event": "clarification",
+        "data": {"message": "Synthetic clarification", "options": ["Option A"], "debug": "private"},
+    }))
+    done = project_graph_event(("custom", {
+        "event": "done", "data": {"answer": "Synthetic clarification", "clarification": True,
+                               "clarification_options": ["Option A"], "state": {"private": True}},
+    }))
+
+    assert projected == {"event": "clarification", "data": {"message": "Synthetic clarification", "options": ["Option A"]}}
+    assert done == {"event": "done", "data": {"answer": "Synthetic clarification", "clarification": True,
+                                             "clarification_options": ["Option A"]}}
+    assert project_graph_event(("custom", {"event": "clarification", "data": {
+        "message": "Synthetic", "options": ["x" * 161],
+    }})) is None
+
+
 def test_tool_raw_arguments_results_and_unknown_events_are_not_projected():
     raw_call = ("custom", {"event": "tool_call", "data": {"tool": "web", "arguments": {"query": "private"}}})
     raw_result = ("custom", {"event": "tool_result", "data": {"tool": "web", "raw_result": "private page"}})

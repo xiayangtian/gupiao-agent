@@ -461,6 +461,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "progressive_pipeline", fake_pipeline)
     monkeypatch.setattr(server, "task_manager", make_task_manager())
     monkeypatch.setattr(server, "chat_sessions", {})
+    monkeypatch.setattr(server, "LANGGRAPH_GENERAL_CHAT_ENABLED", False)
     # 隔离真实 reports/ 目录，downloaded 断言与本地磁盘状态无关
     monkeypatch.setattr(server, "REPORTS_DIR", str(tmp_path))
     # 隔离真实 MCP：问答端点默认不注入工具（TestMcpChat 等按需覆盖）

@@ -327,6 +327,31 @@ class Citation:
     snippet: str
 
 
+@dataclass(frozen=True)
+class RagRetrievalContext:
+    """Bounded, JSON-safe retrieval output for graph nodes; never contains full hit text."""
+
+    retrieval_hits: tuple[Dict[str, Any], ...]
+    report_ids: tuple[str, ...]
+    retrieval_degraded: bool
+    context_budget_status: str
+    error_code: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "retrieval_hits": [dict(hit) for hit in self.retrieval_hits],
+            "report_ids": list(self.report_ids),
+            "retrieval_degraded": self.retrieval_degraded,
+            "context_budget_status": self.context_budget_status,
+            "error_code": self.error_code,
+            "status": "degraded" if self.retrieval_degraded else (
+                "empty" if not self.retrieval_hits else (
+                    "ready" if self.context_budget_status == "ready" else "budget_exceeded"
+                )
+            ),
+        }
+
+
 class RagQA:
     def __init__(
         self,
@@ -596,6 +621,21 @@ class RagQA:
                              "text": text})
         return evidence
 
+    def prepare_graph_messages(
+        self, question: str, scope: Scope, hits: List[Dict[str, Any]],
+        history: Optional[List[Dict[str, Any]]] = None,
+    ) -> ContextSelection:
+        """Build a bounded prompt from graph-owned retrieval hits without invoking an Agent loop."""
+        if not isinstance(scope, Scope):
+            raise ValueError("graph prompt preparation requires a frozen Scope")
+        return self._budgeted_messages(question, history or [], scope, self._context_evidence(hits, question))
+
+    def build_graph_citations(
+        self, hits: List[Dict[str, Any]], answer_text: str, question: str,
+    ) -> List[Dict[str, Any]]:
+        """Project only cited retrieval hits; this helper never performs model or tool calls."""
+        return self._build_citations(hits, answer_text, question)
+
     def _budgeted_messages(self, question: str, history: Optional[List[Dict[str, Any]]],
                            scope: Optional[Scope], evidence: List[Dict[str, Any]]) -> ContextSelection:
         policy = self.context_budget_policy
@@ -747,6 +787,36 @@ class RagQA:
     ) -> tuple[Dict[str, Any], ...]:
         """Run the existing scoped retrieval path without generating an answer."""
         return tuple(self._query_with_priority(question, scope, priority_report_id, filters))
+
+    def retrieve_context(
+        self, question: str, *, scope: Optional[Scope], priority_report_id: Optional[str] = None,
+        filters: Optional[Dict[str, Any]] = None, history: Optional[List[Dict[str, Any]]] = None,
+    ) -> RagRetrievalContext:
+        """Return a bounded retrieval/context projection without invoking any model or tool loop."""
+        try:
+            hits = list(self.retrieve(
+                question, scope=scope, priority_report_id=priority_report_id, filters=filters,
+            ))
+        except Exception as exc:
+            logger.warning("rag_retrieval_failed error_type=%s", type(exc).__name__)
+            return RagRetrievalContext((), (), True, "degraded", "rag_retrieval_failed")
+
+        evidence = self._context_evidence(hits, question)
+        selection = self._budgeted_messages(question, history, scope, evidence)
+        safe_hits = tuple({
+            "evidence_id": str(hit.get("evidence_id") or hit.get("id") or ""),
+            "report_id": str(hit.get("report_id") or ""),
+            "source": str(hit.get("source") or ""),
+            "section": str(hit.get("section") or ""),
+            "page": hit.get("page") if isinstance(hit.get("page"), int) else None,
+            "text": self._selected_passage(hit, question),
+        } for hit in hits)
+        return RagRetrievalContext(
+            retrieval_hits=safe_hits,
+            report_ids=tuple(self._retrieval_report_ids(hits)),
+            retrieval_degraded=False,
+            context_budget_status=selection.status,
+        )
 
     def answer_from_context(
         self, question: str, *, context: AnswerContext, history: Optional[List[Dict[str, Any]]] = None,

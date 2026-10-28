@@ -86,3 +86,79 @@ def test_question_cannot_smuggle_credentials_into_checkpoint_state():
 
     with pytest.raises(ValueError, match="sensitive"):
         validate_graph_input(raw)
+
+
+def test_state_accepts_bounded_route_and_retrieval_projection():
+    raw = _valid_state()
+    raw.update({
+        "route": "local_rag",
+        "retrieval_hits": [{
+            "evidence_id": "evidence-synthetic-1", "report_id": "report-synthetic-1",
+            "source": "local_pdf", "section": "Synthetic section", "page": 2,
+            "text": "SYNTHETIC: selected passage",
+        }],
+        "retrieval_report_ids": ["report-synthetic-1"],
+        "retrieval_degraded": False,
+        "retrieval_context_status": "ready",
+        "retrieval_error_code": "",
+    })
+
+    state = validate_graph_input(raw)
+
+    assert state["route"] == "local_rag"
+    assert state["retrieval_hits"][0]["text"] == "SYNTHETIC: selected passage"
+    assert checkpoint_projection(state)["retrieval_report_ids"] == ["report-synthetic-1"]
+
+
+@pytest.mark.parametrize("mutation,match", [
+    (lambda state: state.update(route="unrestricted_web"), "route"),
+    (lambda state: state.update(retrieval_hits=[{"document_text": "full pdf"}]), "retrieval hit"),
+    (lambda state: state.update(retrieval_degraded="false"), "retrieval_degraded"),
+    (lambda state: state.update(retrieval_hits=[{
+        "evidence_id": "e1", "report_id": "r1", "source": "pdf", "section": "s",
+        "page": 1, "text": "x" * 301,
+    }]), "retrieval hit text"),
+])
+def test_state_rejects_unbounded_or_unknown_retrieval_projection(mutation, match):
+    raw = _valid_state()
+    mutation(raw)
+
+    with pytest.raises(ValueError, match=match):
+        validate_graph_input(raw)
+
+
+def test_state_round_trips_bounded_tool_dispatch_transcript():
+    raw = _valid_state()
+    raw.update({
+        "pending_tool_calls": [{"id": "call-synthetic-1", "name": "web_search",
+                                "arguments": {"query": "SYNTHETIC: market news"}}],
+        "tool_transcript": [
+            {"role": "assistant", "tool_calls": [{
+                "id": "call-synthetic-1", "name": "web_search",
+                "arguments": {"query": "SYNTHETIC: market news"},
+            }]},
+            {"role": "tool", "tool_call_id": "call-synthetic-1", "name": "web_search",
+             "content": "[source data] SYNTHETIC: safe result"},
+        ],
+        "tool_calls_used": 1,
+        "tool_round": 1,
+    })
+
+    projected = checkpoint_projection(validate_graph_input(raw))
+
+    assert projected["pending_tool_calls"][0]["name"] == "web_search"
+    assert projected["tool_transcript"][1]["content"].endswith("SYNTHETIC: safe result")
+    assert projected["tool_calls_used"] == projected["tool_round"] == 1
+
+
+@pytest.mark.parametrize("call,match", [
+    ({"id": "c1", "name": "web_search", "arguments": {"authorization": "Bearer synthetic-token"}}, "sensitive"),
+    ({"id": "c1", "name": "web_search", "arguments": {"query": "x" * 9_000}}, "tool arguments"),
+    ({"id": "c1", "name": "web_search", "arguments": {}, "raw_result": "hidden"}, "unsupported"),
+])
+def test_state_rejects_unsafe_tool_calls(call, match):
+    raw = _valid_state()
+    raw["pending_tool_calls"] = [call]
+
+    with pytest.raises(ValueError, match=match):
+        validate_graph_input(raw)
