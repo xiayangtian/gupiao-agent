@@ -373,3 +373,97 @@ def test_cancelled_same_key_waiter_does_not_claim_sqlite_ledger(tmp_path, monkey
         assert ledger.usage('run') == before
     finally:
         connection.close()
+
+
+def test_cancelled_waiter_observed_in_key_lock_acquire_never_claims():
+    from threading import Event, Lock
+    from unittest.mock import Mock
+    from webapp.chat_models import Scope
+    from webapp.chat_runs import ChatRunCancelled, ChatRunControl
+    from webapp.source_runtime import CallBudget, SourceCall, SourceRuntime
+
+    class ObservableLock:
+        def __init__(self):
+            self.lock = Lock()
+            self.waiting = Event()
+            self.lock.acquire()
+
+        def acquire(self, timeout):
+            if self.lock.acquire(blocking=False):
+                return True
+            self.waiting.set()
+            return self.lock.acquire(timeout=timeout)
+
+        def release(self):
+            self.lock.release()
+
+    control = ChatRunControl('session', 'run', 10)
+    ledger = Mock()
+    runtime = SourceRuntime(Scope.whole_corpus(), CallBudget(2, 2, 2), lambda _: True,
+                            control=control, ledger=ledger, run_id='run')
+    call = SourceCall('fixture', 'quote', 'market')
+    lock = ObservableLock()
+    runtime._locks[runtime._key(call)] = lock
+    invoke = Mock()
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            waiter = pool.submit(runtime.call, call, invoke)
+            assert lock.waiting.wait(5)
+            control.cancel('user')
+            with pytest.raises(ChatRunCancelled):
+                waiter.result(timeout=5)
+        invoke.assert_not_called()
+        ledger.claim.assert_not_called()
+        assert runtime.budget.snapshot()['total'] == 0
+    finally:
+        lock.release()
+
+
+def test_cancel_after_waiter_acquires_released_key_lock_releases_without_claim():
+    from threading import Event, Lock
+    from unittest.mock import Mock
+    from webapp.chat_models import Scope
+    from webapp.chat_runs import ChatRunCancelled, ChatRunControl
+    from webapp.source_runtime import CallBudget, SourceCall, SourceRuntime
+
+    class RacingLock:
+        def __init__(self):
+            self.lock = Lock()
+            self.lock.acquire()
+            self.waiting, self.acquired, self.resume = Event(), Event(), Event()
+
+        def acquire(self, timeout):
+            if not self.lock.acquire(blocking=False):
+                self.waiting.set()
+                if not self.lock.acquire(timeout=timeout):
+                    return False
+            self.acquired.set()
+            assert self.resume.wait(5)
+            return True
+
+        def release(self):
+            self.lock.release()
+
+    control = ChatRunControl('session', 'run', 10)
+    ledger = Mock()
+    runtime = SourceRuntime(Scope.whole_corpus(), CallBudget(2, 2, 2), lambda _: True,
+                            control=control, ledger=ledger, run_id='run')
+    call = SourceCall('fixture', 'quote', 'market')
+    lock = RacingLock()
+    runtime._locks[runtime._key(call)] = lock
+    invoke = Mock()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        waiter = pool.submit(runtime.call, call, invoke)
+        try:
+            assert lock.waiting.wait(5)
+            lock.release()
+            assert lock.acquired.wait(5)
+            control.cancel('user')
+        finally:
+            lock.resume.set()
+        with pytest.raises(ChatRunCancelled):
+            waiter.result(timeout=5)
+    assert not lock.lock.locked()
+    invoke.assert_not_called()
+    ledger.claim.assert_not_called()
+    assert runtime.budget.snapshot()['total'] == 0
