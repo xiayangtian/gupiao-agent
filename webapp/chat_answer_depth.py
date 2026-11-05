@@ -30,7 +30,7 @@ def external_sources_are_explicitly_disabled(question: str) -> bool:
     """Recognize explicit local-only requests, not merely search opt-outs."""
     text = re.sub(r"\s+", "", (question or "").casefold())
     return any(phrase in text for phrase in (
-        "不要联网", "不联网", "仅基于本地", "只基于本地", "只基于我提供",
+        "不要联网", "不联网", "仅本地", "仅基于本地", "只基于本地", "只基于我提供",
         "只根据我提供", "仅根据我提供", "只用我提供", "仅使用本地材料",
         "仅使用当前材料", "不使用外部资料",
     ))

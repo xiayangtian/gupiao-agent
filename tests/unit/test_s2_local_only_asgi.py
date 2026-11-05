@@ -1,0 +1,43 @@
+import json
+import sqlite3
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi.testclient import TestClient
+import webapp.server as server
+from webapp.chat_store import ChatStore
+
+
+@pytest.mark.parametrize('question', ['不要联网，分析大盘行情', '仅本地，分析大盘行情'])
+def test_local_only_real_entry_makes_no_external_calls(tmp_path, monkeypatch, question):
+    monkeypatch.setenv('CHAT_AGENT_CHECKPOINT_DB_PATH', str(tmp_path / 'graph.sqlite3'))
+    monkeypatch.setattr(server, 'DATA_DIR', tmp_path)
+    monkeypatch.setattr(server, 'BASE_DIR', str(tmp_path))
+    monkeypatch.setattr(server, 'LANGGRAPH_MARKET_CHAT_ENABLED', True)
+    monkeypatch.setattr(server, 'chat_store', ChatStore(str(tmp_path / 'sessions.json')))
+    monkeypatch.setattr(server, 'task_manager', type('NoopTasks', (), {'shutdown': lambda self: None})())
+    payload = dict(category='market_analysis', subject_kind='broad_market', subject_name='', stock_code='', task_kind='recap', time_expression='', needs_clarification=False, clarification_question='')
+    monkeypatch.setattr(server, 'ai_client', MagicMock(api_key='synthetic', chat=MagicMock(return_value={'content': json.dumps(payload)})))
+    monkeypatch.setattr(server, '_prepare_chat_memory', lambda *_: '')
+    monkeypatch.setattr(server, 'rag_store', MagicMock(list_report_ids=lambda: []))
+    monkeypatch.setattr(server.RagConfig, 'load', staticmethod(lambda: server.RagConfig(web_search=True, mcp_tools=True)))
+    calls = []
+    monkeypatch.setattr(server.tencent_quote, 'kline', lambda *a, **kw: calls.append(('tencent', a)))
+    monkeypatch.setattr(server.market_data_mcp, 'list_tools', lambda **kw: calls.append(('discovery', kw)))
+    monkeypatch.setattr(server.market_data_mcp, 'call_tool', lambda *a, **kw: calls.append(('mcp', a)))
+    session = server.chat_store.create_session()
+    with TestClient(server.app) as client:
+        response = client.post('/api/chat/stream', json={'question': question, 'session_id': session['id'], 'use_mcp': True})
+    assert response.status_code == 200
+    assert calls == []
+    with sqlite3.connect(tmp_path / 'graph.sqlite3') as db:
+        rows = db.execute("SELECT count(*) FROM agent_source_call_ledger WHERE category IN ('market', 'web')").fetchone()[0]
+    assert rows == 0
+
+@pytest.mark.parametrize('question,expected', [
+    ('仅本地，分析大盘', True), ('仅基于本地分析', True), ('不要联网', True),
+    ('不要搜索大盘', False), ('本地企业行情', False), ('分析大盘', False),
+])
+def test_local_only_detection_is_explicit(question, expected):
+    from webapp.chat_answer_depth import external_sources_are_explicitly_disabled
+    assert external_sources_are_explicitly_disabled(question) is expected
