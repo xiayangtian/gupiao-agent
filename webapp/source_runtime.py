@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import copy
 import json
 import re
@@ -252,6 +254,23 @@ class SourceRuntime:
                             "unavailable", error_code=code,
                             request_context=market_request_context(call))
 
+    @contextmanager
+    def _acquire_key_lock(self, lock: Any):
+        control = self.control
+        if control is None:
+            lock.acquire()
+        else:
+            while True:
+                control.check_active()
+                if lock.acquire(timeout=min(0.05, control.remaining_seconds())):
+                    break
+        try:
+            if control is not None:
+                control.check_active()
+            yield
+        finally:
+            lock.release()
+
     def call(self, call: SourceCall, invoke: Callable[[], SourceResult]) -> SourceResult:
         if self.control is not None:
             self.control.check_active()
@@ -266,7 +285,7 @@ class SourceRuntime:
         key = self._key(call)
         with self._guard:
             lock = self._locks.setdefault(key, Lock())
-        with lock:
+        with self._acquire_key_lock(lock):
             cached = self._cache.get(key)
             if cached is not None:
                 return cached

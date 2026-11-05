@@ -166,3 +166,210 @@ def test_concurrent_duplicate_calls_invoke_provider_once():
     assert len(invocations) == 1
     assert len(set(results)) == 1
     assert runtime.budget.snapshot()["total"] == 1
+
+
+def test_cancelled_same_key_waiter_returns_while_first_call_is_blocked():
+    from threading import Event
+    from webapp.chat_models import Scope
+    from webapp.chat_runs import ChatRunCancelled, ChatRunControl
+    from webapp.source_runtime import CallBudget, SourceCall, SourceResult, SourceRuntime
+
+    control = ChatRunControl('session', 'run', timeout_seconds=10)
+    entered, release, waiter_authorized = Event(), Event(), Event()
+    authorizations = []
+
+    def authorize(_call):
+        authorizations.append(True)
+        if len(authorizations) == 2:
+            waiter_authorized.set()
+        return True
+
+    runtime = SourceRuntime(Scope.whole_corpus(), CallBudget(2, 2, 2), authorize, control=control)
+    call = SourceCall('fixture', 'quote', 'market', {})
+
+    def invoke():
+        entered.set()
+        assert release.wait(20)
+        return SourceResult('', 'fixture', 'quote', 'market', 'success')
+
+    def wait_for_same_key():
+        return runtime.call(call, lambda: pytest.fail('duplicate provider call'))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(runtime.call, call, invoke)
+        try:
+            assert entered.wait(2)
+            waiter = pool.submit(wait_for_same_key)
+            assert waiter_authorized.wait(2)
+            control.cancel('user')
+            with pytest.raises(ChatRunCancelled):
+                waiter.result(timeout=5)
+            assert not first.done()
+            assert runtime.budget.snapshot() == {'total': 1, 'market': 1, 'web': 0}
+        finally:
+            release.set()
+        result = first.result(timeout=2)
+    assert result.status == 'success'
+    runtime.control = None
+    assert runtime.call(call, lambda: pytest.fail('cache missed')) == result
+
+
+def test_same_key_waiter_observes_tightened_deadline_before_first_finishes():
+    from threading import Event
+    from webapp.chat_models import Scope
+    from webapp.chat_runs import ChatRunControl, ChatRunDeadlineExceeded
+    from webapp.source_runtime import CallBudget, SourceCall, SourceResult, SourceRuntime
+
+    control = ChatRunControl('session', 'run', 10)
+    entered, release, waiting = Event(), Event(), Event()
+    calls = []
+    def authorize(_):
+        calls.append(1)
+        if len(calls) == 2:
+            waiting.set()
+        return True
+    runtime = SourceRuntime(Scope.whole_corpus(), CallBudget(2, 2, 2), authorize, control=control)
+    call = SourceCall('fixture', 'quote', 'market')
+    def invoke():
+        entered.set()
+        assert release.wait(20)
+        return SourceResult('', 'fixture', 'quote', 'market', 'success')
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(runtime.call, call, invoke)
+        try:
+            assert entered.wait(2)
+            second = pool.submit(runtime.call, call, lambda: pytest.fail('duplicate invocation'))
+            assert waiting.wait(2)
+            control.tighten_deadline(0.1)
+            with pytest.raises(ChatRunDeadlineExceeded):
+                second.result(timeout=5)
+            assert not first.done()
+            assert runtime.budget.snapshot()['total'] == 1
+        finally:
+            release.set()
+        result = first.result(timeout=2)
+    runtime.control = None
+    assert runtime.call(call, lambda: pytest.fail('cache missed')) == result
+
+
+def test_uncontrolled_same_key_waits_and_reuses_first_result():
+    from threading import Event
+    from webapp.chat_models import Scope
+    from webapp.source_runtime import CallBudget, SourceCall, SourceResult, SourceRuntime
+
+    entered, release, waiting = Event(), Event(), Event()
+    calls = []
+    def authorize(_):
+        calls.append(1)
+        if len(calls) == 2:
+            waiting.set()
+        return True
+    runtime = SourceRuntime(Scope.whole_corpus(), CallBudget(2, 2, 2), authorize)
+    call = SourceCall('fixture', 'quote', 'market')
+    def invoke():
+        entered.set()
+        assert release.wait(20)
+        return SourceResult('', 'fixture', 'quote', 'market', 'success')
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(runtime.call, call, invoke)
+        try:
+            assert entered.wait(2)
+            second = pool.submit(runtime.call, call, lambda: pytest.fail('duplicate invocation'))
+            assert waiting.wait(2)
+            assert not second.done()
+        finally:
+            release.set()
+        assert first.result(timeout=2) == second.result(timeout=2)
+    assert runtime.budget.snapshot()['total'] == 1
+
+
+def test_same_key_lock_released_when_post_acquire_control_check_raises():
+    from webapp.chat_models import Scope
+    from webapp.chat_runs import ChatRunCancelled
+    from webapp.source_runtime import CallBudget, SourceCall, SourceResult, SourceRuntime
+
+    class Control:
+        checks = 0
+        def check_active(self):
+            self.checks += 1
+            if self.checks == 3:
+                assert runtime._locks[runtime._key(call)].locked()
+                raise ChatRunCancelled('cancelled')
+        def remaining_seconds(self):
+            return 10
+    control = Control()
+    runtime = SourceRuntime(Scope.whole_corpus(), CallBudget(2, 2, 2), lambda _: True, control=control)
+    call = SourceCall('fixture', 'quote', 'market')
+    with pytest.raises(ChatRunCancelled):
+        runtime.call(call, lambda: pytest.fail('cancelled invocation'))
+    assert control.checks == 3
+    assert not runtime._locks[runtime._key(call)].locked()
+    assert runtime.budget.snapshot()['total'] == 0
+    runtime.control = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(runtime.call, call, lambda: SourceResult('', 'fixture', 'quote', 'market', 'success'))
+        assert result.result(timeout=5).status == 'success'
+
+
+def test_cancelled_same_key_waiter_does_not_claim_sqlite_ledger(tmp_path, monkeypatch):
+    import sqlite3
+    from threading import Event, RLock
+    from webapp.chat_models import Scope
+    from webapp.chat_runs import ChatRunCancelled, ChatRunControl
+    from webapp.source_call_ledger import SQLiteSourceCallLedger
+    from webapp.source_runtime import CallBudget, SourceCall, SourceResult, SourceRuntime
+
+    connection = sqlite3.connect(tmp_path / 'ledger.sqlite3', check_same_thread=False, isolation_level=None)
+    ledger = SQLiteSourceCallLedger(connection, RLock())
+    ledger.setup()
+    claims = []
+    original_claim = ledger.claim
+    def claim(**kwargs):
+        claims.append(kwargs['call'])
+        return original_claim(**kwargs)
+    monkeypatch.setattr(ledger, 'claim', claim)
+    entered, release, waiter_waiting = Event(), Event(), Event()
+    control = ChatRunControl('session', 'run', timeout_seconds=30)
+    authorizations = []
+    def authorize(_call):
+        authorizations.append(True)
+        if len(authorizations) == 2:
+            waiter_waiting.set()
+        return True
+    runtime = SourceRuntime(Scope.whole_corpus(), CallBudget(2, 2, 2), authorize,
+                            control=control, ledger=ledger, run_id='run')
+    call = SourceCall('fixture', 'quote', 'market')
+    invocations = []
+    def invoke():
+        invocations.append(True)
+        entered.set()
+        assert release.wait(20)
+        return SourceResult('', 'fixture', 'quote', 'market', 'success')
+    try:
+        with ThreadPoolExecutor(max_workers=1) as first_pool, ThreadPoolExecutor(max_workers=1, thread_name_prefix='waiter') as waiter_pool:
+            first = first_pool.submit(runtime.call, call, invoke)
+            try:
+                assert entered.wait(5)
+                waiter = waiter_pool.submit(runtime.call, call, lambda: pytest.fail('duplicate invocation'))
+                assert waiter_waiting.wait(5)
+                assert claims == [call]
+                before = ledger.usage('run')
+                assert before == {'total': 1, 'market': 1, 'web': 0}
+                assert connection.execute('SELECT COUNT(*) FROM agent_source_call_ledger').fetchone()[0] == 1
+                control.cancel('user')
+                with pytest.raises(ChatRunCancelled):
+                    waiter.result(timeout=5)
+                assert not first.done()
+                assert claims == [call]
+                assert ledger.usage('run') == before
+                assert connection.execute('SELECT COUNT(*) FROM agent_source_call_ledger').fetchone()[0] == 1
+            finally:
+                release.set()
+            result = first.result(timeout=5)
+        runtime.control = None
+        assert runtime.call(call, lambda: pytest.fail('cache missed')) == result
+        assert invocations == [True]
+        assert claims == [call]
+        assert ledger.usage('run') == before
+    finally:
+        connection.close()
