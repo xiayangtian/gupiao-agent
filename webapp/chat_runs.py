@@ -203,11 +203,16 @@ class ChatRunRegistry:
         with self._lock:
             if self._shutdown or control.run_id in self._runs or len(self._runs) >= self.max_workers:
                 return False
+            entry = _RunEntry(control, Future())
+            self._runs[control.run_id] = entry
             try:
                 future = self._executor.submit(target, control)
-            except RuntimeError:
-                return False
-            self._runs[control.run_id] = _RunEntry(control, future)
+            except BaseException as exc:
+                self._runs.pop(control.run_id, None)
+                if isinstance(exc, RuntimeError):
+                    return False
+                raise
+            entry.future = future
         # Already-completed futures invoke callbacks inline; _worker_done must
         # acquire the registry lock, so register only after releasing it.
         future.add_done_callback(lambda completed, run_id=control.run_id: self._worker_done(run_id, completed))
