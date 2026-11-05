@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -22,6 +23,14 @@ subject_name (string), stock_code (6 位数字或空字符串),
 task_kind (quote|trend|recap|attribution|report_fact|report_trend|research|explain|none),
 time_expression (string), needs_clarification (boolean), clarification_question (string)。
 非金融请求的 task_kind 必须为 none；复杂金融研究可在 financial_knowledge 下使用 research。不要输出 Markdown、额外字段、来源计划或解释。"""
+
+
+def _clear_broad_market_fallback(question: str) -> ChatIntentAnalysis | None:
+    """Only recover unambiguous, subject-free broad-market requests on model failure."""
+    text = re.sub(r"\s+", "", question).strip("？?！!。.")
+    if not re.fullmatch(r"(?:(?:请问|请|麻烦|帮我|能否|可以)(?:帮我)?|看看|看一下|看下)*(?:今日|今天)?(?:行情|股市(?:行情)?|大盘(?:行情|指数)?|指数)(?:如何|怎么样|怎样|如何了)?", text):
+        return None
+    return ChatIntentAnalysis("market_analysis", "broad_market", "", "", "recap", "", False, "")
 
 
 class ChatIntentAnalysisError(RuntimeError):
@@ -57,6 +66,16 @@ class ChatIntentAnalyzer:
                 payload = response
             else:
                 raise ValueError("model response must be a JSON object")
-            return parse_chat_intent_analysis(payload)
+            analysis = parse_chat_intent_analysis(payload)
+            # Only an entire, unambiguous standalone request overrides a valid
+            # but inconsistent model category; routing remains server-owned.
+            if analysis.category in {"non_financial", "financial_knowledge"}:
+                fallback = _clear_broad_market_fallback(question)
+                if fallback is not None:
+                    return fallback
+            return analysis
         except Exception as exc:
+            fallback = _clear_broad_market_fallback(question)
+            if fallback is not None:
+                return fallback
             raise ChatIntentAnalysisError("无法安全解析本次需求，请稍后重试或换一种方式描述。") from exc
