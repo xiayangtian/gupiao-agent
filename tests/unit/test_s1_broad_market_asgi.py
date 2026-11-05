@@ -65,3 +65,40 @@ def test_broad_market_intent_failure_reaches_real_graph_and_persists(tmp_path, m
     assert run['status'] in {'completed', 'partial'}
     assert run['verification_report']['status'] == 'passed'
     assert any(message.get('run') == run for message in ChatStore(str(tmp_path / 'sessions.json')).get_session(session['id'])['messages'])
+
+
+def test_math_index_context_preserves_non_financial_asgi(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    monkeypatch.setenv('CHAT_AGENT_CHECKPOINT_DB_PATH', str(tmp_path / 'graph.sqlite3'))
+    monkeypatch.setattr(server, 'DATA_DIR', tmp_path)
+    monkeypatch.setattr(server, 'BASE_DIR', str(tmp_path))
+    monkeypatch.setattr(server, 'LANGGRAPH_GENERAL_CHAT_ENABLED', True)
+    monkeypatch.setattr(server, 'LANGGRAPH_MARKET_CHAT_ENABLED', True)
+    monkeypatch.setattr(server, 'chat_store', ChatStore(str(tmp_path / 'sessions.json')))
+    monkeypatch.setattr(server, 'task_manager', type('NoopTasks', (), {'shutdown': lambda self: None})())
+    monkeypatch.setattr(server, 'build_previous_turn_context', lambda _: SimpleNamespace(to_prompt_text=lambda: '接下来解释数学术语，我会逐个发送词语'))
+    payload = dict(category='non_financial', subject_kind='none', subject_name='', stock_code='', task_kind='none', time_expression='', needs_clarification=False, clarification_question='')
+    ai = MagicMock(api_key='synthetic', chat=MagicMock(return_value={'content': json.dumps(payload)}))
+    monkeypatch.setattr(server, 'ai_client', ai)
+    monkeypatch.setattr(server, '_prepare_chat_memory', lambda *_: '')
+    monkeypatch.setattr(server, 'rag_store', MagicMock(list_report_ids=lambda: []))
+    monkeypatch.setattr(server, 'rag_qa', None)
+    monkeypatch.setattr(server.RagConfig, 'load', staticmethod(lambda: server.RagConfig(web_search=False, mcp_tools=False)))
+    monkeypatch.setattr(server, 'create_chat_model', lambda **_: FakeListChatModel(responses=['指数是数学术语。']))
+    market = MagicMock(side_effect=AssertionError('must not route mathematics to market'))
+    monkeypatch.setattr(server, '_run_market_plan_graph', market)
+    real_analyze = server._analyze_chat_intent
+    classifications = []
+    def capture_analysis(question, context):
+        result = real_analyze(question, context)
+        classifications.append(result.category)
+        return result
+    monkeypatch.setattr(server, '_analyze_chat_intent', capture_analysis)
+    session = server.chat_store.create_session()
+    with TestClient(server.app) as client:
+        response = client.post('/api/chat/stream', json={'question': '指数', 'session_id': session['id'], 'use_mcp': False})
+    assert response.status_code == 200
+    market.assert_not_called()
+    assert classifications == ['non_financial']
+    assert '接下来解释数学术语' in str(ai.chat.call_args)

@@ -28,7 +28,7 @@ time_expression (string), needs_clarification (boolean), clarification_question 
 def _clear_broad_market_fallback(question: str) -> ChatIntentAnalysis | None:
     """Only recover unambiguous, subject-free broad-market requests on model failure."""
     text = re.sub(r"\s+", "", question).strip("？?！!。.")
-    if not re.fullmatch(r"(?:(?:请问|请|麻烦|帮我|能否|可以)(?:帮我)?|看看|看一下|看下)*(?:今日|今天)?(?:行情|股市(?:行情)?|大盘(?:行情|指数)?|指数)(?:如何|怎么样|怎样|如何了)?", text):
+    if not re.fullmatch(r"(?:(?:请问|请|麻烦|帮我|能否|可以)(?:帮我)?|看看|看一下|看下)*(?:(?:今日|今天)(?:行情|股市(?:行情)?|大盘(?:行情|指数)?|指数)|(?:行情|股市(?:行情)?|大盘(?:行情|指数)?))(?:如何|怎么样|怎样|如何了)?", text):
         return None
     return ChatIntentAnalysis("market_analysis", "broad_market", "", "", "recap", "", False, "")
 

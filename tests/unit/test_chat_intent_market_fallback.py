@@ -36,3 +36,18 @@ def test_clear_broad_market_recovers_from_bad_model(question, response):
 def test_new_topics_not_overridden(question):
     payload = dict(category='non_financial', subject_kind='none', subject_name='', stock_code='', task_kind='none', time_expression='', needs_clarification=False, clarification_question='')
     assert ChatIntentAnalyzer(lambda *_: payload).analyze(question, context='上一轮是大盘行情').category == 'non_financial'
+
+@pytest.mark.parametrize('context', ['', '接下来解释数学术语，我会逐个发送词语'])
+def test_bare_index_keeps_valid_model_classification(context):
+    payload = dict(category='non_financial', subject_kind='none', subject_name='', stock_code='', task_kind='none', time_expression='', needs_clarification=False, clarification_question='')
+    assert ChatIntentAnalyzer(lambda *_: payload).analyze('指数', context).category == 'non_financial'
+
+
+def test_bare_index_model_failure_does_not_guess_market():
+    with pytest.raises(ChatIntentAnalysisError):
+        ChatIntentAnalyzer(lambda *_: 'bad json').analyze('指数')
+
+
+def test_financial_followup_keeps_model_market_classification():
+    payload = dict(category='market_analysis', subject_kind='broad_market', subject_name='', stock_code='', task_kind='recap', time_expression='', needs_clarification=False, clarification_question='')
+    assert ChatIntentAnalyzer(lambda *_: payload).analyze('指数', '上一轮讨论大盘行情').category == 'market_analysis'
