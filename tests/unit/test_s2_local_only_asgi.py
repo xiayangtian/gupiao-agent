@@ -8,7 +8,7 @@ import webapp.server as server
 from webapp.chat_store import ChatStore
 
 
-@pytest.mark.parametrize('question', ['不要联网，分析大盘行情', '仅本地，分析大盘行情'])
+@pytest.mark.parametrize('question', ['不要联网，分析大盘行情', '仅本地，分析大盘行情', '只使用本地资料，分析大盘行情', '不仅本地，还请仅本地资料，分析大盘行情'])
 def test_local_only_real_entry_makes_no_external_calls(tmp_path, monkeypatch, question):
     monkeypatch.setenv('CHAT_AGENT_CHECKPOINT_DB_PATH', str(tmp_path / 'graph.sqlite3'))
     monkeypatch.setattr(server, 'DATA_DIR', tmp_path)
@@ -30,13 +30,21 @@ def test_local_only_real_entry_makes_no_external_calls(tmp_path, monkeypatch, qu
         response = client.post('/api/chat/stream', json={'question': question, 'session_id': session['id'], 'use_mcp': True})
     assert response.status_code == 200
     assert calls == []
+    events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+    run = next(event['run'] for event in events if isinstance(event, dict) and event.get('run'))
+    assert not run['scope']['source_policy']['market_data']
+    assert not run['tool_policy']['source_policy']['market_data']
+    assert any(message.get('run') == run for message in ChatStore(str(tmp_path / 'sessions.json')).get_session(session['id'])['messages'])
     with sqlite3.connect(tmp_path / 'graph.sqlite3') as db:
         rows = db.execute("SELECT count(*) FROM agent_source_call_ledger WHERE category IN ('market', 'web')").fetchone()[0]
     assert rows == 0
 
 @pytest.mark.parametrize('question,expected', [
     ('仅本地，分析大盘', True), ('仅基于本地分析', True), ('不要联网', True),
-    ('不要搜索大盘', False), ('本地企业行情', False), ('分析大盘', False),
+    ('不仅本地企业受影响，海外企业也受影响，请分析大盘行情', False),
+    ('不只使用本地资料，还参考海外资料', False),
+    ('不只使用本地资料，还请仅本地资料', True),
+    ('只使用本地资料', True), ('不要搜索大盘', False), ('本地企业行情', False), ('分析大盘', False),
 ])
 def test_local_only_detection_is_explicit(question, expected):
     from webapp.chat_answer_depth import external_sources_are_explicitly_disabled

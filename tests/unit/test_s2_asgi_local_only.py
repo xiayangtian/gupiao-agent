@@ -53,8 +53,9 @@ def test_local_only_market_has_no_external_calls(tmp_path, monkeypatch):
     assert discoveries == []
 
 
-@pytest.mark.parametrize('question', ['分析今日大盘行情', '不要搜索，分析今日大盘行情'])
+@pytest.mark.parametrize('question', ['分析今日大盘行情', '不要搜索，分析今日大盘行情', '不仅本地企业受影响，海外企业也受影响，请分析大盘行情'])
 def test_mcp_disabled_keeps_tencent_and_freezes_market_contract(tmp_path, monkeypatch, question):
+    discovery_enabled = question.startswith('不仅本地')
     category = 'market_analysis'
     import datetime
     calls = []
@@ -80,7 +81,7 @@ def test_mcp_disabled_keeps_tencent_and_freezes_market_contract(tmp_path, monkey
     monkeypatch.setattr(server, 'rag_store', MagicMock(list_report_ids=lambda: []))
     monkeypatch.setattr(server, 'rag_qa', SyntheticQA())
     monkeypatch.setattr(server, '_mcp_tool_defs', lambda: None)
-    monkeypatch.setattr(server.RagConfig, 'load', staticmethod(lambda: server.RagConfig(web_search=False, mcp_tools=False, mcp_max_tool_calls=16, market_recap_max_tool_calls=16, top_k=4)))
+    monkeypatch.setattr(server.RagConfig, 'load', staticmethod(lambda: server.RagConfig(web_search=False, mcp_tools=discovery_enabled, mcp_max_tool_calls=16, market_recap_max_tool_calls=16, top_k=4)))
     discoveries = []
     monkeypatch.setattr(server, '_build_chat_tool_defs', lambda cfg: (discoveries.append('discovery') if cfg.mcp_tools else None) or [])
     runtimes = []
@@ -90,15 +91,19 @@ def test_mcp_disabled_keeps_tencent_and_freezes_market_contract(tmp_path, monkey
     monkeypatch.setattr(server, '_run_market_plan_graph', run_market_graph)
     def kline(symbol, **kwargs):
         calls.append((symbol, kwargs))
-        return [{'date': today, 'open': 100, 'close': 101, 'high': 102, 'low': 99, 'volume': 1000}]
+        return [{'date': (datetime.date.fromisoformat(today) - datetime.timedelta(days=1)).isoformat(), 'open': 100, 'close': 100, 'high': 102, 'low': 99, 'volume': 1000}, {'date': today, 'open': 100, 'close': 101, 'high': 102, 'low': 99, 'volume': 1000}]
     monkeypatch.setattr(server.tencent_quote, 'kline', kline)
+    monkeypatch.setattr(server, 'load_a_share_index_kline', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('unexpected provider')))
+    monkeypatch.setattr(server, 'load_baostock_index_kline', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('unexpected provider')))
+    monkeypatch.setattr(server.market_data_mcp, 'call_tool', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('unexpected provider')))
+    monkeypatch.setattr(server, 'get_market_snapshot', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('unexpected provider')))
     session = server.chat_store.create_session()
     with TestClient(server.app) as client:
-        response = client.post('/api/chat/stream', json={'question': question, 'session_id': session['id'], 'use_mcp': False})
+        response = client.post('/api/chat/stream', json={'question': question, 'session_id': session['id'], 'use_mcp': discovery_enabled})
     events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
     run = next((event['run'] for event in events if isinstance(event, dict) and event.get('run')), {})
     assert len(calls) == 4
-    assert discoveries == []
+    assert discoveries == (['discovery'] if discovery_enabled else [])
     assert runtimes[0].budget.snapshot()['market'] == 4
     assert run['scope']['source_policy']['market_data'] is True
     assert run['tool_policy']['source_policy']['market_data'] is True
