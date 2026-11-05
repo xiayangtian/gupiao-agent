@@ -53,7 +53,7 @@ def test_local_only_market_has_no_external_calls(tmp_path, monkeypatch):
     assert discoveries == []
 
 
-@pytest.mark.parametrize('question', ['分析今日大盘行情', '不要搜索，分析今日大盘行情', '不仅本地企业受影响，海外企业也受影响，请分析大盘行情'])
+@pytest.mark.parametrize('question', ['分析今日大盘行情', '不要搜索，分析今日大盘行情', '不仅本地企业受影响，海外企业也受影响，请分析大盘行情', '不仅仅本地企业受影响，海外企业也受影响，请分析大盘行情'])
 def test_mcp_disabled_keeps_tencent_and_freezes_market_contract(tmp_path, monkeypatch, question):
     discovery_enabled = question.startswith('不仅本地')
     category = 'market_analysis'

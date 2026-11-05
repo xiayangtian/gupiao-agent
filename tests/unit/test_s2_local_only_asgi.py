@@ -8,7 +8,7 @@ import webapp.server as server
 from webapp.chat_store import ChatStore
 
 
-@pytest.mark.parametrize('question', ['不要联网，分析大盘行情', '仅本地，分析大盘行情', '只使用本地资料，分析大盘行情', '不仅本地，还请仅本地资料，分析大盘行情'])
+@pytest.mark.parametrize('question', ['不要联网，分析大盘行情', '仅本地，分析大盘行情', '只使用本地资料，分析大盘行情', '不仅本地，还请仅本地资料，分析大盘行情', '不仅仅本地企业受影响，海外企业也受影响，但仅本地资料，请分析大盘行情'])
 def test_local_only_real_entry_makes_no_external_calls(tmp_path, monkeypatch, question):
     monkeypatch.setenv('CHAT_AGENT_CHECKPOINT_DB_PATH', str(tmp_path / 'graph.sqlite3'))
     monkeypatch.setattr(server, 'DATA_DIR', tmp_path)
@@ -42,6 +42,9 @@ def test_local_only_real_entry_makes_no_external_calls(tmp_path, monkeypatch, qu
 @pytest.mark.parametrize('question,expected', [
     ('仅本地，分析大盘', True), ('仅基于本地分析', True), ('不要联网', True),
     ('不仅本地企业受影响，海外企业也受影响，请分析大盘行情', False),
+    ('不仅仅本地企业受影响，海外企业也受影响，请分析大盘行情', False),
+    ('不仅仅本地企业受影响，但仅本地资料', True),
+    ('分析本地PDF报告', False),
     ('不只使用本地资料，还参考海外资料', False),
     ('不只使用本地资料，还请仅本地资料', True),
     ('只使用本地资料', True), ('不要搜索大盘', False), ('本地企业行情', False), ('分析大盘', False),
@@ -63,7 +66,7 @@ def test_direct_negation_does_not_hide_later_restriction(question, expected):
     assert external_sources_are_explicitly_disabled(question) is expected
 
 
-@pytest.mark.parametrize('question', ['并非只使用本地资料，还要参考海外资料，分析大盘行情', '不是只使用本地资料，分析大盘行情'])
+@pytest.mark.parametrize('question', ['并非只使用本地资料，还要参考海外资料，分析大盘行情', '不是只使用本地资料，分析大盘行情', '不仅仅本地企业受影响，海外企业也受影响，请分析大盘行情'])
 def test_negated_local_only_real_entry_keeps_external_sources(tmp_path, monkeypatch, question):
     monkeypatch.setenv('CHAT_AGENT_CHECKPOINT_DB_PATH', str(tmp_path / 'graph.sqlite3'))
     monkeypatch.setattr(server, 'DATA_DIR', tmp_path)

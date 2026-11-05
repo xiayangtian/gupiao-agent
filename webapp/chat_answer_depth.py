@@ -30,7 +30,7 @@ def external_sources_are_explicitly_disabled(question: str) -> bool:
     """Recognize explicit local-only requests, not merely search opt-outs."""
     text = re.sub(r"\s+", "", (question or "").casefold())
     local_only = any(
-        not text[:match.start()].endswith(('不', '并非', '不是'))
+        not text[:match.start()].endswith(('不', '并非', '不是', '不仅'))
         for match in re.finditer(r"仅本地|只使用本地资料", text)
     )
     return local_only or any(phrase in text for phrase in (
