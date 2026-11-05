@@ -139,16 +139,18 @@ def test_old_tool_artifact_fields_round_trip_and_partial_can_omit_as_of():
 
 
 def test_server_frozen_market_plan_uses_one_authorized_tencent_call_without_model_tools():
+    from dataclasses import replace
     from types import SimpleNamespace
     from webapp.chat_execution import build_source_runtime
-    from webapp.chat_models import Scope
+    from webapp.chat_models import Scope, SourcePolicy, ToolPolicy
     from webapp.source_adapters import SourceAccess
     from webapp.source_runtime import SourceCall, SourceResult
 
     access = SourceAccess(mcp_enabled=False, listed_tools=frozenset(), whitelist=frozenset(),
                           mcp_allow=lambda: False, web_enabled=False, tencent_enabled=True)
     runtime = build_source_runtime(
-        scope=Scope.company_only("600519", "贵州茅台"), policy=SimpleNamespace(max_calls=1),
+        scope=replace(Scope.company_only("600519", "贵州茅台"), source_policy=SourcePolicy(market_data=True)),
+        policy=ToolPolicy(intent="realtime_market", max_calls=1, source_policy=SourcePolicy(market_data=True)),
         cfg=SimpleNamespace(mcp_max_tool_calls=3), use_mcp=False,
         source_mode="external_market", access=access,
     )
@@ -161,16 +163,18 @@ def test_server_frozen_market_plan_uses_one_authorized_tencent_call_without_mode
 
 
 def test_resume_with_unknown_historical_usage_fails_closed_for_external_calls():
+    from dataclasses import replace
     from types import SimpleNamespace
     from webapp.chat_execution import build_source_runtime
-    from webapp.chat_models import Scope
+    from webapp.chat_models import Scope, SourcePolicy, ToolPolicy
     from webapp.source_adapters import SourceAccess
     from webapp.source_runtime import SourceCall, SourceResult
 
     access = SourceAccess(mcp_enabled=False, listed_tools=frozenset(), whitelist=frozenset(),
                           mcp_allow=lambda: False, web_enabled=False, tencent_enabled=True)
     runtime = build_source_runtime(
-        scope=Scope.company_only("600519", "贵州茅台"), policy=SimpleNamespace(max_calls=1),
+        scope=replace(Scope.company_only("600519", "贵州茅台"), source_policy=SourcePolicy(market_data=True)),
+        policy=ToolPolicy(intent="realtime_market", max_calls=1, source_policy=SourcePolicy(market_data=True)),
         cfg=SimpleNamespace(mcp_max_tool_calls=1), use_mcp=False,
         source_mode="external_market", access=access, block_external=True,
     )

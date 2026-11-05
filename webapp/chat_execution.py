@@ -49,7 +49,18 @@ def build_source_runtime(*, scope: Scope, policy: object, cfg: object, use_mcp: 
         total = min(max(0, configured), max(0, policy_limit))
         market, web = total, total
     def authorize(call):
+        provider_categories = {
+            "mcp": "market", "tencent": "market", "akshare": "market",
+            "baostock": "market", "web": "web", "deepseek_search": "web",
+        }
+        if call.provider in provider_categories and provider_categories[call.provider] != call.category:
+            return False
+        field = {"market": "market_data", "web": "web", "local": "local_pdf"}[call.category]
+        if not (getattr(scope.source_policy, field) and getattr(policy.source_policy, field)):
+            return False
         if call.provider in {"mcp", "akshare"} and not use_mcp:
+            return False
+        if call.provider == "mcp" and call.operation not in policy.allowed_tools:
             return False
         return access.permits(call)
     if block_external:

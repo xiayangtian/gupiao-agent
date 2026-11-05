@@ -1,0 +1,57 @@
+"""New-request source contracts must agree without widening company identity."""
+import pytest
+
+from webapp.agent_graph import request_contract
+from webapp.chat_models import IntentDecision, Scope
+from webapp.chat_policy import ToolAvailability
+
+
+@pytest.mark.parametrize('web_enabled,mcp_enabled,available,market,web', [
+    (True, True, ('web_search', 'tencent_market', 'local_pdf'), True, True),
+    (False, True, ('web_search', 'tencent_market', 'local_pdf'), True, False),
+    (True, False, ('web_search', 'tencent_market', 'local_pdf'), True, True),
+    (True, True, ('tencent_market',), True, False),
+    (True, True, (), False, False),
+])
+def test_new_request_sources_match_availability(web_enabled, mcp_enabled, available, market, web):
+    intent = IntentDecision('realtime_market', 'high', False, True, True)
+    scope, policy = request_contract.build_source_contract(
+        Scope.whole_corpus(), intent, ToolAvailability.available(*available),
+        web_enabled=web_enabled, mcp_enabled=mcp_enabled, market_enabled=True,
+    )
+    assert scope.source_policy.market_data == policy.source_policy.market_data == market
+    assert scope.source_policy.web == policy.source_policy.web == web
+    assert scope.source_policy.local_pdf == policy.source_policy.local_pdf == False
+
+
+def test_company_web_remains_blocked_and_identity_is_unchanged():
+    original = Scope.company_only('600519', 'Synthetic', ('600519:2024:annual',))
+    intent = IntentDecision('event_attribution', 'high', False, False, True)
+    scope, policy = request_contract.build_source_contract(
+        original, intent, ToolAvailability.available('web_search', 'local_pdf'),
+        web_enabled=True, mcp_enabled=True, market_enabled=True,
+    )
+    assert (scope.mode, scope.companies, scope.report_ids) == (original.mode, original.companies, original.report_ids)
+    assert not scope.source_policy.web and not policy.source_policy.web
+    assert 'web_search' not in policy.allowed_tools
+
+
+def test_no_pdf_does_not_gain_pdf_authority():
+    intent = IntentDecision('company_trend', 'high', True)
+    scope, policy = request_contract.build_source_contract(
+        Scope.company_only('600519', 'Synthetic'), intent, ToolAvailability.available(),
+        web_enabled=False, mcp_enabled=False, market_enabled=True,
+    )
+    assert not scope.source_policy.local_pdf and not policy.source_policy.local_pdf
+
+
+def test_local_pdf_is_preserved_without_external_sources():
+    original = Scope.company_only('600519', 'Synthetic', ('600519:2024:annual',))
+    intent = IntentDecision('company_trend', 'high', True)
+    scope, policy = request_contract.build_source_contract(
+        original, intent, ToolAvailability.available('local_pdf', 'tencent_market', 'web_search'),
+        web_enabled=False, mcp_enabled=False, market_enabled=False,
+    )
+    assert scope.report_ids == original.report_ids
+    assert scope.source_policy.local_pdf and policy.source_policy.local_pdf
+    assert not scope.source_policy.web and not scope.source_policy.market_data

@@ -80,7 +80,7 @@ from financial_report_fetcher.rag.web_search import TavilyWebSearch, normalize_s
 
 from .autocomplete import StockIndex
 from .chat_evidence import EvidenceNormalizer
-from .chat_answer_depth import is_brief_answer_requested, resolve_answer_depth, search_is_explicitly_disabled
+from .chat_answer_depth import external_sources_are_explicitly_disabled, is_brief_answer_requested, resolve_answer_depth, search_is_explicitly_disabled
 from .chat_followups import build_previous_turn_context, fallback_search_query
 from .chat_execution import (
     build_source_runtime, execute_source, market_overview_window_compatible,
@@ -123,6 +123,7 @@ from .agent_graph.market_plan import build_market_plan
 from .agent_graph.state import validate_graph_input
 from .agent_graph.model_provider import create_chat_model
 from .agent_graph.routing import resolve_agent_route
+from .agent_graph.request_contract import build_source_contract
 from .agent_graph.tools import ControlledToolRegistry, ToolSpec
 from .agent_graph.checkpoint_store import GraphCheckpointStore
 from .agent_graph.runtime import AgentGraphRuntime
@@ -699,12 +700,7 @@ def _build_langgraph_web_registry(
         return None
     if "web_search" not in policy.allowed_tools or policy.max_calls <= 0:
         return None
-    graph_policy = replace(
-        policy,
-        allowed_tools=("web_search",),
-        source_policy=SourcePolicy(local_pdf=False, historical_analysis=False,
-                                   market_data=False, web=True),
-    )
+    graph_policy = replace(policy, allowed_tools=("web_search",))
     runtime = _source_runtime_for_run(
         scope, graph_policy, cfg, use_mcp=False, source_mode="general_web",
         control=control, ledger=ledger, run_id=run_id,
@@ -947,21 +943,8 @@ def _run_market_plan_graph(
         raise RuntimeError("market graph checkpoint store is unavailable")
     if market_intent not in {"market_quote", "market_trend", "market_recap"}:
         raise ValueError("unsupported market graph intent")
-    source_policy = replace(
-        scope.source_policy,
-        market_data=True,
-        web=scope.source_policy.web or (
-            decision.needs_web and policy.source_policy.web and "web_search" in policy.allowed_tools
-        ),
-    )
-    graph_scope = replace(scope, source_policy=source_policy)
-    graph_policy = replace(
-        policy,
-        source_policy=replace(
-            policy.source_policy, market_data=True,
-            web=policy.source_policy.web and "web_search" in policy.allowed_tools,
-        ),
-    )
+    graph_scope = scope
+    graph_policy = policy
     usage = budget_runtime.budget.snapshot()
     limits = budget_runtime.budget.limits()
     source_limit = max(limits.get("total", 0), usage.get("total", 0))
@@ -2258,13 +2241,14 @@ def _resolve_company_industry(code: str) -> Optional[IndustryRef]:
     )
 
 
-def _resolve_chat_company_code(question: str) -> Optional[str]:
+def _resolve_chat_company_code(question: str, *, local_only: bool = False) -> Optional[str]:
     """Resolve one company from the existing stock index; ambiguity fails closed."""
-    try:
-        stock_index.start()
-        stock_index.wait_ready(timeout=5.0)
-    except Exception:
-        return None
+    if not local_only:
+        try:
+            stock_index.start()
+            stock_index.wait_ready(timeout=5.0)
+        except Exception:
+            return None
     codes = list(dict.fromkeys(re.findall(r"(?<!\d)\d{6}(?!\d)", question or "")))
     if len(codes) > 1:
         return None
@@ -2288,7 +2272,7 @@ def _resolve_chat_company_code(question: str) -> Optional[str]:
         return None
 
 
-def _build_scope_resolver() -> ScopeResolver:
+def _build_scope_resolver(*, local_only: bool = False) -> ScopeResolver:
     """构造 ScopeResolver：公司身份来自现有股票索引，报告来自本地 RAG。"""
     def _local_report_ids() -> List[str]:
         if rag_store is None:
@@ -2301,9 +2285,10 @@ def _build_scope_resolver() -> ScopeResolver:
     return ScopeResolver(
         report_ids_provider=_local_report_ids,
         company_name_provider=lambda code: stock_index.company_name(code),
-        industry_provider=_resolve_company_industry,
+        industry_provider=(lambda _code: None) if local_only else _resolve_company_industry,
         cache_path=os.path.join(BASE_DIR, "data", "company_industries.json"),
-        company_code_resolver=_resolve_chat_company_code,
+        company_code_resolver=(lambda text: _resolve_chat_company_code(text, local_only=True))
+        if local_only else _resolve_chat_company_code,
     )
 
 
@@ -2312,7 +2297,8 @@ def _resolve_scope(
     question: str | None = None,
 ) -> ScopeResolution:
     """Resolve chat scope; an unresolved required company never falls back to whole corpus."""
-    resolver = _build_scope_resolver()
+    local_only = external_sources_are_explicitly_disabled(question if question is not None else body.question)
+    resolver = _build_scope_resolver(local_only=True) if local_only else _build_scope_resolver()
     request = ScopeRequest(body.scope_mode, body.focus_report)
     try:
         return resolver.resolve_for_chat(
@@ -3737,7 +3723,15 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
 
     # Scope 冻结后由计划器在服务端白名单能力内生成受限执行计划。
     chat_cfg = RagConfig.load()
-    tools = _build_chat_tool_defs(chat_cfg) if body.use_mcp and not knowledge_mode else None
+    local_only_requested = external_sources_are_explicitly_disabled(body.question)
+    if not body.use_mcp:
+        from copy import copy
+        chat_cfg = copy(chat_cfg)
+        chat_cfg.mcp_tools = False
+    tools = _build_chat_tool_defs(chat_cfg) if not knowledge_mode and not local_only_requested else None
+    if not body.use_mcp:
+        tools = [item for item in (tools or [])
+                 if item.get("function", {}).get("name") == "web_search"] or None
     if resolved_request.context_only_followup:
         tools = None
     if search_is_explicitly_disabled(body.question):
@@ -3778,8 +3772,10 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         available_kinds.add("web_search")
     # 腾讯指数行情是本地受控能力，不依赖 MCP 清单。
     available_kinds.add("market_indices")
-    # 市场概览只在固定的三项 MCP 操作均由实时清单/白名单授权且熔断器允许时可用。
-    recap_operations = {name for name, _ in market_recap_tool_calls(weekly=True)}
+    # 市场概览仅在当前窗口的固定 MCP 操作均获授权且熔断器允许时可用。
+    recap_weekly = market_window is not None and market_window.kind in {"calendar_week", "rolling_trading_days"}
+    recap_calls = market_recap_tool_calls(weekly=recap_weekly)
+    recap_operations = {name for name, _ in recap_calls}
     listed_operations = set()
     for item in (_mcp_tool_defs_cache or []):
         if not isinstance(item, Mapping):
@@ -3800,6 +3796,8 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         available_kinds.add("market_overview")
     # 腾讯 K 线是冻结公司 Scope 的本地受控能力。
     available_kinds.add("market_kline")
+    if local_only_requested:
+        available_kinds.difference_update({"market_quote", "market_indices", "market_overview", "market_kline", "web_search"})
     authoritative_intent = "general_knowledge" if knowledge_mode else (
         route.intent if route.intent != "general_knowledge" else None
     )
@@ -3969,12 +3967,20 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     explicit_research = intent_analysis.task_kind == "research" and not knowledge_mode
     if explicit_research:
         decision = IntentDecision("research_task", "high", True, False, True)
-    policy = ToolPolicyResolver().resolve(decision, scope, availability)
-    if (planning.plan is not None and route.intent in {"market_quote", "market_trend"}
-            and policy.max_calls == 0 and not policy.allowed_tools):
-        # A validated server-frozen Tencent step is not a model tool; preserve one
-        # ordinary source call even when the model-tool policy has no MCP names.
-        policy = replace(policy, max_calls=1)
+    contract_names = set(availability.names)
+    if "retrieve" in available_kinds:
+        contract_names.add("local_pdf")
+    if {"market_quote", "market_kline", "market_indices"} & available_kinds:
+        contract_names.add("tencent_market")
+    scope, policy = build_source_contract(
+        scope, decision, ToolAvailability.available(*contract_names),
+        web_enabled=not search_is_explicitly_disabled(body.question),
+        mcp_enabled=body.use_mcp and not local_only_requested,
+        market_enabled=not local_only_requested,
+    )
+    if overview_authorized and "market_overview" in kinds and policy.source_policy.market_data:
+        # The server-selected overview uses only its fixed, discovered and authorized operations.
+        policy = replace(policy, allowed_tools=tuple(dict.fromkeys((*policy.allowed_tools, *sorted(recap_operations)))))
     # 聚焦报告：解析为 report_id 后提升其检索权重（历史记录跳转场景）
     priority_report_id = None
     fr = body.focus_report or {}
@@ -4554,9 +4560,8 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     return tuple(results)
 
                 def overview(_question, _scope):
-                    weekly = market_window is not None and market_window.kind in {"calendar_week", "rolling_trading_days"}
                     results = []
-                    for name, arguments in market_recap_tool_calls(weekly=weekly):
+                    for name, arguments in recap_calls:
                         call = SourceCall("mcp", name, "market", arguments)
                         result = execute_source(runtime, call,
                             lambda name=name, arguments=arguments: market_data_mcp.call_tool(
@@ -4564,7 +4569,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         if market_window is not None:
                             result = _recap_coverage_for_window(result, market_window)
                         results.append(result)
-                    if (not weekly and market_window is not None and market_window.label == "今日"):
+                    if (not recap_weekly and market_window is not None and market_window.label == "今日"):
                         trade_date = next(iter(market_index_dates)) if len(market_index_dates) == 1 else ""
                         fallback_date = (market_window.end_date.isoformat()
                                          if market_window.end_date is not None else "")
