@@ -1656,6 +1656,7 @@ def get_investment_news(
     kind: str = "market",
     symbol: Optional[str] = None,
     sort: str = "importance",
+    first_collected_day: bool = False,
     limit: int = Query(20, ge=1, le=20),
     offset: int = Query(0, ge=0),
 ):
@@ -1676,7 +1677,7 @@ def get_investment_news(
         service.store.cleanup_expired()
         return service.store.list_items(
             day_value, kind, symbol, sort, limit, offset,
-            start_day=start_value, end_day=end_value,
+            start_day=start_value, end_day=end_value, first_collected_day=first_collected_day,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -26,6 +26,19 @@ def test_url_dedup_preserves_distinct_related_stories(tmp_path):
     }
 
 
+def test_watchlist_first_collection_day_includes_delayed_and_excludes_repeated(tmp_path):
+    store = InvestmentNewsStore(str(tmp_path / "news.sqlite3"))
+    delayed = make_item(100, day="2026-10-13", symbol="600900", collected_at="2026-10-13T16:00:00+00:00")
+    unknown = replace(make_item(101, symbol="600900", collected_at="2026-10-14T15:59:59+00:00"), published_at=None)
+    old = make_item(102, day="2026-10-13", symbol="600900", collected_at="2026-10-13T15:59:59+00:00")
+    store.upsert_items([delayed, unknown, old])
+    store.upsert_items([replace(old, collected_at="2026-10-14T03:00:00+00:00")])
+
+    result = store.list_items("2026-10-14", "watchlist", first_collected_day=True)
+    assert {item["id"] for item in result["items"]} == {"item-100", "item-101"}
+    assert {item["id"] for item in store.get_day_items("2026-10-14")} == {"item-101"}
+
+
 def test_daily_digest_keeps_only_the_latest_snapshot_per_day(tmp_path):
     store = InvestmentNewsStore(str(tmp_path / "news.sqlite3"))
     store.save_digest("2026-10-14", {"summary": "morning"}, "hash-a", "model-a")

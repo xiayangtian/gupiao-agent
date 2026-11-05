@@ -88,6 +88,17 @@ def test_list_api_validates_day_kind_pagination_and_limits_page_to_twenty(news_c
     }).status_code == 422
 
 
+def test_news_api_can_filter_watchlist_by_first_collection_day(news_client):
+    client, service, store = news_client
+    store.upsert_items([make_item(99, day="2026-10-13", symbol="600900", collected_at="2026-10-14T01:00:00+00:00")])
+    params = {"day": "2026-10-14", "kind": "watchlist", "first_collected_day": "true"}
+    response = client.get("/api/investment-news", params=params)
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["items"]] == ["item-99"]
+    assert client.get("/api/investment-news", params={**params, "kind": "market"}).status_code == 422
+    assert client.get("/api/investment-news", params={"kind": "watchlist", "start_day": "2026-10-13", "end_day": "2026-10-14", "first_collected_day": "true"}).status_code == 422
+
+
 def test_news_api_filters_inclusive_watchlist_date_range(news_client):
     client, service, store = news_client
     store.upsert_items([

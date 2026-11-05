@@ -54,8 +54,8 @@ def test_startup_catchup_does_not_generate_automatic_digest(tmp_path):
     assert not store.has_schedule_slot("2026-10-14T11:00+08:00")
 
 
-@pytest.mark.parametrize(("hour", "expect_digest"), [(hour, hour in {9, 16}) for hour in range(9, 17)])
-def test_scheduled_slots_collect_and_only_09_16_digest_after_completion(tmp_path, hour, expect_digest):
+@pytest.mark.parametrize(("hour", "expect_digest"), [(hour, hour in {9, 15}) for hour in range(9, 17)])
+def test_scheduled_slots_collect_and_only_09_15_digest_after_completion(tmp_path, hour, expect_digest):
     service = RecordingScheduleService()
     now = datetime(2026, 10, 14, hour, 0, tzinfo=SHANGHAI)
     scheduler, store = _scheduler(tmp_path, now, service)
@@ -108,7 +108,7 @@ def test_startup_outside_collection_window_does_not_catch_up(tmp_path, hour):
 
 def test_failed_scheduled_collection_does_not_create_digest(tmp_path):
     service = RecordingScheduleService(collection_status="failed")
-    now = datetime(2026, 10, 14, 16, 0, tzinfo=SHANGHAI)
+    now = datetime(2026, 10, 14, 15, 0, tzinfo=SHANGHAI)
     scheduler, _ = _scheduler(tmp_path, now, service)
 
     scheduler.run_once(now)

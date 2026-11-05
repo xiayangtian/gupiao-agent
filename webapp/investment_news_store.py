@@ -287,10 +287,16 @@ class InvestmentNewsStore:
 
     def _item_rows(
         self, day: str | None = None, *, start_day: str | None = None, end_day: str | None = None,
+        first_collected_day: bool = False,
     ) -> list[dict[str, Any]]:
         if (start_day is None) != (end_day is None) or (day is None and start_day is None):
             raise ValueError("provide either day or both start_day and end_day")
-        if start_day is not None:
+        if first_collected_day:
+            if day is None or start_day is not None:
+                raise ValueError("first_collected_day requires a single day")
+            where = "n.collected_day = ?"
+            params = (day,)
+        elif start_day is not None:
             where = "COALESCE(n.published_day, n.collected_day) BETWEEN ? AND ?"
             params = (start_day, end_day)
         else:
@@ -344,6 +350,7 @@ class InvestmentNewsStore:
         self, day: str, kind: str | None = None, symbol: str | None = None,
         sort: str = "latest", limit: int = 20, offset: int = 0,
         *, start_day: str | None = None, end_day: str | None = None,
+        first_collected_day: bool = False,
     ) -> dict[str, Any]:
         if sort not in {"latest", "importance"}:
             raise ValueError("sort must be 'latest' or 'importance'")
@@ -360,7 +367,10 @@ class InvestmentNewsStore:
             raise ValueError("start_day and end_day must be provided together")
         if start_day is not None and start_day > end_day:
             raise ValueError("start_day must not be after end_day")
-        rows = self._item_rows(day if start_day is None else None, start_day=start_day, end_day=end_day)
+        if first_collected_day and kind != "watchlist":
+            raise ValueError("first_collected_day requires watchlist kind")
+        rows = self._item_rows(day if start_day is None else None, start_day=start_day, end_day=end_day,
+                               first_collected_day=first_collected_day)
         filtered = []
         for row in rows:
             if kind not in {None, "all"} and kind not in row["kinds"]:

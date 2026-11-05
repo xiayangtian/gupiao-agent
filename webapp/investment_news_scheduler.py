@@ -77,7 +77,7 @@ class InvestmentNewsScheduler:
             "slot_id": slot_id,
             "collection_run_id": run_id,
         }
-        if now.hour in {9, 16} and collection_status in {"succeeded", "partial"}:
+        if now.hour in {9, 15} and collection_status in {"succeeded", "partial"}:
             result["digest"] = self.service.submit_digest("scheduled", force=False)
         return result
 

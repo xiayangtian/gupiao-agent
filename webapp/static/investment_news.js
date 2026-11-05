@@ -207,7 +207,7 @@
       var pageEntry = state.observedRunStatuses === null;
       if (pageEntry) state.observedRunStatuses = runStatusSnapshot(state.status.recent_runs);
       if (pageEntry) restoreDigestRunStatus();
-      var messages = ['定时采集：每日 09:00–16:00 整点（Asia/Shanghai）；自动综述：09:00、16:00。'];
+      var messages = ['定时采集：每日 09:00–16:00 整点（Asia/Shanghai）；自动综述：09:00、15:00。'];
       if (!state.status.ai_configured) messages.push('AI 未配置，综述生成可能失败。');
       setStatus('news-status', messages.join(' '));
       var latest = state.status.latest_successful_runs || {};
@@ -655,6 +655,7 @@
       query.set('end_day', today);
     } else {
       query.set('day', state.kind === 'market' && state.marketDay === 'yesterday' ? shiftDay(today, -1) : today);
+      if (state.kind === 'watchlist') query.set('first_collected_day', 'true');
     }
     if (state.symbol && state.kind === 'watchlist') query.set('symbol', state.symbol);
     try {
