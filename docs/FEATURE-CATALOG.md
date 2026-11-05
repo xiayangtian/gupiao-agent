@@ -62,11 +62,12 @@
 | 前端 | `webapp/static/analysis_workflow.js`、`webapp/static/analysis_visualizations.js`、`webapp/static/app.js` |
 | 数据契约 | `Evidence`、`FinancialFact`、`ValidationSummary`；当前分析文档为 `schema_version=3`（含可视化时为 `4`），携带 `evidence_catalog` / `evidence_summary` 与 `facts` / `validation`；`schema_version=2` 仅为旧版 `AnalysisReport` 兼容路径，读取时归入 `LegacyAnalysisDocument` |
 | 关键不变量 | 数值事实须经过有限值、期间、单位和范围校验；证据冲突不得伪造单一确定结论；OCR 失败时保留已完成内容并标记降级 |
-| 验证 | `tests/unit/test_analysis_pipeline.py`、`test_analysis_result.py`、`test_facts.py`、`test_evidence_models.py`、`test_evidence_resolver.py`、`test_ocr_enrichment.py`、`test_structured_data.py` |
+| 验证 | `tests/unit/test_s8_repairs.py`、`tests/unit/test_analysis_pipeline.py`、`test_analysis_result.py`、`test_facts.py`、`test_evidence_models.py`、`test_evidence_resolver.py`、`test_ocr_enrichment.py`、`test_structured_data.py` |
 | 设计与记录 | [动态证据化财报分析](superpowers/specs/2026-09-01-动态证据化财报分析-design.md)、[财务结构可视化](superpowers/specs/2026-09-10-财务结构可视化-design.md) |
 
 **变更记录**
 
+- `5aa99f7`：AI 请求头或编码无效时改为固定错误提示，避免泄露密钥；其他错误处理保持原路径，分析事件与 SSE 保留安全提示。
 - 历史实现已在设计台账中确认；原始合并记录缺失，详见[动态证据化财报分析](superpowers/DESIGN-REGISTRY.md#dynamic-evidence-analysis)等台账条目。
 
 <a id="analysis-reading"></a>
@@ -96,9 +97,13 @@
 | --- | --- |
 | 核心代码 | `financial_report_fetcher/rag/chunking.py`、`financial_report_fetcher/rag/embedding.py`、`financial_report_fetcher/rag/ingest.py`、`financial_report_fetcher/rag/store.py`、`financial_report_fetcher/rag/qa.py`、`financial_report_fetcher/rag/analysis.py`、`financial_report_fetcher/rag/reranker.py`、`financial_report_fetcher/rag/web_search.py` |
 | CLI/API | CLI 入口在 `financial_report_fetcher/__main__.py`；Web RAG/聊天路由在 `webapp/server.py` |
-| 关键不变量 | `report_id` 过滤必须贯穿检索；索引缺失或检索为空时诚实降级，不能补造引用；重排序不可用时回退向量检索而不改变接口结构 |
-| 验证 | `tests/unit/test_rag_chunking.py`、`test_rag_embedding.py`、`test_rag_ingest.py`、`test_rag_store.py`、`test_rag_qa.py`、`test_rag_analysis.py`、`test_rag_reranker.py`、`test_web_search.py` |
+| 关键不变量 | `report_id` 过滤必须贯穿检索；索引缺失或检索为空时诚实降级，不能补造引用；重排序不可用时回退向量检索而不改变接口结构；Web 摄取使用服务端报告及分析目录，网页搜索失败不返回原始异常文本 |
+| 验证 | `tests/unit/test_s8_repairs.py`、`tests/unit/test_rag_chunking.py`、`test_rag_embedding.py`、`test_rag_ingest.py`、`test_rag_store.py`、`test_rag_qa.py`、`test_rag_analysis.py`、`test_rag_reranker.py`、`test_web_search.py` |
 | 设计与记录 | [RAG 知识库与通用问答](superpowers/specs/2026-08-17-RAG知识库与通用问答设计.md)、[RAG 增强多维度分析](superpowers/specs/2026-08-18-RAG增强多维度分析设计.md) |
+
+**变更记录**
+
+- `5aa99f7`：Web 初始化将报告和分析目录绑定至真实摄取服务，避免使用错误目录；网页搜索异常返回固定失败提示以防泄露，失败接口结构保持不变。
 
 <a id="trusted-chat"></a>
 ## 可信智能问答
