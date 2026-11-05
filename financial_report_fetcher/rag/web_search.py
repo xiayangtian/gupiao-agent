@@ -71,8 +71,8 @@ class TavilyWebSearch:
             )
             response.raise_for_status()
             body = response.json()
-        except Exception as exc:
-            return f"工具调用失败：网页搜索请求失败：{exc}"
+        except Exception:
+            return "工具调用失败：网页搜索请求失败"
 
         rows = body.get("results", []) if isinstance(body, dict) else []
         results = []

@@ -263,6 +263,8 @@ class AIClient:
         url = f"{self.base_url}/chat/completions"
         start_time = time.time()
 
+        if "\x00" in self.api_key:
+            raise RuntimeError("AI 请求头或编码无效") from None
         try:
             resp = self._session.post(
                 url,
@@ -278,6 +280,9 @@ class AIClient:
             # 如果 HTTP 状态码不是 2xx，自动触发异常
             resp.raise_for_status()
             data = resp.json()
+
+        except (requests.exceptions.InvalidHeader, UnicodeEncodeError):
+            raise RuntimeError("AI 请求头或编码无效") from None
 
         except requests.exceptions.Timeout:
             logger.error("chat 请求超时 [model=%s, timeout=%s]", model or self.default_model, request_timeout)
@@ -547,6 +552,9 @@ class AIClient:
             request_body["tool_choice"] = "auto"
 
         url = f"{self.base_url}/chat/completions"
+        if "\x00" in self.api_key:
+            yield {"type": "error", "error": "AI 请求头或编码无效"}
+            return
         try:
             resp = self._session.post(
                 url,
@@ -555,6 +563,9 @@ class AIClient:
                 stream=True,
             )
             resp.raise_for_status()
+        except (requests.exceptions.InvalidHeader, UnicodeEncodeError):
+            yield {"type": "error", "error": "AI 请求头或编码无效"}
+            return
         except requests.exceptions.Timeout:
             yield {"type": "error", "error": f"AI 请求超时（{self.timeout}秒），请稍后重试"}
             return

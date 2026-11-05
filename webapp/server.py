@@ -1205,6 +1205,8 @@ def _init_rag() -> None:
         rag_store = RagStore(cfg.store_path, embedder)
         rag_service = IngestionService(
             rag_store,
+            reports_dir=REPORTS_DIR,
+            analysis_dir=ANALYSIS_DIR,
             chunk_size=cfg.chunk_size,
             chunk_overlap=cfg.chunk_overlap,
             manifest_path=os.path.join(cfg.store_path, "manifest.json"),
