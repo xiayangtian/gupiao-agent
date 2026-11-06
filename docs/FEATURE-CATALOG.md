@@ -122,6 +122,7 @@
 
 **变更记录**
 
+- `ecfb585`、`bba5fc4`（验收代码快照）：模型解析失败或将问题误判为非金融/金融知识时，仅对整句匹配的无主体、无歧义大盘请求兜底为大盘行情；其他复杂或含歧义问题不扩展该兜底。显式本地限制按有限固定表达识别，有限否定识别避免部分非限制性表述误禁外部来源，并非通用自然语言否定解析。验证入口：`tests/unit/test_chat_intent_market_fallback.py`、`tests/unit/test_s1_broad_market_asgi.py`、`tests/unit/test_s2_asgi_local_only.py`、`tests/unit/test_s2_local_only_asgi.py`；隔离离线验收共 288 passed、exit 0，使用合成 provider，未验证真实来源。
 - `e1ff561`：统一新请求 Scope/Policy，来源独立开关及 local-only 执行门，行情来源按次计费，保留公司网页限制。合入后私有归档、合成配置及禁网 sandbox 的 539 个指定节点全部通过；MCP 为合成夹具，不等于真实 MCP 验证，研究测试不等于真实研究执行后恢复或 graph checkpoint 端到端恢复验证。
 - `6254ba5`（代码）、`c592ee7`（测试）：同键来源锁等待支持协作取消，覆盖锁竞争及取得锁后取消；不保证取消在途同步调用或 SQLite 锁等待。合入后私有归档、合成配置及禁网 sandbox 下六个完整测试文件与两个行情图取消节点共 104 passed。
 - `4f85b32`：先登记聊天 run 再提交 worker，提交失败时回滚登记，避免竞态与残留；执行器接受任务后再抛错时不保证撤销任务。合入后私有 git archive、合成配置和禁网 sandbox 下运行 `tests/unit/test_chat_runs.py` 及 `tests/unit/test_server_api.py::test_cancel_chat_run_requires_matching_session_and_stops_active_worker`，18 passed。
