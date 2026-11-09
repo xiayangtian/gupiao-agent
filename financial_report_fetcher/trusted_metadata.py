@@ -208,6 +208,8 @@ class MetadataStore:
                                      operation_id=operation_id, write=write)
 
     def list_audit(self, *, operation_id=None):
+        if operation_id is not None:
+            _match(operation_id, r'[A-Za-z0-9_-]{1,128}')
         try:
             sql = 'SELECT event_id,operation_id,action,outcome,error_code,asset_id,pdf_hash,before_revision,after_revision,actor,reason,occurred_at FROM audit'
             rows = self.connection.execute(sql + (' WHERE operation_id=?' if operation_id is not None else '') + ' ORDER BY event_id',

@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import pytest
 from financial_report_fetcher.trusted_metadata import MetadataStore
-from financial_report_fetcher.trusted_metadata_models import Claim, StaleRevision, StorageError
+from financial_report_fetcher.trusted_metadata_models import Claim, StaleRevision, StorageError, ValidationError
 
 H = 'sha256:' + 'a'*64
 ACTOR = 'local-uid:1000'
@@ -94,6 +94,27 @@ def test_invalid_text_rejected_before_sql(tmp_path, field, value):
         s.connection.set_trace_callback(None)
         assert s.connection.execute('select count(*) from operations').fetchone()[0] == 0
         assert s.connection.execute('select count(*) from audit').fetchone()[0] == 0
+
+
+@pytest.mark.parametrize('operation_id', ['\ud800', '\udc00', '', 'bad/id', 'a'*129, 123, True, b'valid'])
+def test_list_audit_invalid_operation_id_rejected_before_sql(tmp_path, operation_id):
+    with MetadataStore(tmp_path/'m.sqlite3') as s:
+        statements = []
+        s.connection.set_trace_callback(statements.append)
+        with pytest.raises(ValidationError):
+            s.list_audit(operation_id=operation_id)
+        assert statements == []
+
+
+def test_list_audit_filter_and_none(tmp_path):
+    db = tmp_path/'m.sqlite3'
+    setup(db)
+    with MetadataStore(db) as s:
+        all_events = s.list_audit(operation_id=None)
+        assert [event.operation_id for event in all_events] == ['create', 'confirm']
+        assert s.list_audit(operation_id='create') == (all_events[0],)
+        assert s.list_audit(operation_id='confirm') == (all_events[1],)
+        assert s.list_audit(operation_id='missing_123-OK') == ()
 
 
 def test_unicode_text_preserved(tmp_path):
