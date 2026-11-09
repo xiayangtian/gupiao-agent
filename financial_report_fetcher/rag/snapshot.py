@@ -1,7 +1,4 @@
-"""Owner lock, read leases and atomic descriptor publication for RAG snapshots.
-
-This module provides a protocol primitive only; it is not wired to production RAG.
-"""
+"""Owner lock, read leases and atomic descriptor publication for RAG snapshots."""
 import contextlib
 import copy
 import json

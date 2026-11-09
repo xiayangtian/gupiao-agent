@@ -106,14 +106,15 @@
 
 | 项目 | 定位信息 |
 | --- | --- |
-| 核心代码 | `financial_report_fetcher/rag/chunking.py`、`financial_report_fetcher/rag/embedding.py`、`financial_report_fetcher/rag/ingest.py`、`financial_report_fetcher/rag/store.py`、`financial_report_fetcher/rag/qa.py`、`financial_report_fetcher/rag/analysis.py`、`financial_report_fetcher/rag/reranker.py`、`financial_report_fetcher/rag/web_search.py` |
+| 核心代码 | `financial_report_fetcher/rag/chunking.py`、`financial_report_fetcher/rag/embedding.py`、`financial_report_fetcher/rag/ingest.py`、`financial_report_fetcher/rag/store.py`、`financial_report_fetcher/rag/snapshot.py`、`financial_report_fetcher/rag/snapshot_builder.py`、`financial_report_fetcher/rag/qa.py`、`financial_report_fetcher/rag/analysis.py`、`financial_report_fetcher/rag/reranker.py`、`financial_report_fetcher/rag/web_search.py` |
 | CLI/API | CLI 入口在 `financial_report_fetcher/__main__.py`；Web RAG/聊天路由在 `webapp/server.py` |
-| 关键不变量 | `report_id` 过滤必须贯穿检索；索引缺失或检索为空时诚实降级，不能补造引用；重排序不可用时回退向量检索而不改变接口结构；Web 摄取使用服务端报告及分析目录，网页搜索失败不返回原始异常文本 |
-| 验证 | `tests/unit/test_s8_repairs.py`、`tests/unit/test_rag_chunking.py`、`test_rag_embedding.py`、`test_rag_ingest.py`、`test_rag_store.py`、`test_rag_qa.py`、`test_rag_analysis.py`、`test_rag_reranker.py`、`test_web_search.py` |
+| 关键不变量 | `report_id` 过滤贯穿检索；索引缺失诚实降级；向量和 manifest 仅以不可变候选快照及单一 `active.json` 一起发布，失败保留旧版本，读租约保护旧集合；直接 upsert/delete 禁用；旧库默认不打开或迁移，仅离线显式确认后读取隔离副本；同路径单进程 owner；模型身份必须与活动版本一致；网页搜索失败不返回原始异常文本 |
+| 验证 | `tests/unit/test_rag_snapshot*.py`、`test_rag_ingest.py`、`test_rag_store.py`、`test_rag_cli.py`、`test_rag_qa.py`、`test_rag_analysis.py`、`test_rag_reranker.py`、`test_server_api.py` 对应 RAG 与补报节点；`scripts/benchmark_rag_snapshot.py` 仅用新建目录和合成数据 |
 | 设计与记录 | [RAG 知识库与通用问答](superpowers/specs/2026-08-17-RAG知识库与通用问答设计.md)、[RAG 增强多维度分析](superpowers/specs/2026-08-18-RAG增强多维度分析设计.md) |
 
 **变更记录**
 
+- `0e8d6de`（含 `e9db005`、`720166d` 等）：索引更新、删除及 manifest 原子快照发布，故障不破坏已发布版本；旧索引不自动迁移、查询与写入需先离线显式初始化；同一路径不能跨进程并用。资源限额和临时空间成本见 README；真实旧索引导入须单独授权，未执行。
 - `5aa99f7`：Web 初始化将报告和分析目录绑定至真实摄取服务，避免使用错误目录；网页搜索异常返回固定失败提示以防泄露，失败接口结构保持不变。
 
 <a id="trusted-chat"></a>

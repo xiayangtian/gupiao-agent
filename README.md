@@ -189,8 +189,24 @@ python3 -m financial_report_fetcher mcp call --tool get_realtime_data --args '{"
 将本地年报 PDF 原文与 AI 分析报告切块入库，提供跨报告通用问答，
 并增强单报告对话（带引用来源）。
 
+**首次启用 / 旧索引迁移：**关闭所有使用同一 RAG 数据目录的服务及 CLI 进程，
+确认已备份旧数据、磁盘空间充足后，才手动执行以下离线初始化。`--embedding-model`
+必须与 `rag.embedding_model` 配置完全一致；模型身份是操作员声明，并非对旧数据的验证。
+旧索引只在隔离副本中打开，原文件保留；旧版本的季度索引不会导入，需重新摄取。
+未初始化时旧索引不提供检索或写入，也不会自动迁移。请勿在服务运行时执行：
+
 ```bash
-# 建立索引（首次运行自动下载 bge 中文 embedding 模型，约 100MB）
+python3 -m financial_report_fetcher rag snapshot-init --confirm-offline --embedding-model 'BAAI/bge-small-zh-v1.5'
+```
+
+替换命令中的模型名为实际配置后，再启动服务，或单独运行下列 CLI；同一索引目录
+不能同时由不同服务或 CLI 进程打开。索引更新先创建并校验独立快照，再原子发布，
+失败保留已发布版本；不支持自动回滚。默认单次快照 payload 上限 2 GiB、最低磁盘
+余量 1 GiB、批次边界复制超时 120 秒（`rag.snapshot_*` 可配置），复制和旧库导入需
+额外空间。限额不能保证断电耐久或大规模生产性能。
+
+```bash
+# 建立索引（首次摄取可能下载 bge 中文 embedding 模型，约 100MB）
 python3 -m financial_report_fetcher rag ingest --all
 
 # 查看索引状态
@@ -210,8 +226,8 @@ Web 端：`POST /api/chat/stream` 流式通用对话（SSE，携带 `session_id`
 
 MCP 带熔断保护（连续失败自动暂停使用、冷却后自动探测恢复）与状态检测
 （`GET /api/mcp/status`、`POST /api/mcp/diagnose`，RAG 页可视化）、
-`GET /api/rag/status` 状态、
-`POST /api/rag/ingest` 后台重建索引；原"针对此报告的对话"在已索引时自动走 RAG 并返回引用。
+`GET /api/rag/status` 状态（`snapshot_mode`、`generation`、`ready`、`writable`）、
+`POST /api/rag/ingest` 后台摄取索引；原"针对此报告的对话"在已索引时自动走 RAG 并返回引用。
 
 需在 `config.yaml` 中开启 `rag.enabled: true`（模板见 `config.example.yaml`）。
 
