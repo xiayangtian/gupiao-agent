@@ -102,6 +102,23 @@ def test_malformed_auxiliary_state_disables_writes(tmp_path, field, value):
     assert path.read_bytes() == before
 
 
+def test_unexpected_session_parse_error_preserves_other_sessions(tmp_path, monkeypatch):
+    path = tmp_path / 'sessions.json'
+    path.write_text(json.dumps({'sessions': [valid_session(), {'id': 'bad', 'messages': []}]}))
+    before = path.read_bytes()
+    original = ChatStore._normalize_session
+    def normalize(cls, session):
+        if session['id'] == 'bad':
+            raise RuntimeError('internal detail')
+        return original(session)
+    monkeypatch.setattr(ChatStore, '_normalize_session', classmethod(normalize))
+    store = ChatStore(str(path))
+    assert store.get_session('valid') is not None
+    with pytest.raises(ChatStoreReadOnlyError):
+        store.create_session()
+    assert path.read_bytes() == before
+
+
 def test_unknown_message_data_makes_store_read_only(tmp_path):
     session = valid_session()
     session['messages'][0]['future_field'] = {'not': 'discarded'}
