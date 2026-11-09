@@ -67,7 +67,7 @@
 
 ## 快速开始
 
-建议使用 Python 3.12 和项目虚拟环境。完整的 Linux、macOS、Windows 安装、
+建议使用 Python 3.12 和项目虚拟环境；macOS/Linux 启动脚本优先使用项目 `.venv`，也可用 `PYTHON` 覆盖。完整的 Linux、macOS、Windows 安装、
 `config.yaml` 配置、前后台启停及故障排查流程见
 **[安装、配置与启动指南](docs/startup.md)**。
 

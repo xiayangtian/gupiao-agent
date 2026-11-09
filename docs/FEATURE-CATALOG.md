@@ -209,6 +209,8 @@
 <a id="runtime"></a>
 ## 任务与运行可靠性
 
+`a7cb7c0`：macOS/Linux `start.sh` 在未指定 `PYTHON` 时优先使用项目 `.venv/bin/python`，不存在时回退 `python3`；显式 `PYTHON` 覆盖保持有效。验证入口：`tests/unit/test_service_scripts.py`。
+
 **用户行为**：Web 分析在后台运行，可查看进度、取消、重试并在刷新/短暂断线后恢复；任务和聊天会话各自持久化。
 
 | 项目 | 定位信息 |
