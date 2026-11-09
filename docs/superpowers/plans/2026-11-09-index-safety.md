@@ -10,7 +10,7 @@
 
 **Spec:** `../specs/2026-11-09-index-safety.md`；原总设计 `../specs/2026-11-09-core-reliability.md` 的 B2 部分。
 
-**状态：** 设计方向已确认，本计划待确认。此阶段不实施 B2、不修改真实配置或索引、不重启服务。
+**状态：** 用户已确认本计划，并确认保留 `/api/health` 的股票索引语义及使用隔离副本导入 legacy。实施中不得修改真实配置或索引，服务更新须遵循任务6的安全条件。
 
 ## Global Constraints
 
@@ -50,9 +50,9 @@
 
 ### legacy 与部署
 
-- 服务启动不得 create 空 legacy 集合或调用破坏性 `_migrate_identity_version`。Chroma PersistentClient 没有在当前探针中被证明完全只读，因此无 v2 发布记录时不打开 legacy Chroma，仅返回 `legacy_readonly` 状态，拒绝查询和写入，保留原始文件；identity_version 不是 2 时也不自动删旧季度。缺失/坏 manifest 不当空库。仅显式离线 snapshot-init 允许打开 legacy 客户端，并需披露该客户端本身可能更新数据库内部元数据，不能声称字节级只读。
-- 所有 legacy 写操作返回安全的“需离线启用快照存储”；auto_ingest 返回失败，不能返回成功或把旧 PDF 索引冒充本次新摄取证据。`legacy_readonly` 仅表示文件保留且禁止变更，不承诺可检索；HTTP 只在真正 active 且完成校验时将 index_ready 设为 True。
-- 新 CLI `rag snapshot-init --confirm-offline` 为唯一 legacy 导入/空库初始化入口，必须在服务关闭、用户另行明确授权后执行。本任务不在真实数据上运行该命令。构建前后核对 legacy 文件/集合摘要一致；旧配置无法证明 embedding 身份，须显式 `--embedding-model <id>` 与配置相同，提示这是操作员声明而非来源验证。未知维度或无法证明一致时拒绝。
+- 服务启动不得 create 空 legacy 集合或调用破坏性 `_migrate_identity_version`。Chroma PersistentClient 没有在当前探针中被证明完全只读，因此无 v2 发布记录时不打开 legacy Chroma，仅返回 `legacy_readonly` 状态，拒绝查询和写入，保留原始文件；identity_version 不是 2 时也不自动删旧季度。缺失/坏 manifest 不当空库。仅显式离线 snapshot-init 允许打开隔离副本中的 legacy 客户端，绝不对原路径启动 Chroma 客户端。副本可以发生 Chroma 内部元数据变更；原目录始终不得修改。
+- 所有 legacy 写操作返回安全的“需离线启用快照存储”；auto_ingest 返回失败，不能返回成功或把旧 PDF 索引冒充本次新摄取证据。`legacy_readonly` 仅表示文件保留且禁止变更，不承诺可检索；RAG 独立状态端点仅在真正 active 且完成校验时报告就绪。`/api/health` 的 `index_ready` 维持原有 `stock_index.is_ready` 语义，不由 RAG 状态控制。
+- 新 CLI `rag snapshot-init --confirm-offline` 为唯一 legacy 导入/空库初始化入口，必须在服务关闭、用户另行明确授权后执行。本任务不在真实数据上运行该命令。导入前后核对原 legacy 文件树摘要一致；确认源目录不存在活动写入者后制作完整隔离副本，仅对副本调用 Chroma。若无法证明源一致或获取足够空间则拒绝导入；旧配置无法证明 embedding 身份，须显式 `--embedding-model <id>` 与配置相同，提示这是操作员声明而非来源验证。未知维度或无法证明一致时拒绝。
 - v2 Chroma 路径与旧程序的 root Chroma 路径隔离：旧程序即使再次写 legacy，也不能直接污染活动 v2；不得自动把 legacy 的后来变化合回 v2。旧程序降级启动只会看见陈旧 legacy，README 必须警告不支持直接代码回滚。
 - 新路径/空库也须显式 snapshot-init，不在 import/startup 隐式初始化；无 v2 时不创建 owner 锁目录或 Chroma 文件。已有 v2 才按 owner 锁协议打开，关闭后保留锁文件。旧生产索引仅保留，不修复、不迁移；本次上线后若仍需 snapshot-init，应如实报告尚未启用。
 
@@ -181,7 +181,7 @@ def test_embedding_failure_keeps_published_version(initialized_store):
 - [ ] 用 store.read_manifest 获取本次基线，prepare 完成后构造深拷贝 manifest，replace/remove 原子发布；只有 commit 确认后刷新服务内状态；`_save_manifest` 不再写旧文件；ingest_all 每报告发布，任一失败不影响其他已成功报告。
 - [ ] 移除启动时季度物理删除。版本 1 legacy 只读时拒绝提供不能证明身份安全的索引；snapshot-init 在候选内滤除旧 quarterly，描述文件加入既有 migration warning，不删除 legacy 向量/PDF。
 - [ ] CLI 新增 snapshot-init 参数；未 confirm-offline 不启动 Chroma 写入、不创建 v2 目录；有 legacy 时校验前后摘要及操作员 embedding 声明。新格式活动记录存在时命令幂等拒绝再次初始化，不覆盖现有 generation。
-- [ ] 测试目录未初始化/坏 manifest/旧版本/legacy 同时被修改/第二 owner 均拒绝；原文件字节保持不变，v2 导入结果使用复制 embedding，不触发模型下载。
+- [ ] 测试目录未初始化/坏 manifest/旧版本/legacy 同时被修改/第二 owner 均拒绝；对隔离副本以外的原文件计算摘要，导入前后必须一致；副本允许 Chroma 元数据变更。v2 导入结果使用复制 embedding，不触发模型下载。
 - [ ] Run 上述三个文件及 snapshot/store 全通过，提交 `fix: publish ingestion and manifest together`。
 
 ## Task 4：Web/CLI 配置、生命周期与安全错误
@@ -191,7 +191,7 @@ def test_embedding_failure_keeps_published_version(initialized_store):
 - [ ] 为资源默认值/非法值、Web 未启用/锁冲突/损坏活动版本/空间不足编写 red 测试；报告查询不能暴露 legacy 路径或内部异常正文；API 以固定503说明索引不可用，不返回假成功。
 - [ ] Run `test_rag_config.py test_rag_cli.py` 及 server 中 snapshot/ingest/supplement 节点，确认红灯。
 - [ ] Web/CLI 构造传 SnapshotLimits 与 embedding_model；startup 只打开合法活动版本或安全 legacy 只读，关闭/异常初始化时释放 RagStore owner 锁；协调在途摄取退出后才 close。不能仅设置 rag_store=None 遗漏已创建 owner。
-- [ ] Web 修改路由在调任务前校验 writable；启动不能触发 snapshot-init；同步/后台错误不回显敏感信息，任务状态为失败而非完成。新增状态字段 `snapshot_mode`（legacy_readonly/active/uninitialized/unavailable）、`generation`、`writable`；未 ready 时健康 index_ready 仍 False。
+- [ ] Web 修改路由在调任务前校验 writable；启动不能触发 snapshot-init；同步/后台错误不回显敏感信息，任务状态为失败而非完成。RAG 状态新增 `snapshot_mode`（legacy_readonly/active/uninitialized/unavailable）、`generation`、`writable`、`ready`；`/api/health` 的 `index_ready` 仍完全由 `stock_index.is_ready` 决定，不混入 RAG 状态。
 - [ ] Run 配置、CLI、摄取、补报、RAG 分析/QA 直接影响范围测试；原失败逐项与本次 main 基线核对，新增失败不得排除。
 - [ ] 全通过后提交 `feat: wire safe snapshot lifecycle into rag entrypoints`。
 
@@ -217,7 +217,7 @@ def test_embedding_failure_keeps_published_version(initialized_store):
 - [ ] 聚焦全文件回归：snapshot、snapshot-init、store、ingest、config、CLI、QA、analysis、reranker；服务器指定摄取和补报节点及已受影响生命周期节点。先记录main基线失败，不默认全项目测试或宽泛浏览器矩阵。
 - [ ] `git diff --check`，在临时 archive `python -m compileall -q financial_report_fetcher webapp`；检查主工作区用户文件不与合入冲突，不纳入任何真实配置/数据/报告/产物。
 - [ ] 仅上述验证通过后合入本地main；合入后独立归档重跑同节点，记录准确passed/failed/deselected，不用旧工作区结果代替。
-- [ ] 安全更新8000前核验PID、在途任务、配置及数据目录；无法无副作用启动（例如资源限制不兼容）时停止并说明。新版本不得自动迁移或建立真实快照。服务健康200但legacy未启用时明确index_ready/writable实际值；禁止真实snapshot-init。
+- [ ] 安全更新8000前核验PID、在途任务、配置及数据目录；无法无副作用启动（例如资源限制不兼容）时停止并说明。新版本不得自动迁移或建立真实快照。服务健康200但legacy未启用时分别明确股票 `index_ready` 和 RAG `ready`/`writable` 实际值；禁止真实snapshot-init。
 - [ ] 阶段B2标已实现仅表示代码及合成门禁完成，生产迁移未执行作为独立事项；记录合入SHA和所有适用验证，再完成TASK-20261109-006。B/C总体任务不因此标完成；阶段C尚未实现。
 - [ ] 删除已合入本地功能分支；worktree有用户文件或未跟踪/忽略产物则detach保留并说明，不push。
 
@@ -239,4 +239,4 @@ def test_embedding_failure_keeps_published_version(initialized_store):
 | 合成规模、平台与断电验证边界 | 5、6 |
 | 保护真实数据、集成证据、B2不替代D1–D5 | 3、6 |
 
-自查已发现并修正：`test_rag_config.py` 当前不存在，列入新增；空快照维度允许 null；Chroma原生客户端未证明只读，无v2时不打开legacy、只报告不可用状态；previous descriptor须随owned登记持久化，不能仅靠集合名前缀回收。仍需用户确认本计划的兼容性取舍后实施，当前无产品测试通过声明。
+自查已发现并修正：`test_rag_config.py` 当前不存在，列入新增；空快照维度允许 null；Chroma原生客户端未证明只读，无v2时不打开legacy、只报告不可用状态；previous descriptor须随owned登记持久化，不能仅靠集合名前缀回收。用户已确认本计划及两项修正；当前无产品测试通过声明。
