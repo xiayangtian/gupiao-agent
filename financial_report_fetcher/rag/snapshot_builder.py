@@ -52,8 +52,25 @@ def _summary(rows):
     return hashlib.sha256(canonical(sorted(rows.items()))).hexdigest()
 
 
+def verify_collection(collection, *, dimension: int | None, count: int, digest: str, batch_size: int) -> None:
+    """Verify persisted snapshot contents against the published descriptor."""
+    if collection.count() != count:
+        raise SnapshotWriteError('snapshot record count mismatch')
+    if count and dimension is None:
+        raise SnapshotWriteError('snapshot dimension missing')
+    actual = {}
+    for page in _pages(collection, batch_size):
+        for ident, text, meta, vec in page:
+            row = _row(ident, text, meta, vec, dimension)
+            if ident in actual:
+                raise SnapshotWriteError('duplicate snapshot record id')
+            actual[ident] = row[4]
+    if len(actual) != count or _summary(actual) != digest:
+        raise SnapshotWriteError('snapshot verification failed')
+
+
 def build_candidate(active, candidate, replacement: PreparedReplacement, *, limits: SnapshotLimits,
-                    storage_path: str) -> CandidateResult:
+                    storage_path: str, remove_ids: frozenset[str] | None = None) -> CandidateResult:
     """Build a separate empty candidate and verify all its records by reading them back.
 
     Caller must register ownership before candidate creation and serialize writers.
@@ -75,7 +92,8 @@ def build_candidate(active, candidate, replacement: PreparedReplacement, *, limi
             raise SnapshotWriteError('snapshot copy deadline exceeded')
 
     def keep(meta):
-        return not (meta.get('report_id') == replacement.report_id and
+        targets = remove_ids if remove_ids is not None else {replacement.report_id}
+        return not (meta.get('report_id') in targets and
                     (replacement.source is None or meta.get('source') == replacement.source))
 
     def remember(row):

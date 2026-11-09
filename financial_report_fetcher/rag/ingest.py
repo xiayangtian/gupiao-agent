@@ -8,11 +8,11 @@
 内容未变化时跳过，实现增量摄取。
 """
 
+import copy
 import hashlib
 import json
 import logging
 import os
-import tempfile
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -51,7 +51,9 @@ class IngestionService:
     def _locked(method: Callable) -> Callable:
         """串行化 manifest/摄取写路径：多任务并发分析时避免 manifest 竞态"""
         def wrapper(self, *args, **kwargs):
-            with self._lock:
+            with self._lock, self.store.write_transaction():
+                # Multiple service instances must base each write on the latest commit.
+                self._manifest = self.store.read_manifest()
                 return method(self, *args, **kwargs)
         return wrapper
 
@@ -77,84 +79,8 @@ class IngestionService:
         self.auto_ingest = auto_ingest
         # 可重入锁：auto_ingest_report → ingest_pdf → ingest_file 嵌套调用安全
         self._lock = threading.RLock()
-        self._manifest = self._load_manifest()
-        self._migrate_identity_version()
-
-    # ── manifest ──────────────────────────────────────────────
-
-    def _load_manifest(self) -> Dict[str, Any]:
-        try:
-            with open(self.manifest_path, encoding="utf-8") as f:
-                data = json.load(f)
-        except FileNotFoundError:
-            return {}
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                f"RAG manifest JSON 损坏：{self.manifest_path}: {exc}"
-            ) from exc
-        except OSError as exc:
-            raise RuntimeError(
-                f"无法读取 RAG manifest：{self.manifest_path}: {exc}"
-            ) from exc
-        if not isinstance(data, dict):
-            raise RuntimeError(f"RAG manifest 必须是 JSON 对象：{self.manifest_path}")
-        return data
-
-    def _save_manifest(self) -> None:
-        target_path = os.path.abspath(self.manifest_path)
-        manifest_dir = os.path.dirname(target_path)
-        os.makedirs(manifest_dir, exist_ok=True)
-        temp_path: Optional[str] = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=manifest_dir,
-                prefix=f".{os.path.basename(target_path)}.",
-                suffix=".tmp",
-                delete=False,
-            ) as temp_file:
-                temp_path = temp_file.name
-                json.dump(self._manifest, temp_file, ensure_ascii=False, indent=2)
-                temp_file.flush()
-                os.fsync(temp_file.fileno())
-            os.replace(temp_path, target_path)
-            temp_path = None
-            # POSIX 可对目录 fsync，确保 rename 的目录项落盘；Windows 不允许
-            # os.open() 打开目录，会抛 PermissionError。文件本身已在替换前 fsync。
-            if os.name != "nt":
-                directory_fd = os.open(manifest_dir, os.O_RDONLY)
-                try:
-                    os.fsync(directory_fd)
-                finally:
-                    os.close(directory_fd)
-        finally:
-            if temp_path is not None:
-                try:
-                    os.unlink(temp_path)
-                except FileNotFoundError:
-                    pass
-
-    def _migrate_identity_version(self) -> None:
-        """失效版本 1 季报身份，避免旧 Q1/Q3 索引归属错误。"""
-        if self._manifest.get("__identity_version__") == RAG_IDENTITY_VERSION:
-            return
-
-        quarterly_ids = [
-            report_id for report_id in self.store.list_report_ids()
-            if report_id.endswith(":quarterly")
-        ]
-        removed_chunks = self.store.delete_reports(quarterly_ids)
-        for report_id in list(self._manifest):
-            if report_id.startswith("__"):
-                continue
-            if report_id.endswith(":quarterly"):
-                self._manifest.pop(report_id)
-        self._manifest["__identity_version__"] = RAG_IDENTITY_VERSION
-        self._manifest["__migration_warnings__"] = [_IDENTITY_MIGRATION_WARNING]
-        self._save_manifest()
-        if quarterly_ids:
-            logger.warning("已移除 %d 个失效季度索引 chunk", removed_chunks)
+        # Snapshot manifest is the only committed authority; never migrate/delete on startup.
+        self._manifest = self.store.read_manifest()
 
     # ── 摄取 ──────────────────────────────────────────────────
 
@@ -184,7 +110,6 @@ class IngestionService:
                 logger.exception("摄取失败：%s", pdf_path)
                 result.errors.append(f"{name}: {exc}")
 
-        self._save_manifest()
         result.total_chunks = self.store.count_chunks()
         return result
 
@@ -204,22 +129,29 @@ class IngestionService:
         if not force and prev.get("pdf_hash") == pdf_hash and prev.get("analysis_hash") == analysis_hash:
             return False  # 内容未变化，跳过
 
-        # 删除旧 chunk 后全量重建（保证删除的章节不残留）
-        self.store.delete_report(report_id)
+        # Prepare all content before touching the committed generation.
         chunks = chunk_pdf(pdf_path, report_id, self.chunk_size, self.chunk_overlap)
+        if not chunks or any(chunk.source != 'pdf' for chunk in chunks):
+            raise ValueError('PDF 未产生有效分块')
         if analysis_path is not None:
-            chunks += chunk_analysis_json(analysis_path, report_id, self.chunk_size, self.chunk_overlap)
-        self.store.upsert(chunks)
-
+            analysis_chunks = chunk_analysis_json(analysis_path, report_id, self.chunk_size, self.chunk_overlap)
+            if not analysis_chunks or any(chunk.source != 'analysis' for chunk in analysis_chunks):
+                raise ValueError('分析报告未产生有效分块')
+            chunks += analysis_chunks
+        prepared = self.store.prepare_replacement(chunks, report_id=report_id, source=None)
+        new_manifest = copy.deepcopy(self._manifest)
+        new_manifest['__identity_version__'] = RAG_IDENTITY_VERSION
         pdf_chunks = sum(1 for c in chunks if c.source == "pdf")
         analysis_chunks = sum(1 for c in chunks if c.source == "analysis")
-        self._manifest[report_id] = {
+        new_manifest[report_id] = {
             "pdf_hash": pdf_hash,
             "analysis_hash": analysis_hash,
             "pdf_chunks": pdf_chunks,
             "analysis_chunks": analysis_chunks,
             "updated_at": datetime.now().isoformat(timespec="seconds"),
         }
+        self.store.replace(prepared, manifest=new_manifest)
+        self._manifest = new_manifest
         logger.info("摄取完成：%s（%d chunks）", report_id, len(chunks))
         return True
 
@@ -233,8 +165,7 @@ class IngestionService:
         if rid is None:
             raise ValueError(f"无法解析报告身份：{pdf_path}")
         self.ingest_one(pdf_path, rid, force=force)
-        # 单文件入口需立即落盘，否则进程重启后 hash 记录丢失、增量跳过失效
-        self._save_manifest()
+        # ingest_one atomically publishes vectors and manifest.
 
     @_locked
     def ingest_file(self, report_id: str, source: str, file_path: Optional[str] = None) -> None:
@@ -254,10 +185,10 @@ class IngestionService:
         else:
             raise ValueError(f"未知来源：{source}")
 
-        self.store.delete_file(report_id, source)          # 重建前清旧
-        self.store.upsert(chunks)
-
-        info = self._manifest.setdefault(report_id, {
+        prepared = self.store.prepare_replacement(chunks, report_id=report_id, source=source)
+        new_manifest = copy.deepcopy(self._manifest)
+        new_manifest['__identity_version__'] = RAG_IDENTITY_VERSION
+        info = new_manifest.setdefault(report_id, {
             "pdf_hash": None, "analysis_hash": None,
             "pdf_chunks": 0, "analysis_chunks": 0,
             "updated_at": "",
@@ -273,19 +204,23 @@ class IngestionService:
         else:
             info["analysis_hash"], info["analysis_chunks"] = fhash, len(chunks)
         info["updated_at"] = datetime.now().isoformat(timespec="seconds")
-        self._save_manifest()
+        self.store.replace(prepared, manifest=new_manifest)
+        self._manifest = new_manifest
 
     @_locked
     def delete_file_index(self, report_id: str, source: str) -> None:
         """删除单文件索引，恢复未添加状态"""
-        self.store.delete_file(report_id, source)
-        info = self._manifest.get(report_id)
+        if source not in ('pdf', 'analysis'):
+            raise ValueError('未知来源')
+        new_manifest = copy.deepcopy(self._manifest)
+        info = new_manifest.get(report_id)
         if info:
             if source == "pdf":
                 info["pdf_hash"], info["pdf_chunks"] = None, 0
             else:
                 info["analysis_hash"], info["analysis_chunks"] = None, 0
-            self._save_manifest()
+        self.store.remove([report_id], source=source, manifest=new_manifest)
+        self._manifest = new_manifest
 
     def _find_pdf(self, report_id: str) -> Optional[str]:
         if not os.path.isdir(self.reports_dir):

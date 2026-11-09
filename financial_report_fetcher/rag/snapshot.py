@@ -79,6 +79,7 @@ class _Owner:
         self.pid = os.getpid()
         self.refs = 1
         self.mutex = threading.RLock()
+        self.writer = threading.RLock()
         self.leases = {}
         self.poisoned = False
 
@@ -134,6 +135,13 @@ class SnapshotCoordinator:
             raise
         except (OSError, UnicodeError, ValueError, TypeError) as exc:
             raise SnapshotUnavailableError('cannot read snapshot descriptor') from exc
+
+    @contextlib.contextmanager
+    def write(self):
+        self._ensure_open()
+        with self._owner.writer:
+            self._ensure_open()
+            yield
 
     @contextlib.contextmanager
     def read(self):

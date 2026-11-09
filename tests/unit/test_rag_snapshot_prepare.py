@@ -5,7 +5,7 @@ import pytest
 
 from financial_report_fetcher.rag.chunking import Chunk
 from financial_report_fetcher.rag.snapshot_models import SnapshotWriteError
-from financial_report_fetcher.rag.store import prepare_snapshot_replacement
+from financial_report_fetcher.rag.store import prepare_snapshot_replacement, verify_prepared_replacement
 
 RID = '600900:2025-12-31:annual'
 
@@ -53,6 +53,15 @@ def test_invalid_chunks_rejected_before_embedding(items, source):
         prepare_snapshot_replacement(items, report_id=RID, source=source,
                                      embedder=embedder, embedding_model='synthetic')
     assert embedder.calls == 0
+
+
+def test_forged_replacement_cannot_claim_other_report():
+    from dataclasses import replace
+    prepared = prepare_snapshot_replacement([chunk()], report_id=RID, source='pdf',
+                                            embedder=Embedder(), embedding_model='synthetic')
+    forged = replace(prepared, report_id='600519:2025-12-31:annual')
+    with pytest.raises(SnapshotWriteError):
+        verify_prepared_replacement(forged)
 
 
 def test_identity_overrides_in_metadata_are_rejected_before_embedding():

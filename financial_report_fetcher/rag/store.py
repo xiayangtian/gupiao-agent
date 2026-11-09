@@ -4,11 +4,18 @@
 Embedding 通过构造注入的 embedder 计算（生产 LocalEmbedder，测试 FakeEmbedder）。
 """
 
+import contextlib
+import datetime
 import hashlib
+import json
 import logging
+import os
+import uuid
+from pathlib import Path
 import math
 import numbers
 import struct
+import tempfile
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, Optional
@@ -16,7 +23,8 @@ from typing import Any, Dict, List, Mapping, Optional
 import chromadb
 
 from .chunking import Chunk
-from .snapshot_models import SnapshotWriteError, canonical
+from .snapshot import SnapshotCoordinator, _unique_object
+from .snapshot_models import SnapshotDescriptor, SnapshotLimits, SnapshotUnavailableError, SnapshotWriteError, canonical
 
 logger = logging.getLogger(__name__)
 
@@ -120,32 +128,304 @@ def prepare_snapshot_replacement(chunks: List[Chunk], *, report_id: str,
     return PreparedReplacement(report_id, source, tuple(records), embedding_model, dimension, digest)
 
 
+def verify_prepared_replacement(prepared: PreparedReplacement) -> None:
+    """Revalidate immutable data and digest at the mutation boundary."""
+    if (not isinstance(prepared, PreparedReplacement) or not prepared.records or
+            not isinstance(prepared.report_id, str) or not prepared.report_id or
+            prepared.source not in (None, 'pdf', 'analysis') or
+            not isinstance(prepared.embedding_model, str) or not prepared.embedding_model or
+            type(prepared.embedding_dimension) is not int or prepared.embedding_dimension <= 0):
+        raise SnapshotWriteError('invalid prepared replacement')
+    rows = []
+    seen = set()
+    try:
+        for record in prepared.records:
+            meta = dict(record.metadata)
+            if (not isinstance(record, PreparedRecord) or not isinstance(record.id, str) or
+                    not record.id or record.id in seen or not isinstance(record.text, str) or
+                    not record.text.strip() or meta.get('report_id') != prepared.report_id or
+                    meta.get('source') not in ('pdf', 'analysis') or
+                    (prepared.source is not None and meta.get('source') != prepared.source) or
+                    len(record.embedding) != prepared.embedding_dimension or
+                    any(isinstance(v, bool) or not isinstance(v, numbers.Real) or not math.isfinite(v)
+                        for v in record.embedding)):
+                raise ValueError('invalid prepared record')
+            seen.add(record.id)
+            rows.append({'id': record.id, 'text': record.text, 'metadata': meta, 'embedding': record.embedding})
+        digest = hashlib.sha256(canonical(sorted(rows, key=lambda row: row['id']))).hexdigest()
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise SnapshotWriteError('invalid prepared replacement') from exc
+    if digest != prepared.input_digest:
+        raise SnapshotWriteError('prepared replacement checksum mismatch')
+
+
 class RagStore:
-    def __init__(self, path: str, embedder, collection_name: str = "annual_reports") -> None:
-        self._client = chromadb.PersistentClient(path=path)
-        self._collection = self._client.get_or_create_collection(collection_name)
+    def __init__(self, path: str, embedder, collection_name: str = "annual_reports", *,
+                 limits: SnapshotLimits | None = None) -> None:
+        self._path = Path(os.path.realpath(path))
+        self._root = self._path / '.snapshots-v2'
+        self._limits = limits or SnapshotLimits()
         self._embedder = embedder
+        self._coordinator = None
+        self._client = None
+        self._closed = False
+        # Opening an uninitialised/legacy store must not create files or open Chroma.
+        if self._root.is_symlink():
+            raise SnapshotUnavailableError('invalid snapshot directory')
+        if self._root.exists():
+            self._open_snapshot()
+
+    def _open_snapshot(self) -> None:
+        if self._root.is_symlink() or (self._root / 'chroma').is_symlink():
+            raise SnapshotUnavailableError('invalid snapshot directory')
+        coordinator = SnapshotCoordinator(str(self._root), limits=self._limits)
+        try:
+            with coordinator.read() as active:
+                chroma_path = self._root / 'chroma'
+                if not chroma_path.is_dir():
+                    raise SnapshotUnavailableError('snapshot collection unavailable')
+                client = chromadb.PersistentClient(path=str(chroma_path))
+                # Never create a missing published collection during recovery.
+                collection = client.get_collection(active.collection)
+                from .snapshot_builder import verify_collection
+                verify_collection(collection, dimension=active.embedding_dimension,
+                                  count=active.record_count, digest=active.records_sha256,
+                                  batch_size=self._limits.batch_size)
+            self._client = client
+            self._coordinator = coordinator
+        except Exception as exc:
+            coordinator.close()
+            if isinstance(exc, SnapshotUnavailableError):
+                raise
+            raise SnapshotUnavailableError('snapshot cannot be opened') from exc
+
+    @contextlib.contextmanager
+    def _read_collection(self):
+        if self._closed or self._coordinator is None or self._client is None:
+            raise SnapshotUnavailableError('snapshot not initialized')
+        with self._coordinator.read() as descriptor:
+            try:
+                collection = self._client.get_collection(descriptor.collection)
+            except Exception as exc:
+                raise SnapshotUnavailableError('snapshot collection unavailable') from exc
+            yield descriptor, collection
+
+    def initialize_snapshot(self, *, confirm_offline: bool, embedding_model: str) -> None:
+        if self._closed or not confirm_offline or not isinstance(embedding_model, str) or not embedding_model.strip():
+            raise SnapshotUnavailableError('offline snapshot initialization required')
+        if self._root.exists() or self._root.is_symlink():
+            raise SnapshotUnavailableError('snapshot already exists')
+        # Legacy import requires a separate isolation path; never open it here.
+        if (self._path / 'chroma.sqlite3').exists() or (self._path / 'manifest.json').exists():
+            raise SnapshotUnavailableError('legacy import not available')
+        self._root.mkdir(parents=True, exist_ok=False)
+        coordinator = SnapshotCoordinator(str(self._root), limits=self._limits)
+        try:
+            client = chromadb.PersistentClient(path=str(self._root / 'chroma'))
+            generation = uuid.uuid4().hex
+            collection = 'gpv2_' + generation
+            self._write_owned(generation, 'allocated', None)
+            client.create_collection(collection)
+            descriptor = SnapshotDescriptor(
+                generation=generation, parent_generation=None, collection=collection,
+                created_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                manifest={}, embedding_model=embedding_model, embedding_dimension=None,
+                record_count=0, records_sha256=hashlib.sha256(canonical([])).hexdigest(),
+            )
+            self._write_owned(generation, 'validated', descriptor)
+            coordinator.publish(descriptor)
+            self._coordinator, self._client = coordinator, client
+        except Exception:
+            coordinator.close()
+            raise
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        if self._coordinator is not None:
+            self._coordinator.close()
+        self._closed = True
+
+    def read_manifest(self) -> dict:
+        with self._read_collection() as (descriptor, _):
+            return descriptor.manifest
+
+    @contextlib.contextmanager
+    def write_transaction(self):
+        if self._coordinator is None:
+            raise SnapshotUnavailableError('snapshot not initialized')
+        with self._coordinator.write():
+            yield
+
+    def _write_owned(self, generation: str, state: str, descriptor: SnapshotDescriptor | None) -> None:
+        owned = self._root / 'owned'
+        if owned.is_symlink():
+            raise SnapshotWriteError('invalid snapshot ownership directory')
+        owned.mkdir(exist_ok=True)
+        path = owned / (generation + '.json')
+        if path.is_symlink():
+            raise SnapshotWriteError('invalid snapshot ownership record')
+        content = {'generation': generation, 'collection': 'gpv2_' + generation,
+                   'state': state, 'descriptor': descriptor.payload() if descriptor else None}
+        tmp = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=owned, prefix='.owned-', delete=False) as f:
+                tmp = f.name
+                f.write(canonical(content))
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+            tmp = None
+            if os.name == 'posix':
+                fd = os.open(owned, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except FileNotFoundError:
+                    pass
+
+    def collect_garbage(self) -> None:
+        """Delete only verifiably owned, inactive and unleased generations."""
+        if self._coordinator is None or self._client is None:
+            raise SnapshotUnavailableError('snapshot not initialized')
+        with self._coordinator.write(), self._coordinator._owner.mutex:
+            active = self._coordinator._load()
+            owned = self._root / 'owned'
+            if owned.is_symlink() or not owned.is_dir():
+                raise SnapshotWriteError('invalid ownership directory')
+            records = {}
+            for path in owned.iterdir():
+                if path.name.startswith('.owned-'):
+                    continue
+                if path.is_symlink() or not path.is_file() or not path.name.endswith('.json'):
+                    raise SnapshotWriteError('invalid ownership record')
+                generation = path.name[:-5]
+                try:
+                    with path.open(encoding='utf-8') as f:
+                        item = json.load(f, object_pairs_hook=_unique_object,
+                                         parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+                    if (not isinstance(item, dict) or set(item) != {'generation', 'collection', 'state', 'descriptor'}
+                            or item['generation'] != generation or len(generation) != 32
+                            or any(c not in '0123456789abcdef' for c in generation)
+                            or item['collection'] != 'gpv2_' + generation
+                            or item['state'] not in {'allocated', 'validated'}):
+                        raise ValueError('invalid ownership')
+                    if item['state'] == 'validated':
+                        desc = SnapshotDescriptor.parse(item['descriptor'])
+                        if desc.generation != generation:
+                            raise ValueError('ownership mismatch')
+                    elif item['descriptor'] is not None:
+                        raise ValueError('invalid allocation')
+                except (OSError, ValueError, TypeError, SnapshotUnavailableError) as exc:
+                    raise SnapshotWriteError('invalid ownership record') from exc
+                records[generation] = (path, item)
+            required = [active.generation] + ([active.parent_generation] if active.parent_generation else [])
+            if any(g not in records or records[g][1]['state'] != 'validated' for g in required):
+                raise SnapshotWriteError('snapshot ownership cannot be confirmed')
+            if records[active.generation][1]['descriptor'] != active.payload():
+                raise SnapshotWriteError('active ownership mismatch')
+            protected = set(required) | set(self._coordinator._owner.leases)
+            present = {collection.name for collection in self._client.list_collections()}
+            for generation, (path, record) in records.items():
+                if generation in protected:
+                    continue
+                if record['collection'] in present:
+                    self._client.delete_collection(record['collection'])
+                path.unlink()
+            if os.name == 'posix':
+                fd = os.open(owned, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+
+    def prepare_replacement(self, chunks: list[Chunk], *, report_id: str,
+                            source: str | None) -> PreparedReplacement:
+        with self._read_collection() as (descriptor, _):
+            return prepare_snapshot_replacement(chunks, report_id=report_id, source=source,
+                                                embedder=self._embedder,
+                                                embedding_model=descriptor.embedding_model,
+                                                expected_dimension=descriptor.embedding_dimension)
+
+    def replace(self, prepared: PreparedReplacement, *, manifest: dict) -> None:
+        from .snapshot_builder import build_candidate
+        if not isinstance(manifest, dict):
+            raise SnapshotWriteError('invalid replacement')
+        verify_prepared_replacement(prepared)
+        if self._coordinator is None:
+            raise SnapshotUnavailableError('snapshot not initialized')
+        with self._coordinator.write():
+            self.collect_garbage()
+            with self._read_collection() as (current, old):
+                if prepared.embedding_model != current.embedding_model or (current.embedding_dimension is not None and prepared.embedding_dimension != current.embedding_dimension):
+                    raise SnapshotWriteError('embedding configuration mismatch')
+                generation = uuid.uuid4().hex
+                collection_name = 'gpv2_' + generation
+                self._write_owned(generation, 'allocated', None)
+                candidate = self._client.create_collection(collection_name)
+                result = build_candidate(old, candidate, prepared, limits=self._limits, storage_path=str(self._root))
+                descriptor = SnapshotDescriptor(
+                    generation=generation, parent_generation=current.generation, collection=collection_name,
+                    created_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    manifest=manifest, embedding_model=current.embedding_model,
+                    embedding_dimension=prepared.embedding_dimension, record_count=result.count,
+                    records_sha256=result.records_sha256,
+                )
+                self._write_owned(generation, 'validated', descriptor)
+                self._coordinator.publish(descriptor)
+            try:
+                self.collect_garbage()
+            except Exception:
+                # The new version is already committed; maintenance failure is not rollback.
+                logger.warning('snapshot published; garbage collection deferred')
+
+    def remove(self, report_ids: list[str], *, source: str | None, manifest: dict) -> None:
+        from .snapshot_builder import build_candidate
+        if (not isinstance(report_ids, list) or not report_ids or
+                any(not isinstance(item, str) or not item for item in report_ids) or
+                source not in (None, 'pdf', 'analysis') or not isinstance(manifest, dict)):
+            raise SnapshotWriteError('invalid removal request')
+        if self._coordinator is None:
+            raise SnapshotUnavailableError('snapshot not initialized')
+        with self._coordinator.write():
+            self.collect_garbage()
+            with self._read_collection() as (current, old):
+                generation = uuid.uuid4().hex
+                collection_name = 'gpv2_' + generation
+                self._write_owned(generation, 'allocated', None)
+                candidate = self._client.create_collection(collection_name)
+                removal = PreparedReplacement(report_ids[0], source, (), current.embedding_model,
+                                              current.embedding_dimension or 0, '')
+                result = build_candidate(old, candidate, removal, limits=self._limits,
+                                         storage_path=str(self._root), remove_ids=frozenset(report_ids))
+                descriptor = SnapshotDescriptor(
+                    generation=generation, parent_generation=current.generation, collection=collection_name,
+                    created_at=datetime.datetime.now(datetime.timezone.utc).isoformat(), manifest=manifest,
+                    embedding_model=current.embedding_model,
+                    embedding_dimension=current.embedding_dimension,
+                    record_count=result.count, records_sha256=result.records_sha256,
+                )
+                self._write_owned(generation, 'validated', descriptor)
+                self._coordinator.publish(descriptor)
+            try:
+                self.collect_garbage()
+            except Exception:
+                logger.warning('snapshot published; garbage collection deferred')
 
     def upsert(self, chunks: List[Chunk]) -> int:
-        if not chunks:
-            return 0
-        self._collection.upsert(
-            ids=[c.id for c in chunks],
-            documents=[c.text for c in chunks],
-            metadatas=[_clean_meta(c) for c in chunks],
-            embeddings=self._embedder.embed([c.text for c in chunks]),
-        )
-        return len(chunks)
+        raise SnapshotWriteError('direct snapshot mutation is forbidden')
 
     def query(self, text: str, top_k: int = 8, where: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         if top_k <= 0:
             return []
         emb = self._embedder.embed([text])[0]
-        res = self._collection.query(
-            query_embeddings=[emb],
-            n_results=top_k,
-            where=where,
-        )
+        with self._read_collection() as (_, collection):
+            res = collection.query(query_embeddings=[emb], n_results=top_k, where=where)
         out: List[Dict[str, Any]] = []
         ids = res.get("ids", [[]])[0]
         docs = res.get("documents", [[]])[0]
@@ -162,46 +442,37 @@ class RagStore:
         return out
 
     def delete_report(self, report_id: str) -> None:
-        self._collection.delete(where={"report_id": report_id})
+        raise SnapshotWriteError('direct snapshot mutation is forbidden')
 
     def delete_reports(self, report_ids: List[str]) -> int:
         """删除多个报告的全部 chunk，返回实际删除的 chunk 数。"""
-        unique_ids = list(dict.fromkeys(report_ids))
-        if not unique_ids:
-            return 0
-        res = self._collection.get(
-            where={"report_id": {"$in": unique_ids}},
-            include=["metadatas"],
-        )
-        chunk_ids = res.get("ids", [])
-        if chunk_ids:
-            self._collection.delete(ids=chunk_ids)
-        return len(chunk_ids)
+        raise SnapshotWriteError('direct snapshot mutation is forbidden')
 
     def delete_file(self, report_id: str, source: str) -> None:
         """删除单文件（report_id + source）的全部 chunk"""
-        # chromadb 1.5.9 delete 的 where 顶层只允许一个操作符，多字段需用 $and
-        self._collection.delete(where={"$and": [{"report_id": report_id}, {"source": source}]})
+        raise SnapshotWriteError('direct snapshot mutation is forbidden')
 
     def count_chunks(self, report_id: Optional[str] = None) -> int:
-        if report_id is None:
-            return self._collection.count()
-        # chromadb 1.5.9 的 count() 不支持 where 参数，改用 get(where=...) 统计
-        res = self._collection.get(where={"report_id": report_id}, include=["metadatas"])
-        return len(res.get("ids", []))
+        with self._read_collection() as (_, collection):
+            if report_id is None:
+                return collection.count()
+            res = collection.get(where={"report_id": report_id}, include=["metadatas"])
+            return len(res.get("ids", []))
 
     def count_source_chunks(self, report_id: str, source: str) -> int:
         """返回指定报告、指定来源的 chunk 数，不改变既有总量统计 API。"""
-        res = self._collection.get(
-            where={"$and": [{"report_id": report_id}, {"source": source}]},
-            include=["metadatas"],
-        )
-        return len(res.get("ids", []))
+        with self._read_collection() as (_, collection):
+            res = collection.get(
+                where={"$and": [{"report_id": report_id}, {"source": source}]},
+                include=["metadatas"],
+            )
+            return len(res.get("ids", []))
 
     def list_report_ids(self) -> List[str]:
-        res = self._collection.get(include=["metadatas"])
-        seen: Dict[str, None] = {}
-        for m in res.get("metadatas", []) or []:
-            if m and m.get("report_id"):
-                seen[m["report_id"]] = None
-        return sorted(seen)
+        with self._read_collection() as (_, collection):
+            res = collection.get(include=["metadatas"])
+            seen: Dict[str, None] = {}
+            for m in res.get("metadatas", []) or []:
+                if m and m.get("report_id"):
+                    seen[m["report_id"]] = None
+            return sorted(seen)
