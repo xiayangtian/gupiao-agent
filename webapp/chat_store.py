@@ -138,7 +138,8 @@ class ChatStore:
                     self._read_only = True
                 result["sessions"].append(normalized)
                 seen.add(session["id"])
-            except (TypeError, ValueError, KeyError):
+            except Exception:
+                # A damaged historical record must not hide other sessions.
                 self._read_only = True
         for key in ("supplements", "research_runs"):
             values = data.get(key, {})
