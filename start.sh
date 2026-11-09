@@ -25,7 +25,13 @@ esac
 # ── 可配置项（可用环境变量覆盖）────────────────────────────────
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
-PYTHON="${PYTHON:-python3}"
+if [[ -z "${PYTHON:-}" ]]; then
+  if [[ -x "$SCRIPT_DIR/.venv/bin/python" ]]; then
+    PYTHON="$SCRIPT_DIR/.venv/bin/python"
+  else
+    PYTHON="python3"
+  fi
+fi
 PID_FILE="logs/app.pid"
 LOG_FILE="logs/uvicorn.log"
 HEALTH_URL="http://${HOST}:${PORT}/api/health"

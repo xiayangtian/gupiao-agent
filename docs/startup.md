@@ -96,7 +96,7 @@ PowerShell 中以上变量只在当前终端会话有效。通常直接维护本
 
 ### Linux / macOS
 
-推荐使用仓库自带的启停脚本。端口可通过 `PORT` 环境变量覆盖。
+推荐使用仓库自带的启停脚本。`start.sh` 默认优先使用项目目录下的 `.venv/bin/python`，没有时回退 `python3`；显式设置 `PYTHON` 时优先使用该值。端口可通过 `PORT` 环境变量覆盖。
 
 ```bash
 ./start.sh                       # 后台启动，日志写入 logs/uvicorn.log

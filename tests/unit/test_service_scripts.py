@@ -18,6 +18,13 @@ def test_start_script_leaves_ai_configuration_to_application() -> None:
     assert 'export AI_API_KEY="$CFG_AI_KEY"' not in script
 
 
+def test_start_script_prefers_project_venv_and_respects_override() -> None:
+    script = START_SCRIPT.read_text(encoding="utf-8")
+    assert 'if [[ -z "${PYTHON:-}" ]]' in script
+    assert '"$SCRIPT_DIR/.venv/bin/python"' in script
+    assert 'PYTHON="python3"' in script
+
+
 def test_windows_service_script_has_safe_lifecycle_commands() -> None:
     """Windows 控制脚本覆盖完整生命周期，并在停止前校验进程命令行。"""
     script = WINDOWS_SCRIPT.read_text(encoding="utf-8")
