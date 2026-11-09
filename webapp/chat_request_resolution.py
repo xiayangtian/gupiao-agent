@@ -8,10 +8,11 @@ from typing import Any, Literal, Mapping
 
 from webapp.chat_followups import PreviousTurnContext, is_context_only_followup
 from webapp.chat_intent import ChatIntentAnalysis
+from webapp.chat_intent_analyzer import _clear_broad_market_fallback
 from webapp.chat_policy import QuestionRoute, QuestionRouter
 from webapp.chat_scope import ScopeRequest
 from webapp.chat_time import (
-    MarketWindow, has_market_period_expression, is_fuzzy_market_horizon,
+    MarketWindow, has_ambiguous_financial_period, has_market_period_expression, is_fuzzy_market_horizon,
     is_orphan_market_horizon, market_window_error, resolve_financial_period, resolve_market_window,
 )
 
@@ -127,12 +128,31 @@ def _route_for_pending(intent: str) -> QuestionRoute | None:
     return routes.get(intent)
 
 
+def _pending_short_financial_year(question: str, pending: Mapping[str, Any], now: datetime) -> str | None:
+    if (pending.get("missing_field") != "window" or pending.get("intent") != "financial_trend"
+            or pending.get("_unique_company_verified") is not True):
+        return None
+    match = re.fullmatch(r"\s*([0-9]{2})\s*(?:年(?:度)?)?\s*[。？?]?\s*", question)
+    if not match:
+        return None
+    from zoneinfo import ZoneInfo
+    current = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now
+    year = current.astimezone(ZoneInfo("Asia/Shanghai")).year
+    candidates = [value for value in range(year - 19, year + 1) if value % 100 == int(match.group(1))]
+    return f"{candidates[0]}年" if len(candidates) == 1 else None
+
+
 def _pending_reply_matches(question: str, route: QuestionRoute, pending: Mapping[str, Any], now: datetime) -> bool:
     missing = pending.get("missing_field")
     if missing == "window":
         if route.intent not in {"clarification", str(pending.get("intent") or "")}:
             return False
-        return resolve_market_window(question, now) is not None or resolve_financial_period(question) is not None
+        if pending.get("intent") in {"report_fact", "financial_trend"}:
+            period_only = re.fullmatch(
+                r"\s*(?:(?P<repeat_year>(?:19|20)\d{2})\s*年(?:\s*[、,，和及与]\s*(?P=repeat_year)\s*年)+|(?:19|20)\d{2}\s*年(?:度|报|年报|财报)?(?:\s*(?:第\s*)?[一二三四1234]\s*季度|上半年|下半年|半年度|半年报|中报)?|\d{4}-\d{1,2}-\d{1,2}\s*(?:至|到|~|～|—|-)\s*\d{4}-\d{1,2}-\d{1,2}|(?:近|最近|过去)[一二两三四五六七八九十\d]+年|(?:19|20)\d{2}\s*年?\s*(?:至|到|~|～|—|-)\s*(?:19|20)\d{2}\s*年)\s*[。？?]?\s*", question,
+            )
+            return bool((period_only and resolve_financial_period(question)) or _pending_short_financial_year(question, pending, now))
+        return resolve_market_window(question, now) is not None
     if missing == "subject":
         return route.intent in {
             "general_knowledge", "clarification", "market_quote", "market_trend",
@@ -319,6 +339,10 @@ def resolve_chat_request(
         raise ValueError("analysis must be a validated ChatIntentAnalysis")
     text = question.strip()
     pending_fresh = isinstance(pending, Mapping) and _pending_is_fresh(pending, now)
+    if ((analysis.category == "financial_report" or (analysis.category == "unclear" and pending_fresh
+            and pending.get("missing_field") == "window" and pending.get("intent") in {"report_fact", "financial_trend"}))
+            and has_ambiguous_financial_period(text)):
+        return Clarification("请只指定一个财报期间，或使用明确的连续年份区间。", "kind", "clarification", text)
     previous_market_route = None if pending_fresh else _previous_market_route(previous_context)
     # Missing model identity must not turn an explicit asset/company into
     # broad-market authorization. A trusted pending/previous slot may still
@@ -336,14 +360,21 @@ def resolve_chat_request(
         )
     orphan_horizon = is_orphan_market_horizon(text)
     generic_market = _generic_market_question(text)
+    new_market_over_financial_pending = bool(
+        pending_fresh and pending.get("missing_field") == "window"
+        and pending.get("intent") in {"report_fact", "financial_trend"}
+        and analysis.category == "market_analysis"
+        and _clear_broad_market_fallback(text) is not None
+    )
+    market_default_pending = pending_fresh and not new_market_over_financial_pending
     implicit_market_attribution = _implicit_broad_market_attribution(text, analysis)
     default_market_subject = (
         analysis.category == "market_analysis"
         and not _has_explicit_market_subject(text, analysis)
-        and not pending_fresh and previous_market_route is None
+        and not market_default_pending and previous_market_route is None
     )
     default_a_share = (
-        not pending_fresh and previous_market_route is None
+        not market_default_pending and previous_market_route is None
         and (
             (orphan_horizon and analysis.category not in {"financial_report", "non_financial"})
             or (analysis.category == "unclear" and generic_market)
@@ -492,7 +523,7 @@ def resolve_chat_request(
             window_origin = "default"
         effective_question = f"分析{text}市场行情 {window.label if window else '今日'}"
     elif (
-        market_request and not pending_fresh and window is None
+        market_request and not market_default_pending and window is None
         and (not time_expression.strip() or time_expression.strip() == text)
         and not has_market_period_expression(time_text)
     ):
@@ -512,14 +543,15 @@ def resolve_chat_request(
         pending_route = _route_for_pending(str(pending.get("intent") or ""))
         if pending_route and _pending_reply_matches(text, route, pending, now):
             route = pending_route
-            effective_question = f"{str(pending.get('question') or '').strip()} {text}".strip()
+            short_year = _pending_short_financial_year(text, pending, now)
+            effective_question = f"{str(pending.get('question') or '').strip()} {short_year or text}".strip()
             consumed_version = str(pending.get("version") or "") or None
             if route.intent in {"report_fact", "financial_trend"}:
                 # A short period reply may be classified as unclear. Restore
                 # the fiscal slot from the matched request, not that category.
                 window = None
                 window_origin = "none"
-                financial_period = resolve_financial_period(text) or resolve_financial_period(effective_question)
+                financial_period = resolve_financial_period(short_year or text) or resolve_financial_period(effective_question)
             else:
                 frozen_window = _restore_window(pending.get("market_window"))
                 if frozen_window is not None:

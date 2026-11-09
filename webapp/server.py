@@ -89,7 +89,7 @@ from .chat_execution import (
 from .chat_intent import ChatIntentAnalysis
 from .chat_intent_analyzer import ChatIntentAnalysisError, ChatIntentAnalyzer
 from .chat_request_resolution import (
-    Clarification, ResolvedRequest, resolve_chat_request, serialize_market_window,
+    Clarification, ResolvedRequest, resolve_chat_request, serialize_market_window, _pending_is_fresh,
 )
 from .chat_runs import ChatEventChannel, ChatRunCancelled, ChatRunControl, ChatRunDeadlineExceeded, ChatRunRegistry
 from .source_adapters import SourceAccess
@@ -3578,8 +3578,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     original_question = body.question
     session = chat_store.get_or_create(body.session_id)
     sid = session["id"]
-    # The shared RagQA context-budget projection owns history truncation; preserve
-    # the original session records here so it can keep the most relevant recent turns.
+    # Preserve the existing context-budget projection and its full input history.
     history = session.get("messages", [])
     previous_context = build_previous_turn_context(history)
     if previous_context is not None:
@@ -3618,6 +3617,38 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     if run_control is not None:
         run_control.tighten_deadline(_chat_timeout_for_intent(intent_analysis))
         run_control.check_active()
+    if isinstance(pending, Mapping) and re.fullmatch(r"\s*[0-9]{2}\s*(?:年(?:度)?)?\s*[。？?]?\s*", original_question):
+        pending = dict(pending)
+        prior_question = str(pending.get("question") or "")
+        eligible = (pending.get("missing_field") == "window"
+                    and pending.get("intent") == "financial_trend"
+                    and _pending_is_fresh(pending, request_now))
+        local_only = external_sources_are_explicitly_disabled(prior_question)
+        try:
+            ready = stock_index.is_ready
+            if eligible and not ready and not local_only:
+                stock_index.start()
+                ready = await asyncio.to_thread(stock_index.wait_ready, timeout=5.0)
+            codes = set(re.findall(r"(?<!\d)\d{6}(?!\d)", prior_question))
+            code = pending.get("company_code")
+            names = stock_index.match_company_names(prior_question) if eligible and ready else []
+            pending["_unique_company_verified"] = bool(
+                isinstance(code, str) and re.fullmatch(r"[0-9]{6}", code)
+                and stock_index.is_valid_code(code) and len(names) <= 1
+                and (not names or names[0].get("code") == code)
+                and (codes == {code} or (not codes and len(names) == 1))
+            )
+        except Exception:
+            pending["_unique_company_verified"] = False
+        if not pending["_unique_company_verified"]:
+            chat_store.clear_pending(sid)
+            return _chat_preflight_response(sid, original_question, "请明确公司和财报期间。", started_at)
+    if intent_analysis.category == "non_financial" and isinstance(pending, Mapping) and pending.get("_unique_company_verified") is True:
+        candidate = ChatIntentAnalysis("unclear", "none", "", "", "none", "", True, "请明确问题")
+        inherited = resolve_chat_request(original_question, scope_request, pending, request_now,
+                                         analysis=candidate, previous_context=previous_context)
+        if isinstance(inherited, ResolvedRequest) and inherited.consumed_pending_version:
+            intent_analysis = candidate
     if intent_analysis.category == "non_financial":
         if isinstance(pending, Mapping):
             chat_store.clear_pending(sid)

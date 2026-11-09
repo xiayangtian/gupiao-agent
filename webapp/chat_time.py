@@ -273,6 +273,30 @@ def resolve_financial_period_range(expression: str, now: datetime | None = None)
     return None
 
 
+def has_ambiguous_financial_period(question: str) -> bool:
+    """Reject multiple discrete periods; retain the supported explicit ranges."""
+    text = question or ""
+    ranges = list(_DATE_RANGE_RE.finditer(text)) + list(_FINANCIAL_RANGE_RE.finditer(text))
+    if any(int(m.group("start")) > int(m.group("end")) for m in _FINANCIAL_RANGE_RE.finditer(text)):
+        return True
+    text = _DATE_RANGE_RE.sub("", text)
+    text = _FINANCIAL_RANGE_RE.sub("", text)
+    rolling = {(_chinese_count(m.group('count')) or m.group('count')) for m in _ROLLING_YEAR_RE.finditer(text)}
+    text = _ROLLING_YEAR_RE.sub('', text)
+    # Include years with an omitted unit in a list (2024、2025年).
+    text = re.sub(r'(?<!\d)((?:19|20)\d{2})(?=(?:\s*[、,，和及与]\s*(?:19|20)\d{2})+\s*年)', r'\1年', text)
+    years = set(re.findall(r"(?<!\d)((?:19|20)\d{2})\s*年", text))
+    quarters = set(re.findall(r"(?:第\s*)?([一二三四1234])\s*季度", text))
+    quarters = {dict(zip('一二三四', '1234')).get(q, q) for q in quarters}
+    halves = set(re.findall(r"上半年|下半年|半年度|半年报|中报", text))
+    halves = {'上半年' if half in {'半年度', '半年报', '中报'} else half for half in halves}
+    annual = re.search(r'(?<!\d)(?:19|20)\d{2}\s*年(?!\s*(?:(?:第\s*)?[一二三四1234]\s*季度|上半年|下半年|半年度|半年报|中报))', text)
+    return (len(ranges) > 1 or (bool(ranges) and bool(years or quarters or halves or rolling))
+            or len(years) > 1 or len(quarters) > 1 or len(halves) > 1
+            or len(rolling) > 1 or bool(rolling and (years or quarters or halves))
+            or bool(quarters and halves) or bool(annual and (quarters or halves)))
+
+
 def resolve_financial_period(question: str) -> str | None:
     """Return an explicit fiscal period expression; never invent a default period."""
     text = question or ""

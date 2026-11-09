@@ -103,6 +103,11 @@ class StockIndex:
                 return name
         return None
 
+    def match_company_names(self, text: str) -> List[Dict[str, str]]:
+        """Return all indexed names in text so conflicting subjects fail closed."""
+        return [{"code": code, "name": name} for code, name in (self._entries or [])
+                if name and name in text]
+
     def match_company_name(self, text: str) -> Optional[Dict[str, str]]:
         """从问题中确定唯一股票名称；仅用于服务端冻结行情 Scope。"""
         if self._entries is None:
