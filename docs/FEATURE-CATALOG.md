@@ -47,11 +47,12 @@
 | 核心代码 | `financial_report_fetcher/datasource.py`（报告元数据）、`downloader.py`（下载与落盘）、`report_identity.py`（报告身份）、`webapp/autocomplete.py`、`webapp/server.py`、`webapp/static/app.js`（报告列表排序） |
 | Web/API | 报告列表、PDF 预览及下载相关路由定义在 `webapp/server.py`；启动与配置见 [`docs/startup.md`](startup.md) |
 | 关键不变量 | 报告列表严格按真实报告期降序排列，类型只作标签、不参与优先级；`report_id` 采用 `ticker:真实报告期:report_type`；无法可靠识别报告期时拒绝猜测；下载必须原子落盘，不能以半成品替换有效 PDF |
-| 验证 | `tests/unit/test_downloader.py`、`test_models.py`、`test_server_api.py`、`test_analysis_workflow_js.py`、`tests/integration/test_download_flow.py` |
+| 验证 | `tests/unit/test_report_exact_match.py`、`test_datasource.py`、`test_downloader.py`、`test_models.py`、`test_server_api.py`、`test_analysis_workflow_js.py`、`tests/integration/test_download_flow.py` |
 | 设计与记录 | [财报分析前端界面](superpowers/specs/2026-08-03-财报分析前端界面-design.md)、[P0 可靠性修复](superpowers/specs/2026-08-30-P0可靠性修复设计.md) |
 
 **变更记录**
 
+- `f287771`：查询财报时只接受标题能唯一识别且落在目标范围的报告期与类型；单份报告不再选择最接近的其他期间。来源失败返回 503，智能问答补报明确提示来源不可用。兼容影响：模糊或包含多个不同年份的标题会被跳过；标题声明不等于已验证 PDF 可信身份。禁网聚焦回归 80 passed。
 - `23c745b`：修复行情/金融回答被“数值暂时无法核验”单独屏蔽的问题。市场路径的强制标记不再把纯 `unsupported_numeric_claim` 当成事实错误；候选回答保留、运行降为 `partial`，并附加待核对提示。若同范围、同指标、同期间已有已核验事实且数值确实冲突，仍硬拦截并优先返回已验证数据。市场概览失败但部分行情证据可用时继续生成有边界的分析，不再提前只输出数据摘要；没有有效候选时仍使用安全兜底。新增回归覆盖数值观察模式、明确冲突硬拦截、缺市场概览仍分析、无效行情草稿兜底。固定 sandbox verifier/registry 49 passed；聚焦 API+verifier 回归 51 passed。
 - `4524139`：为“为什么今天跌得这么狠”这类无显式行情词、且意图模型低置信误判为通用金融知识的宽市场归因问题，增加窄条件的确定性回退到 A 股大盘复盘路径，启用现有指数/市场概览/可用网页证据链；仍明确排除股票代码/已识别个股、财报指标、非 A 股资产，不扩大个股授权。新增 request-resolution 与 ASGI 测试；固定 sandbox 的 request-resolution、intent、registry 110 passed，受影响 API 聚焦集成与 resolver 57 passed。
 - `5347710`：修正复测发现的第二层降级：对无显式市场对象、但表达“今日显著涨跌原因”的问题，即使意图模型标成 `attribution/event`，仍优先保留 `market_recap`（指数/概览/可用网页来源），避免 web-only 工具不可用后退回空泛知识回答；显式宽市场归因继续保持既有 web-only 规则。固定 sandbox 110 passed、聚焦 API/resolver 57 passed。真实复测返回指数日线和有限分析（run=partial）；概览来源失败、网页来源部分取得，故仍未确认下跌原因。
