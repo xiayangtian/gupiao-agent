@@ -235,6 +235,9 @@ def _configure_scoped_rag_answer(env, citations=None, *, report_ids=None):
             f.write(b"%PDF-1.4 fake")
 
     class FakeRagStore:
+        def close(self):
+            pass
+
         def list_report_ids(self):
             return list(report_ids)
 
@@ -2053,6 +2056,7 @@ class TestRagApi:
                 return None
 
         monkeypatch.setattr(server, "rag_service", FakeSvc())
+        monkeypatch.setattr(server, "rag_store", MagicMock(snapshot_info=lambda: {"writable": True}))
         r = client.post("/api/rag/ingest")
         assert r.status_code == 200
         assert "task_id" in r.json()
@@ -2066,10 +2070,11 @@ class TestRagApi:
                     ingested=2,
                     skipped=1,
                     total_chunks=17,
-                    errors=["旧季报身份不明确"],
+                    errors=[],
                 )
 
         monkeypatch.setattr(server, "rag_service", FakeSvc())
+        monkeypatch.setattr(server, "rag_store", MagicMock(snapshot_info=lambda: {"writable": True}))
         response = client.post("/api/rag/ingest")
         task_id = response.json()["task_id"]
         deadline = time.monotonic() + 3.0
@@ -2088,7 +2093,7 @@ class TestRagApi:
                 "ingested": 2,
                 "skipped": 1,
                 "total_chunks": 17,
-                "errors": ["旧季报身份不明确"],
+                "errors": [],
             },
             "error": None,
         }
@@ -2145,6 +2150,7 @@ class TestRagFilesApi:
                 calls.append((report_id, source))
 
         monkeypatch.setattr(server, "rag_service", FakeSvc())
+        monkeypatch.setattr(server, "rag_store", MagicMock(snapshot_info=lambda: {"writable": True}))
         r = client.post("/api/rag/ingest/one",
                         json={"report_id": "600900:2025-12-31:annual", "source": "pdf"})
         assert r.status_code == 200
@@ -2164,6 +2170,7 @@ class TestRagFilesApi:
                 deleted.append((report_id, source))
 
         monkeypatch.setattr(server, "rag_service", FakeSvc())
+        monkeypatch.setattr(server, "rag_store", MagicMock(snapshot_info=lambda: {"writable": True}))
         r = client.delete("/api/rag/index/600900:2025-12-31:annual/pdf")
         assert r.status_code == 200
         assert r.json() == {"ok": True}
@@ -2272,6 +2279,7 @@ class TestInitRagInjection:
             embedding_model="fake-model",
             auto_ingest=True,
             enhanced_analysis=True,
+            snapshot_limits=lambda: None,
         )
         monkeypatch.setattr(server, "RagConfig", type("C", (), {"load": staticmethod(lambda: fake_cfg)}))
 
@@ -2280,7 +2288,12 @@ class TestInitRagInjection:
                 pass
 
         class FakeRagStore:
+            snapshot_mode = 'active'
+
             def __init__(self, *a, **kw):
+                pass
+
+            def close(self):
                 pass
 
         class FakeSvc:
@@ -2321,6 +2334,7 @@ class TestInitRagInjection:
             embedding_model="fake-model",
             auto_ingest=True,
             enhanced_analysis=False,
+            snapshot_limits=lambda: None,
         )
         monkeypatch.setattr(server, "RagConfig", type("C", (), {"load": staticmethod(lambda: fake_cfg)}))
 
@@ -2329,7 +2343,12 @@ class TestInitRagInjection:
                 pass
 
         class FakeRagStore:
+            snapshot_mode = 'active'
+
             def __init__(self, *a, **kw):
+                pass
+
+            def close(self):
                 pass
 
         class FakeSvc:
@@ -3899,6 +3918,9 @@ def supplement_env(env, monkeypatch, tmp_path):
     )
 
     class FakeRagStore:
+        def close(self):
+            pass
+
         def list_report_ids(self):
             return [_SUPPLEMENT_INDEXED]
 
@@ -4456,6 +4478,7 @@ class TestChatSupplementApi:
             enabled=True, store_path=str(tmp_path), chunk_size=800, chunk_overlap=100,
             top_k=8, embedding_model="fake-model", auto_ingest=True, enhanced_analysis=False,
             mcp_tools=True, web_search=True, web_search_timeout=15,
+            snapshot_limits=lambda: None,
         )
         monkeypatch.setattr(server, "RagConfig", type("C", (), {"load": staticmethod(lambda: fake_cfg)}))
 
@@ -4466,7 +4489,12 @@ class TestChatSupplementApi:
                 pass
 
         class FakeRagStore:
+            snapshot_mode = 'active'
+
             def __init__(self, *args, **kwargs):
+                pass
+
+            def close(self):
                 pass
 
         class FakeSvc:

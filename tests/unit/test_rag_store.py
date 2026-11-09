@@ -1,6 +1,6 @@
 import pytest
 from financial_report_fetcher.rag.chunking import Chunk
-from financial_report_fetcher.rag.store import RagStore
+from tests.unit.rag_snapshot_fixtures import SeededSnapshotStore as RagStore
 
 
 def _chunk(text, rid="600900:2025-12-31:annual", section="第一节", page=1, idx=0):
@@ -39,7 +39,9 @@ def test_query_where_filter(tmp_path, fake_embedder):
 def test_delete_report(tmp_path, fake_embedder):
     store = RagStore(str(tmp_path), fake_embedder)
     store.upsert([_chunk("A", rid="600900:2025-12-31:annual"), _chunk("B", rid="600519:2025-12-31:annual")])
-    store.delete_report("600900:2025-12-31:annual")
+    manifest = store.read_manifest()
+    manifest.pop('600900:2025-12-31:annual')
+    store.remove(['600900:2025-12-31:annual'], source=None, manifest=manifest)
     assert store.count_chunks() == 1
     assert store.list_report_ids() == ["600519:2025-12-31:annual"]
 
@@ -57,7 +59,11 @@ def test_delete_reports_removes_all_requested_report_chunks(tmp_path, fake_embed
         _chunk("年报", rid="600900:2025-12-31:annual"),
     ])
 
-    assert store.delete_reports(quarterly_ids) == 2
+    manifest = store.read_manifest()
+    for rid in quarterly_ids:
+        manifest.pop(rid)
+    store.remove(quarterly_ids, source=None, manifest=manifest)
+    assert store.count_chunks() == 1
     assert store.list_report_ids() == ["600900:2025-12-31:annual"]
 
 

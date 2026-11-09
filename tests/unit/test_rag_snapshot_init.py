@@ -82,6 +82,19 @@ def test_gc_retains_active_previous_and_leased_older_generation(tmp_path):
     store.close()
 
 
+def test_inconsistent_manifest_is_rejected_before_publish(tmp_path):
+    from financial_report_fetcher.rag.chunking import Chunk
+    store = RagStore(str(tmp_path), Embedder())
+    store.initialize_snapshot(confirm_offline=True, embedding_model='synthetic')
+    rid = '600900:2025-12-31:annual'
+    prepared = store.prepare_replacement([Chunk(rid, 'pdf', 'one', 'section', 1, 0)], report_id=rid, source='pdf')
+    before = store.read_manifest()
+    with pytest.raises(SnapshotUnavailableError):
+        store.replace(prepared, manifest={rid: {'pdf_chunks': 7}})
+    assert store.read_manifest() == before and store.count_chunks() == 0
+    store.close()
+
+
 def test_explicit_removal_preserves_other_source_and_allows_empty(tmp_path):
     from financial_report_fetcher.rag.chunking import Chunk
     store = RagStore(str(tmp_path), Embedder())
@@ -100,6 +113,25 @@ def test_explicit_removal_preserves_other_source_and_allows_empty(tmp_path):
     reopened = RagStore(str(tmp_path), Embedder())
     assert reopened.count_chunks() == 0
     reopened.close()
+
+
+def test_partial_candidate_before_publication_is_reclaimed_after_restart(tmp_path):
+    import json, uuid, chromadb
+    from financial_report_fetcher.rag.snapshot_models import SnapshotLimits
+    store = RagStore(str(tmp_path), Embedder())
+    store.initialize_snapshot(confirm_offline=True, embedding_model='synthetic')
+    active = json.loads((tmp_path / '.snapshots-v2' / 'active.json').read_text())
+    generation = uuid.uuid4().hex
+    owned = tmp_path / '.snapshots-v2' / 'owned'
+    (owned / (generation + '.json')).write_text(json.dumps({
+        'generation': generation, 'collection': 'gpv2_' + generation,
+        'state': 'allocated', 'descriptor': None}))
+    store._client.create_collection('gpv2_' + generation)
+    store.collect_garbage()
+    assert 'gpv2_' + generation not in {c.name for c in store._client.list_collections()}
+    assert not (owned / (generation + '.json')).exists()
+    assert active['collection'] in {c.name for c in store._client.list_collections()}
+    store.close()
 
 
 def test_unknown_collection_is_never_deleted(tmp_path):
@@ -131,6 +163,62 @@ def test_init_without_confirmation_does_not_touch_files(tmp_path):
         assert list(tmp_path.iterdir()) == []
     finally:
         store.close()
+
+
+def test_offline_import_uses_copy_and_preserves_legacy_files(tmp_path, monkeypatch):
+    import hashlib, json
+    import chromadb
+    root = tmp_path / 'legacy'
+    root.mkdir()
+    rid = '600900:2025-12-31:annual'
+    legacy = chromadb.PersistentClient(path=str(root))
+    collection = legacy.create_collection('annual_reports')
+    collection.upsert(ids=['x'], documents=['legacy synthetic'],
+                      metadatas=[{'report_id': rid, 'source': 'pdf'}], embeddings=[[1.,0.,0.]])
+    (root / 'manifest.json').write_text(json.dumps({'__identity_version__': 2, rid: {'pdf_chunks': 1, 'pdf_hash': 'x'}}))
+    def fingerprints():
+        return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in root.rglob('*') if p.is_file() and '.snapshots-v2' not in p.parts}
+    before = fingerprints()
+    store = RagStore(str(root), Embedder())
+    store.initialize_snapshot(confirm_offline=True, embedding_model='synthetic')
+    assert fingerprints() == before
+    assert store.count_source_chunks(rid, 'pdf') == 1
+    assert store.query('query')[0]['text'] == 'legacy synthetic'
+    store.close()
+
+
+def test_open_rejects_configured_embedding_model_mismatch(tmp_path):
+    store = RagStore(str(tmp_path), Embedder(), embedding_model='synthetic')
+    store.initialize_snapshot(confirm_offline=True, embedding_model='synthetic')
+    store.close()
+    with pytest.raises(SnapshotUnavailableError):
+        RagStore(str(tmp_path), Embedder(), embedding_model='different-model')
+    reopened = RagStore(str(tmp_path), Embedder(), embedding_model='synthetic')
+    reopened.close()
+
+
+def test_legacy_changed_during_import_never_publishes(tmp_path, monkeypatch):
+    import json
+    import chromadb
+    import financial_report_fetcher.rag.snapshot_builder as builder
+    root = tmp_path / 'legacy'
+    root.mkdir()
+    client = chromadb.PersistentClient(path=str(root))
+    client.create_collection('annual_reports')
+    manifest = root / 'manifest.json'
+    manifest.write_text(json.dumps({'__identity_version__': 2}))
+    real = builder.build_candidate
+    def changed(*args, **kwargs):
+        result = real(*args, **kwargs)
+        manifest.write_text(json.dumps({'__identity_version__': 2, '__changed__': True}))
+        return result
+    monkeypatch.setattr(builder, 'build_candidate', changed)
+    store = RagStore(str(root), Embedder())
+    with pytest.raises(SnapshotUnavailableError):
+        store.initialize_snapshot(confirm_offline=True, embedding_model='synthetic')
+    assert not (root / '.snapshots-v2' / 'active.json').exists()
+    store.close()
 
 
 def test_legacy_not_implicitly_opened_or_overwritten(tmp_path):

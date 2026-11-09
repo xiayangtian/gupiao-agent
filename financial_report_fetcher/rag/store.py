@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import uuid
 from pathlib import Path
 import math
@@ -161,11 +162,12 @@ def verify_prepared_replacement(prepared: PreparedReplacement) -> None:
 
 class RagStore:
     def __init__(self, path: str, embedder, collection_name: str = "annual_reports", *,
-                 limits: SnapshotLimits | None = None) -> None:
+                 limits: SnapshotLimits | None = None, embedding_model: str | None = None) -> None:
         self._path = Path(os.path.realpath(path))
         self._root = self._path / '.snapshots-v2'
         self._limits = limits or SnapshotLimits()
         self._embedder = embedder
+        self._embedding_model = embedding_model
         self._coordinator = None
         self._client = None
         self._closed = False
@@ -181,16 +183,19 @@ class RagStore:
         coordinator = SnapshotCoordinator(str(self._root), limits=self._limits)
         try:
             with coordinator.read() as active:
+                if self._embedding_model is not None and active.embedding_model != self._embedding_model:
+                    raise SnapshotUnavailableError('snapshot embedding model mismatch')
                 chroma_path = self._root / 'chroma'
                 if not chroma_path.is_dir():
                     raise SnapshotUnavailableError('snapshot collection unavailable')
                 client = chromadb.PersistentClient(path=str(chroma_path))
                 # Never create a missing published collection during recovery.
                 collection = client.get_collection(active.collection)
-                from .snapshot_builder import verify_collection
+                from .snapshot_builder import verify_collection, verify_manifest
                 verify_collection(collection, dimension=active.embedding_dimension,
                                   count=active.record_count, digest=active.records_sha256,
                                   batch_size=self._limits.batch_size)
+                verify_manifest(collection, active.manifest, batch_size=self._limits.batch_size)
             self._client = client
             self._coordinator = coordinator
         except Exception as exc:
@@ -210,14 +215,54 @@ class RagStore:
                 raise SnapshotUnavailableError('snapshot collection unavailable') from exc
             yield descriptor, collection
 
+    @staticmethod
+    def _tree_digest(root: Path, *, exclude_v2: bool = False) -> dict:
+        """Hash a legacy tree without following links or opening Chroma."""
+        entries = {}
+        if not root.is_dir() or root.is_symlink():
+            raise SnapshotUnavailableError('invalid legacy directory')
+        for parent, directories, files in os.walk(root, followlinks=False):
+            parent_path = Path(parent)
+            directories.sort()
+            files.sort()
+            if exclude_v2 and parent_path == root and '.snapshots-v2' in directories:
+                directories.remove('.snapshots-v2')
+            for name in directories:
+                path = parent_path / name
+                if path.is_symlink():
+                    raise SnapshotUnavailableError('legacy symlink is unsupported')
+            for name in files:
+                path = parent_path / name
+                if path.is_symlink() or not path.is_file():
+                    raise SnapshotUnavailableError('legacy file is unsafe')
+                digest = hashlib.sha256()
+                with path.open('rb') as f:
+                    for block in iter(lambda: f.read(1024 * 1024), b''):
+                        digest.update(block)
+                entries[path.relative_to(root).as_posix()] = (path.stat().st_size, digest.hexdigest())
+        return entries
+
+    def _copy_legacy(self, destination: Path) -> dict:
+        """Copy verified quiescent source; only the isolated copy may be opened."""
+        before = self._tree_digest(self._path)
+        total = sum(size for size, _ in before.values())
+        if shutil.disk_usage(self._path.parent).free < self._limits.min_free_bytes + 3 * total:
+            raise SnapshotWriteError('insufficient space for legacy copy')
+        shutil.copytree(self._path, destination, symlinks=False)
+        if self._tree_digest(destination) != before or self._tree_digest(self._path) != before:
+            raise SnapshotWriteError('legacy data changed during copy')
+        return before
+
     def initialize_snapshot(self, *, confirm_offline: bool, embedding_model: str) -> None:
         if self._closed or not confirm_offline or not isinstance(embedding_model, str) or not embedding_model.strip():
             raise SnapshotUnavailableError('offline snapshot initialization required')
+        if self._embedding_model is not None and self._embedding_model != embedding_model:
+            raise SnapshotUnavailableError('snapshot embedding model mismatch')
         if self._root.exists() or self._root.is_symlink():
             raise SnapshotUnavailableError('snapshot already exists')
-        # Legacy import requires a separate isolation path; never open it here.
-        if (self._path / 'chroma.sqlite3').exists() or (self._path / 'manifest.json').exists():
-            raise SnapshotUnavailableError('legacy import not available')
+        has_legacy = (self._path / 'chroma.sqlite3').exists() or (self._path / 'manifest.json').exists()
+        if has_legacy:
+            return self._initialize_legacy_copy(embedding_model)
         self._root.mkdir(parents=True, exist_ok=False)
         coordinator = SnapshotCoordinator(str(self._root), limits=self._limits)
         try:
@@ -239,12 +284,93 @@ class RagStore:
             coordinator.close()
             raise
 
+    def _initialize_legacy_copy(self, embedding_model: str) -> None:
+        from .snapshot_builder import build_candidate, verify_manifest
+        if not (self._path / 'chroma.sqlite3').is_file() or not (self._path / 'manifest.json').is_file():
+            raise SnapshotUnavailableError('legacy metadata incomplete')
+        with tempfile.TemporaryDirectory(prefix='rag-legacy-copy-', dir=self._path.parent) as tmp:
+            isolated = Path(tmp) / 'legacy'
+            before = self._copy_legacy(isolated)
+            try:
+                with (isolated / 'manifest.json').open(encoding='utf-8') as file:
+                    manifest = json.load(file, object_pairs_hook=_unique_object,
+                                         parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+                if not isinstance(manifest, dict) or manifest.get('__identity_version__', 1) not in (1, 2):
+                    raise ValueError('invalid legacy manifest')
+                client_legacy = chromadb.PersistentClient(path=str(isolated))
+                legacy = client_legacy.get_collection('annual_reports')
+                first = legacy.get(limit=1, include=['embeddings'])
+                vectors = first['embeddings']
+                dimension = len(vectors[0]) if len(first['ids']) else None
+                if legacy.count() and (not dimension or dimension <= 0):
+                    raise ValueError('legacy embedding dimension unavailable')
+                remove_ids = set()
+                if manifest.get('__identity_version__', 1) == 1:
+                    offset = 0
+                    while True:
+                        rows = legacy.get(limit=self._limits.batch_size, offset=offset, include=['metadatas'])
+                        if not rows['ids']:
+                            break
+                        for meta in rows['metadatas']:
+                            if not isinstance(meta, dict) or not isinstance(meta.get('report_id'), str):
+                                raise ValueError('invalid legacy metadata')
+                            if meta['report_id'].endswith(':quarterly'):
+                                remove_ids.add(meta['report_id'])
+                        offset += len(rows['ids'])
+                    for rid in list(manifest):
+                        if rid.endswith(':quarterly'):
+                            manifest.pop(rid)
+                    manifest['__migration_warnings__'] = ['旧季度索引未导入，请重新下载并摄取季度报告']
+                manifest['__identity_version__'] = 2
+            except Exception as exc:
+                raise SnapshotUnavailableError('legacy snapshot cannot be safely imported') from exc
+            self._root.mkdir(parents=True, exist_ok=False)
+            coordinator = SnapshotCoordinator(str(self._root), limits=self._limits)
+            try:
+                client = chromadb.PersistentClient(path=str(self._root / 'chroma'))
+                generation = uuid.uuid4().hex
+                collection = 'gpv2_' + generation
+                self._write_owned(generation, 'allocated', None)
+                candidate = client.create_collection(collection)
+                removal = PreparedReplacement('', None, (), embedding_model, dimension or 0, '')
+                result = build_candidate(legacy, candidate, removal, limits=self._limits,
+                                         storage_path=str(self._root), remove_ids=frozenset(remove_ids))
+                verify_manifest(candidate, manifest, batch_size=self._limits.batch_size)
+                if self._tree_digest(self._path, exclude_v2=True) != before:
+                    raise SnapshotWriteError('legacy data changed during import')
+                descriptor = SnapshotDescriptor(
+                    generation=generation, parent_generation=None, collection=collection,
+                    created_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    manifest=manifest, embedding_model=embedding_model,
+                    embedding_dimension=dimension, record_count=result.count, records_sha256=result.records_sha256,
+                )
+                self._write_owned(generation, 'validated', descriptor)
+                coordinator.publish(descriptor)
+                self._coordinator, self._client = coordinator, client
+            except Exception:
+                coordinator.close()
+                raise
+
     def close(self) -> None:
         if self._closed:
             return
         if self._coordinator is not None:
             self._coordinator.close()
         self._closed = True
+
+    @property
+    def snapshot_mode(self) -> str:
+        """Public lifecycle state: published snapshot, un-migrated legacy data, or empty."""
+        if self._coordinator is not None:
+            return 'active'
+        if (self._path / 'chroma.sqlite3').exists() or (self._path / 'manifest.json').exists():
+            return 'legacy_readonly'
+        return 'uninitialized'
+
+    def snapshot_info(self) -> dict:
+        with self._read_collection() as (descriptor, _):
+            return {'snapshot_mode': 'active', 'generation': descriptor.generation,
+                    'ready': True, 'writable': True}
 
     def read_manifest(self) -> dict:
         with self._read_collection() as (descriptor, _):
@@ -353,7 +479,7 @@ class RagStore:
                                                 expected_dimension=descriptor.embedding_dimension)
 
     def replace(self, prepared: PreparedReplacement, *, manifest: dict) -> None:
-        from .snapshot_builder import build_candidate
+        from .snapshot_builder import build_candidate, verify_manifest
         if not isinstance(manifest, dict):
             raise SnapshotWriteError('invalid replacement')
         verify_prepared_replacement(prepared)
@@ -369,6 +495,7 @@ class RagStore:
                 self._write_owned(generation, 'allocated', None)
                 candidate = self._client.create_collection(collection_name)
                 result = build_candidate(old, candidate, prepared, limits=self._limits, storage_path=str(self._root))
+                verify_manifest(candidate, manifest, batch_size=self._limits.batch_size)
                 descriptor = SnapshotDescriptor(
                     generation=generation, parent_generation=current.generation, collection=collection_name,
                     created_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -385,7 +512,7 @@ class RagStore:
                 logger.warning('snapshot published; garbage collection deferred')
 
     def remove(self, report_ids: list[str], *, source: str | None, manifest: dict) -> None:
-        from .snapshot_builder import build_candidate
+        from .snapshot_builder import build_candidate, verify_manifest
         if (not isinstance(report_ids, list) or not report_ids or
                 any(not isinstance(item, str) or not item for item in report_ids) or
                 source not in (None, 'pdf', 'analysis') or not isinstance(manifest, dict)):
@@ -403,6 +530,7 @@ class RagStore:
                                               current.embedding_dimension or 0, '')
                 result = build_candidate(old, candidate, removal, limits=self._limits,
                                          storage_path=str(self._root), remove_ids=frozenset(report_ids))
+                verify_manifest(candidate, manifest, batch_size=self._limits.batch_size)
                 descriptor = SnapshotDescriptor(
                     generation=generation, parent_generation=current.generation, collection=collection_name,
                     created_at=datetime.datetime.now(datetime.timezone.utc).isoformat(), manifest=manifest,

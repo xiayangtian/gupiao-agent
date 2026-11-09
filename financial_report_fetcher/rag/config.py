@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
+from .snapshot_models import SnapshotLimits
+
 import yaml
 
 _CONFIG_PATHS = ["config.yaml", "config.yml"]
@@ -39,6 +41,19 @@ class RagConfig:
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
     hf_endpoint: str = ""
     auto_ingest: bool = True
+    snapshot_batch_size: int = 256
+    snapshot_max_payload_bytes: int = 2147483648
+    snapshot_min_free_bytes: int = 1073741824
+    snapshot_copy_timeout_seconds: int = 120
+
+    def __post_init__(self) -> None:
+        self.snapshot_limits()
+
+    def snapshot_limits(self) -> SnapshotLimits:
+        return SnapshotLimits(batch_size=self.snapshot_batch_size,
+                              max_payload_bytes=self.snapshot_max_payload_bytes,
+                              min_free_bytes=self.snapshot_min_free_bytes,
+                              copy_timeout_seconds=self.snapshot_copy_timeout_seconds)
     # 增强分析：分析时用 RAG 检索上下文替代截断全文（需 enabled: true）
     enhanced_analysis: bool = True
     # 分析页默认勾选维度；空列表时用 analyzer 内置默认 5 个维度
@@ -73,6 +88,10 @@ class RagConfig:
             embedding_model=str(raw.get("embedding_model", "BAAI/bge-small-zh-v1.5")),
             hf_endpoint=str(raw.get("hf_endpoint", "") or ""),
             auto_ingest=_to_bool(raw.get("auto_ingest"), True),
+            snapshot_batch_size=raw.get('snapshot_batch_size', 256),
+            snapshot_max_payload_bytes=raw.get('snapshot_max_payload_bytes', 2147483648),
+            snapshot_min_free_bytes=raw.get('snapshot_min_free_bytes', 1073741824),
+            snapshot_copy_timeout_seconds=raw.get('snapshot_copy_timeout_seconds', 120),
             enhanced_analysis=_to_bool(raw.get("enhanced_analysis"), True),
             analysis_dimensions=dims,
             mcp_tools=_to_bool(raw.get("mcp_tools"), True),

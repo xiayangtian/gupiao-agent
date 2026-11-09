@@ -69,6 +69,40 @@ def verify_collection(collection, *, dimension: int | None, count: int, digest: 
         raise SnapshotWriteError('snapshot verification failed')
 
 
+def verify_manifest(collection, manifest: dict, *, batch_size: int) -> None:
+    """Check report/source chunk counts agree with the snapshot manifest."""
+    if not isinstance(manifest, dict):
+        raise SnapshotWriteError('invalid snapshot manifest')
+    counts = {}
+    offset = 0
+    while True:
+        rows = collection.get(limit=batch_size, offset=offset, include=['metadatas'])
+        ids, metas = rows['ids'], rows['metadatas']
+        if not ids:
+            break
+        if metas is None or len(ids) != len(metas):
+            raise SnapshotWriteError('invalid snapshot metadata')
+        for meta in metas:
+            if not isinstance(meta, dict) or not isinstance(meta.get('report_id'), str) or meta.get('source') not in ('pdf', 'analysis'):
+                raise SnapshotWriteError('invalid snapshot metadata')
+            key = (meta['report_id'], meta['source'])
+            counts[key] = counts.get(key, 0) + 1
+        offset += len(ids)
+    for rid, info in manifest.items():
+        if not isinstance(rid, str):
+            raise SnapshotWriteError('invalid manifest identity')
+        if rid.startswith('__'):
+            continue
+        if not isinstance(info, dict):
+            raise SnapshotWriteError('invalid snapshot manifest')
+        for source in ('pdf', 'analysis'):
+            count = info.get(source + '_chunks', 0)
+            if type(count) is not int or count < 0 or count != counts.pop((rid, source), 0):
+                raise SnapshotWriteError('snapshot manifest mismatch')
+    if counts:
+        raise SnapshotWriteError('snapshot manifest mismatch')
+
+
 def build_candidate(active, candidate, replacement: PreparedReplacement, *, limits: SnapshotLimits,
                     storage_path: str, remove_ids: frozenset[str] | None = None) -> CandidateResult:
     """Build a separate empty candidate and verify all its records by reading them back.

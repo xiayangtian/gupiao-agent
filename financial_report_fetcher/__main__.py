@@ -34,6 +34,7 @@ from .config import ConfigLoader
 from .datasource import CNINFODatasource
 from .downloader import ReportDownloader
 from .exceptions import FetcherBaseError
+from .rag.snapshot_models import SnapshotBusyError, SnapshotUnavailableError
 from .fetcher import ReportFetcher
 from .models import ReportMeta
 from .ai_client import AIClient
@@ -286,24 +287,50 @@ def _build_rag_components():
         cfg.embedding_model,
         hf_endpoint=getattr(cfg, "hf_endpoint", ""),
     )
-    store = RagStore(cfg.store_path, embedder)
-    svc = IngestionService(
-        store,
-        chunk_size=cfg.chunk_size,
-        chunk_overlap=cfg.chunk_overlap,
-        manifest_path=os.path.join(cfg.store_path, "manifest.json"),
-        auto_ingest=cfg.auto_ingest,
-    )
+    store = RagStore(cfg.store_path, embedder, limits=cfg.snapshot_limits(),
+                     embedding_model=cfg.embedding_model)
+    try:
+        svc = IngestionService(
+            store,
+            chunk_size=cfg.chunk_size,
+            chunk_overlap=cfg.chunk_overlap,
+            manifest_path=os.path.join(cfg.store_path, "manifest.json"),
+            auto_ingest=cfg.auto_ingest,
+        )
+    except Exception:
+        store.close()
+        raise
     return cfg, svc, store
 
 
 def cmd_rag(args: argparse.Namespace) -> None:
     """RAG 知识库：摄取 / 状态 / 通用问答"""
+    if args.rag_action == 'snapshot-init':
+        cfg = RagConfig.load()
+        if not args.confirm_offline or args.embedding_model != cfg.embedding_model:
+            print('❌ 必须确认离线，并声明与配置一致的 embedding 模型')
+            sys.exit(1)
+        embedder = LocalEmbedder(cfg.embedding_model, hf_endpoint=cfg.hf_endpoint)
+        store = RagStore(cfg.store_path, embedder, limits=cfg.snapshot_limits(),
+                         embedding_model=cfg.embedding_model)
+        try:
+            store.initialize_snapshot(confirm_offline=True, embedding_model=args.embedding_model)
+            print('✅ 快照存储已初始化；模型身份为操作员声明')
+        finally:
+            store.close()
+        return
     cfg, svc, store = _build_rag_components()
     if cfg is None:
         print("❌ RAG 未启用：请在 config.yaml 中配置 rag.enabled: true")
         sys.exit(1)
 
+    try:
+        _run_rag_action(args, cfg, svc, store)
+    finally:
+        store.close()
+
+
+def _run_rag_action(args, cfg, svc, store):
     if args.rag_action == "ingest":
         if args.all or args.pdf is None:
             result = svc.ingest_all(force=args.force)
@@ -493,6 +520,9 @@ def main() -> None:
     r_ing.add_argument("--pdf", help="单份 PDF 路径（连带摄取对应分析报告）")
     r_ing.add_argument("--force", action="store_true", help="忽略 manifest 强制重建")
     rsub.add_parser("status", help="查看知识库状态")
+    snapshot = rsub.add_parser('snapshot-init', help='离线初始化快照（需停止所有旧服务）')
+    snapshot.add_argument('--confirm-offline', action='store_true', help='确认所有旧服务和写入进程已停止')
+    snapshot.add_argument('--embedding-model', required=True, help='声明旧索引 embedding 模型，须与配置一致')
     r_chat = rsub.add_parser("chat", help="通用 RAG 问答")
     r_chat.add_argument("--ticker", help="限定公司代码")
     r_chat.add_argument("--year", help="限定年份")
@@ -551,6 +581,12 @@ def main() -> None:
         else:
             parser.print_help()
             sys.exit(1)
+    except SnapshotBusyError:
+        logger.error('RAG 索引正被其他进程使用，请先停止其他服务')
+        sys.exit(1)
+    except SnapshotUnavailableError:
+        logger.error('RAG 索引不可用，请检查快照状态并在离线时初始化')
+        sys.exit(1)
     except FetcherBaseError as exc:
         logger.error("执行失败：%s", exc)
         sys.exit(1)

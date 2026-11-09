@@ -131,7 +131,7 @@ def test_section_match_is_case_insensitive():
 def test_real_store_smoke(tmp_path, fake_embedder):
     """真实 RagStore + fake_embedder 冒烟：能检索并组装上下文"""
     from financial_report_fetcher.rag.chunking import Chunk
-    from financial_report_fetcher.rag.store import RagStore
+    from tests.unit.rag_snapshot_fixtures import SeededSnapshotStore as RagStore
 
     store = RagStore(str(tmp_path), fake_embedder)
     store.upsert([

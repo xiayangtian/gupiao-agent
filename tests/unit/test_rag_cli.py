@@ -26,6 +26,7 @@ def _enable_rag(monkeypatch):
         top_k=8,
         embedding_model="fake-model",
         auto_ingest=True,
+        snapshot_limits=lambda: None,
     )
 
     class FakeLocalEmbedder:
@@ -34,6 +35,8 @@ def _enable_rag(monkeypatch):
 
     class FakeRagStore:
         def __init__(self, *a, **kw):
+            pass
+        def close(self):
             pass
 
     monkeypatch.setattr(main.RagConfig, "load", lambda: cfg)

@@ -5,7 +5,8 @@ import os
 import pytest
 
 from financial_report_fetcher.rag.ingest import IngestionService
-from financial_report_fetcher.rag.store import RagStore
+# Fixture writes synthetic test vectors through the snapshot publication API.
+from tests.unit.rag_snapshot_fixtures import SeededSnapshotStore as RagStore
 
 
 def _write_pdf(tmp_path, code="600900", year="2025", kind="年报"):
@@ -210,8 +211,8 @@ def test_status_reports_manifest(tmp_path, fake_embedder, monkeypatch):
     assert "600900:2025-12-31:annual" in st["reports"]
 
 
-def test_legacy_identity_migration_removes_only_quarterly_indexes(tmp_path, fake_embedder):
-    """无版本 manifest 启动时失效季度索引，保留年报索引和所有 PDF。"""
+def test_startup_never_migrates_or_rewrites_legacy_manifest(tmp_path, fake_embedder):
+    """旧版 manifest 只是历史文件：启动不迁移、不重写、不删除任何向量。"""
     manifest_path = tmp_path / "manifest.json"
     annual_id = "600900:2025-12-31:annual"
     quarterly_ids = [
@@ -223,12 +224,10 @@ def test_legacy_identity_migration_removes_only_quarterly_indexes(tmp_path, fake
         quarterly_ids[0]: {"pdf_hash": "old-q1"},
         quarterly_ids[1]: {"pdf_hash": "old-q3"},
     }, ensure_ascii=False), encoding="utf-8")
-    old_quarterly_pdf = tmp_path / "长江电力_600900_季报_2025.pdf"
-    annual_pdf = _write_pdf(tmp_path)
-    old_quarterly_pdf.write_bytes(b"%PDF-old-quarterly")
+    legacy_bytes = manifest_path.read_bytes()
 
-    store = RagStore(str(tmp_path / "rag"), fake_embedder)
     from financial_report_fetcher.rag.chunking import Chunk
+    store = RagStore(str(tmp_path / "rag"), fake_embedder)
     store.upsert([
         Chunk(annual_id, "pdf", "年报", "全文", 1, 0),
         Chunk(quarterly_ids[0], "pdf", "旧 Q1", "全文", 1, 0),
@@ -237,48 +236,55 @@ def test_legacy_identity_migration_removes_only_quarterly_indexes(tmp_path, fake
 
     service = IngestionService(store, manifest_path=str(manifest_path))
 
-    assert store.count_chunks(quarterly_ids[0]) == 0
-    assert store.count_chunks(quarterly_ids[1]) == 0
     assert store.count_chunks(annual_id) == 1
-    assert old_quarterly_pdf.exists()
-    assert annual_pdf.exists()
-    saved_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert quarterly_ids[0] not in saved_manifest
-    assert quarterly_ids[1] not in saved_manifest
-    assert annual_id in saved_manifest
+    assert [store.count_chunks(rid) for rid in quarterly_ids] == [1, 1]
+    assert manifest_path.read_bytes() == legacy_bytes
     assert service.status()["identity_version"] == 2
-    assert service.status()["warnings"]
 
 
-def test_legacy_identity_migration_supports_basename_only_manifest_path(
-        tmp_path, fake_embedder, monkeypatch):
-    """basename-only manifest 路径也必须完成旧季度索引迁移。"""
+def test_legacy_manifest_is_not_the_write_authority(tmp_path, fake_embedder, monkeypatch):
+    """basename-only 旧 manifest 同样不被采纳为写入权威。"""
     monkeypatch.chdir(tmp_path)
-    quarterly_id = "600900:2025-03-31:quarterly"
     annual_id = "600900:2025-12-31:annual"
     (tmp_path / "manifest.json").write_text(json.dumps({
-        quarterly_id: {"pdf_hash": "old-q1"},
-        annual_id: {"pdf_hash": "annual"},
+        annual_id: {"pdf_hash": "legacy-annual"},
     }, ensure_ascii=False), encoding="utf-8")
-    store = RagStore(str(tmp_path / "rag"), fake_embedder)
+    legacy_bytes = (tmp_path / "manifest.json").read_bytes()
+
     from financial_report_fetcher.rag.chunking import Chunk
-    store.upsert([
-        Chunk(quarterly_id, "pdf", "旧 Q1", "全文", 1, 0),
-        Chunk(annual_id, "pdf", "年报", "全文", 1, 0),
-    ])
+    store = RagStore(str(tmp_path / "rag"), fake_embedder)
+    store.upsert([Chunk(annual_id, "pdf", "年报", "全文", 1, 0)])
 
     service = IngestionService(store, manifest_path="manifest.json")
 
-    assert store.count_chunks(quarterly_id) == 0
     assert store.count_chunks(annual_id) == 1
-    assert service.status()["identity_version"] == 2
-    assert quarterly_id not in json.loads(
-        (tmp_path / "manifest.json").read_text(encoding="utf-8")
-    )
+    assert (tmp_path / "manifest.json").read_bytes() == legacy_bytes
+    assert service._manifest.get(annual_id, {}).get("pdf_hash") != "legacy-annual"
 
 
-def test_current_identity_migration_keeps_exact_quarterly_indexes(tmp_path, fake_embedder):
-    """版本 2 的精确 Q1/Q3 身份已可信，初始化不可删除其向量。"""
+def test_corrupt_legacy_manifest_cannot_block_or_wipe_vectors(tmp_path, fake_embedder):
+    """损坏的旧 manifest 既不被解析，也不能诱发任何向量删除。"""
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text("{not-valid-json", encoding="utf-8")
+    quarterly_ids = [
+        "600900:2025-03-31:quarterly",
+        "600900:2025-09-30:quarterly",
+    ]
+    from financial_report_fetcher.rag.chunking import Chunk
+    store = RagStore(str(tmp_path / "rag"), fake_embedder)
+    store.upsert([
+        Chunk(quarterly_ids[0], "pdf", "Q1", "全文", 1, 0),
+        Chunk(quarterly_ids[1], "pdf", "Q3", "全文", 1, 0),
+    ])
+
+    IngestionService(store, manifest_path=str(manifest_path))
+
+    assert [store.count_chunks(rid) for rid in quarterly_ids] == [1, 1]
+    assert manifest_path.read_text(encoding="utf-8") == "{not-valid-json"
+
+
+def test_exact_quarterly_indexes_survive_service_construction(tmp_path, fake_embedder):
+    """版本 2 的精确 Q1/Q3 身份已可信，构造服务不得删除其向量。"""
     manifest_path = tmp_path / "manifest.json"
     quarterly_ids = [
         "600900:2025-03-31:quarterly",
@@ -289,8 +295,8 @@ def test_current_identity_migration_keeps_exact_quarterly_indexes(tmp_path, fake
         quarterly_ids[0]: {"pdf_hash": "q1"},
         quarterly_ids[1]: {"pdf_hash": "q3"},
     }, ensure_ascii=False), encoding="utf-8")
-    store = RagStore(str(tmp_path / "rag"), fake_embedder)
     from financial_report_fetcher.rag.chunking import Chunk
+    store = RagStore(str(tmp_path / "rag"), fake_embedder)
     store.upsert([
         Chunk(quarterly_ids[0], "pdf", "Q1", "全文", 1, 0),
         Chunk(quarterly_ids[1], "pdf", "Q3", "全文", 1, 0),
@@ -303,84 +309,55 @@ def test_current_identity_migration_keeps_exact_quarterly_indexes(tmp_path, fake
     assert service.status()["identity_version"] == 2
 
 
-def test_corrupt_manifest_fails_closed_without_deleting_quarterly_vectors(
-    tmp_path, fake_embedder
-):
-    """损坏 manifest 不能被当成空旧版本并触发季度向量删除。"""
+def test_ingest_publishes_generation_without_touching_legacy_manifest(
+        tmp_path, fake_embedder, monkeypatch):
+    """摄取只发布新快照版本，旧 manifest 文件保持原字节。"""
     manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text("{not-valid-json", encoding="utf-8")
-    quarterly_ids = [
-        "600900:2025-03-31:quarterly",
-        "600900:2025-09-30:quarterly",
-    ]
+    legacy_text = json.dumps({"600900:2025-12-31:annual": {"pdf_hash": "old"}})
+    manifest_path.write_text(legacy_text, encoding="utf-8")
+    pdf = _write_pdf(tmp_path)
+    monkeypatch.setattr("financial_report_fetcher.rag.chunking.extract_pdf_pages",
+                        lambda p: [(1, "第一节 重要提示\n营业收入862亿元")])
     store = RagStore(str(tmp_path / "rag"), fake_embedder)
-    from financial_report_fetcher.rag.chunking import Chunk
-    store.upsert([
-        Chunk(quarterly_ids[0], "pdf", "Q1", "全文", 1, 0),
-        Chunk(quarterly_ids[1], "pdf", "Q3", "全文", 1, 0),
-    ])
+    service = IngestionService(store, reports_dir=str(tmp_path),
+                               analysis_dir=str(tmp_path / "analysis"),
+                               manifest_path=str(manifest_path))
 
-    error = None
-    try:
-        IngestionService(store, manifest_path=str(manifest_path))
-    except RuntimeError as exc:
-        error = exc
-
-    assert [store.count_chunks(rid) for rid in quarterly_ids] == [1, 1]
-    assert error is not None
-    assert "manifest" in str(error).lower()
+    assert service.ingest_pdf(str(pdf)) is None
+    assert manifest_path.read_text(encoding="utf-8") == legacy_text
+    assert store.read_manifest()["600900:2025-12-31:annual"]["pdf_chunks"] >= 1
 
 
-def test_manifest_upgrade_replaces_complete_file_from_same_directory(
-    tmp_path, fake_embedder, monkeypatch
-):
-    """替换发生前旧 manifest 保持完整，且替换源临时文件与目标同目录。"""
+def test_publish_failure_keeps_previous_generation_and_legacy_file(
+        tmp_path, fake_embedder, monkeypatch):
+    """描述文件发布失败时旧版本继续可用，且不残留临时文件。"""
+    import financial_report_fetcher.rag.snapshot as snapshot
     manifest_path = tmp_path / "manifest.json"
-    old_manifest = {"600900:2025-12-31:annual": {"pdf_hash": "old"}}
-    manifest_path.write_text(json.dumps(old_manifest), encoding="utf-8")
+    legacy_text = json.dumps({"600900:2025-12-31:annual": {"pdf_hash": "old"}})
+    manifest_path.write_text(legacy_text, encoding="utf-8")
+    pdf = _write_pdf(tmp_path)
+    monkeypatch.setattr("financial_report_fetcher.rag.chunking.extract_pdf_pages",
+                        lambda p: [(1, "第一节 重要提示\n营业收入862亿元")])
     store = RagStore(str(tmp_path / "rag"), fake_embedder)
-    real_replace = os.replace
-    replacements = []
-
-    def observe_replace(source, target):
-        assert os.path.dirname(source) == os.path.dirname(target) == str(tmp_path)
-        assert json.loads(manifest_path.read_text(encoding="utf-8")) == old_manifest
-        replacements.append((source, target))
-        real_replace(source, target)
-
-    monkeypatch.setattr(
-        "financial_report_fetcher.rag.ingest.os.replace", observe_replace
-    )
-
-    service = IngestionService(store, manifest_path=str(manifest_path))
-
-    assert len(replacements) == 1
-    assert service.status()["identity_version"] == 2
-    assert json.loads(manifest_path.read_text(encoding="utf-8"))[
-        "__identity_version__"
-    ] == 2
-
-
-def test_manifest_replace_failure_preserves_old_file_and_cleans_temp(
-    tmp_path, fake_embedder, monkeypatch
-):
-    """原子替换失败时不得破坏旧 manifest，也不得遗留临时文件。"""
-    manifest_path = tmp_path / "manifest.json"
-    old_text = json.dumps({"600900:2025-12-31:annual": {"pdf_hash": "old"}})
-    manifest_path.write_text(old_text, encoding="utf-8")
-    store = RagStore(str(tmp_path / "rag"), fake_embedder)
-    names_before = {path.name for path in tmp_path.iterdir()}
+    monkeypatch.setattr("financial_report_fetcher.rag.chunking.extract_pdf_pages",
+                        lambda p: [(1, "第一节 重要提示\n营业收入862亿元")])
+    service = IngestionService(store, reports_dir=str(tmp_path),
+                               analysis_dir=str(tmp_path / "analysis"),
+                               manifest_path=str(manifest_path))
+    before = store.read_manifest()
 
     def fail_replace(source, target):
         raise OSError("replace blocked")
 
-    monkeypatch.setattr("financial_report_fetcher.rag.ingest.os.replace", fail_replace)
+    monkeypatch.setattr(snapshot.os, "replace", fail_replace)
 
     with pytest.raises(OSError, match="replace blocked"):
-        IngestionService(store, manifest_path=str(manifest_path))
+        service.ingest_pdf(str(pdf))
 
-    assert manifest_path.read_text(encoding="utf-8") == old_text
-    assert {path.name for path in tmp_path.iterdir()} == names_before
+    assert store.read_manifest() == before
+    assert manifest_path.read_text(encoding="utf-8") == legacy_text
+    assert not [p for p in (tmp_path / "rag" / ".snapshots-v2").iterdir()
+                if p.name.startswith("active.json.")]
 
 
 def test_ingest_file_pdf_only(tmp_path, fake_embedder, monkeypatch):
@@ -497,7 +474,9 @@ def test_auto_ingest_pdf_rejects_empty_pdf_index_including_same_hash_shortcut(tm
 
     assert svc.auto_ingest_pdf(str(pdf)) is False
     assert svc.auto_ingest_pdf(str(pdf)) is False
-    assert svc.status()["reports"]["600900:2025-12-31:annual"]["pdf_chunks"] == 0
+    # 空分块被拒绝，不提交任何 manifest 记录，更不写出 0 chunk 的“已索引”状态
+    assert "600900:2025-12-31:annual" not in svc.status()["reports"]
+    assert store.count_chunks() == 0
 
 
 def test_auto_ingest_pdf_rejects_analysis_only_index_on_same_hash(tmp_path, fake_embedder):
@@ -518,8 +497,8 @@ def test_auto_ingest_pdf_rejects_analysis_only_index_on_same_hash(tmp_path, fake
     assert svc.auto_ingest_pdf(str(pdf)) is False
 
 
-def test_auto_ingest_report_persists_manifest(tmp_path, fake_embedder, monkeypatch):
-    """auto_ingest_report 后 manifest 落盘：模拟重启后 status 可见，再次摄取不重复"""
+def test_auto_ingest_report_persists_snapshot_manifest(tmp_path, fake_embedder, monkeypatch):
+    """auto_ingest_report 的 manifest 随快照版本提交：重启后 status 可见且幂等"""
     pdf = _write_pdf(tmp_path)
     _write_analysis(tmp_path, source_pdf=str(pdf))
     monkeypatch.setattr("financial_report_fetcher.rag.chunking.extract_pdf_pages",
@@ -533,11 +512,11 @@ def test_auto_ingest_report_persists_manifest(tmp_path, fake_embedder, monkeypat
                            auto_ingest=True)
     svc.auto_ingest_report(str(pdf))
 
-    # manifest 已落盘（否则进程重启后记录丢失）
-    assert manifest_path.exists()
-    assert rid in json.loads(manifest_path.read_text(encoding="utf-8"))
+    # manifest 与向量同属一个已发布版本（旧 manifest.json 不再被写入）
+    assert rid in store.read_manifest()
+    assert not manifest_path.exists()
 
-    # 模拟重启：重新构造 service（同一 sqlite 与 manifest），status 仍可见该报告
+    # 模拟重启：重新构造 service（同一快照版本），status 仍可见该报告
     store2 = RagStore(str(tmp_path / "rag"), fake_embedder)
     svc2 = IngestionService(store2, reports_dir=str(tmp_path),
                             analysis_dir=str(tmp_path),

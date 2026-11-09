@@ -519,6 +519,7 @@ def test_init_rag_injects_reranker_into_qa_and_analysis(monkeypatch, tmp_path):
         top_k=8, embedding_model="fake-model", auto_ingest=True,
         enhanced_analysis=True, rerank_candidates=30,
         rerank_score_threshold=0.5, rerank_margin_threshold=0.05,
+        snapshot_limits=lambda: None,
     )
     received = {}
 
@@ -527,7 +528,12 @@ def test_init_rag_injects_reranker_into_qa_and_analysis(monkeypatch, tmp_path):
             pass
 
     class FakeRagStore:
+        snapshot_mode = "active"
+
         def __init__(self, *a, **kw):
+            pass
+
+        def close(self):
             pass
 
     class FakeSvc:

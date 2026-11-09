@@ -4,7 +4,8 @@ import pytest
 
 from financial_report_fetcher.rag.config import RagConfig
 from financial_report_fetcher.rag.qa import SUPPLEMENT_REQUEST_TOOL, RagQA
-from financial_report_fetcher.rag.store import RagStore
+# Retrieval fixtures seed published v2 generations; production direct upsert remains forbidden.
+from tests.unit.rag_snapshot_fixtures import SeededSnapshotStore as RagStore
 from financial_report_fetcher.rag.chunking import Chunk
 from webapp.chat_models import Scope
 

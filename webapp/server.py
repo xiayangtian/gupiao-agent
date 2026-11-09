@@ -76,6 +76,7 @@ from financial_report_fetcher.rag.qa import (
     market_evidence_fallback,
 )
 from financial_report_fetcher.rag.store import RagStore
+from financial_report_fetcher.rag.snapshot_models import SnapshotUnavailableError, SnapshotWriteError
 from financial_report_fetcher.rag.deepseek_search import DeepSeekWebSearch
 from financial_report_fetcher.rag.web_search import TavilyWebSearch, normalize_search_query
 
@@ -171,6 +172,12 @@ app = FastAPI(title="财报分析工具")
 @app.exception_handler(ChatStoreReadOnlyError)
 async def _chat_store_read_only_error(request: Request, exc: ChatStoreReadOnlyError) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": "会话历史无法安全写入，请检查存储状态"})
+
+
+@app.exception_handler(SnapshotUnavailableError)
+@app.exception_handler(SnapshotWriteError)
+async def _snapshot_unavailable_error(request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": "RAG 索引暂不可用，请检查快照状态"})
 def _positive_int_env(name: str, default: int) -> int:
     try:
         return max(1, int(os.getenv(name, str(default))))
@@ -358,6 +365,7 @@ app.router.add_event_handler("shutdown", _shutdown_investment_news)
 rag_store = None
 rag_service = None
 rag_qa = None
+_rag_snapshot_mode = 'uninitialized'
 
 
 # MCP 工具定义缓存（进程内只尝试一次；不可用时保持 None，问答不注入假工具）
@@ -1182,16 +1190,22 @@ def _build_reranker(cfg) -> Optional[Any]:
 
 def _init_rag() -> None:
     """按 config.yaml 的 rag: 段初始化 RAG 组件；未启用或初始化失败则保持 None"""
-    global rag_store, rag_service, rag_qa
+    global rag_store, rag_service, rag_qa, _rag_snapshot_mode
+    new_store = None
     try:
         cfg = RagConfig.load()
         if not cfg.enabled:
+            _rag_snapshot_mode = 'uninitialized'
             return
         embedder = LocalEmbedder(
             cfg.embedding_model,
             hf_endpoint=getattr(cfg, "hf_endpoint", ""),
         )
-        rag_store = RagStore(cfg.store_path, embedder)
+        _rag_snapshot_mode = 'unavailable'
+        new_store = RagStore(cfg.store_path, embedder, limits=cfg.snapshot_limits(),
+                             embedding_model=cfg.embedding_model)
+        rag_store = new_store
+        _rag_snapshot_mode = rag_store.snapshot_mode
         rag_service = IngestionService(
             rag_store,
             reports_dir=REPORTS_DIR,
@@ -1228,9 +1242,17 @@ def _init_rag() -> None:
                 rerank_score_threshold=getattr(cfg, "rerank_score_threshold", 0.5),
                 rerank_margin_threshold=getattr(cfg, "rerank_margin_threshold", 0.05),
             ))
-        logger.info("RAG 知识库已初始化：%s", cfg.store_path)
+        _rag_snapshot_mode = 'active'
+        logger.info("RAG 知识库已初始化")
     except Exception as exc:
         logger.warning("rag_init_failed error_type=%s", type(exc).__name__)
+        if new_store is not None:
+            try:
+                new_store.close()
+            except Exception:
+                logger.warning('rag_close_failed')
+        if _rag_snapshot_mode not in ('legacy_readonly', 'uninitialized'):
+            _rag_snapshot_mode = 'unavailable'
         rag_store = rag_service = rag_qa = None
 
 
@@ -2628,6 +2650,20 @@ def _handle_supplement_request(payload: Dict[str, Any]) -> bool:
 
 # 补报处理器定义完成后才初始化 RAG；否则 enabled=true 时构造 RagQA 会引用未定义名称。
 _init_rag()
+
+
+def _startup_rag() -> None:
+    if rag_store is not None and getattr(rag_store, '_closed', False) is True:
+        _init_rag()
+
+
+def _shutdown_rag() -> None:
+    if rag_store is not None:
+        rag_store.close()
+
+
+app.router.add_event_handler('startup', _startup_rag)
+app.router.add_event_handler('shutdown', _shutdown_rag)
 
 
 def _remember_supplement_reports(
@@ -5894,16 +5930,39 @@ def batch_delete_chat_sessions(body: DeleteSessionsRequest) -> Dict[str, Any]:
 @app.get("/api/rag/status")
 def rag_status() -> Dict[str, Any]:
     if rag_service is None:
-        return {"enabled": False, "reports": {}, "total_chunks": 0}
-    st = rag_service.status()
-    return {"enabled": True, **st}
+        return {"enabled": False, "reports": {}, "total_chunks": 0,
+                "snapshot_mode": _rag_snapshot_mode, "generation": None,
+                "ready": False, "writable": False}
+    try:
+        st = rag_service.status()
+        return {"enabled": True, **st, **rag_store.snapshot_info()}
+    except SnapshotUnavailableError as exc:
+        raise HTTPException(503, 'RAG 索引暂不可用') from exc
+
+
+def _require_rag_writable() -> None:
+    if rag_service is None or rag_store is None:
+        raise HTTPException(503, "RAG 知识库不可用，请检查快照状态")
+    try:
+        if not rag_store.snapshot_info()['writable']:
+            raise HTTPException(503, "RAG 知识库不可写，请检查快照状态")
+    except SnapshotUnavailableError as exc:
+        raise HTTPException(503, "RAG 知识库不可用，请检查快照状态") from exc
 
 
 @app.post("/api/rag/ingest")
 def rag_ingest() -> Dict[str, Any]:
-    if rag_service is None:
-        raise HTTPException(503, "RAG 知识库未初始化：请配置 rag.enabled")
-    task_id = task_manager.submit(lambda: asdict(rag_service.ingest_all()))
+    _require_rag_writable()
+    def _run():
+        try:
+            result = rag_service.ingest_all()
+            if result.errors:
+                raise RuntimeError('部分报告索引失败，请检查服务日志')
+            return asdict(result)
+        except Exception:
+            logger.warning('rag_ingest_task_failed')
+            raise RuntimeError('部分报告索引失败，请检查服务日志') from None
+    task_id = task_manager.submit(_run)
     if task_id is None:
         raise HTTPException(409, "已有任务进行中，请稍候")
     return {"task_id": task_id}
@@ -5924,13 +5983,16 @@ def rag_files() -> Dict[str, Any]:
 
 @app.post("/api/rag/ingest/one")
 def rag_ingest_one(body: RagIngestOneRequest) -> Dict[str, Any]:
-    if rag_service is None:
-        raise HTTPException(503, "RAG 知识库未初始化：请配置 rag.enabled")
+    _require_rag_writable()
     if body.source not in ("pdf", "analysis"):
         raise HTTPException(400, "source 仅支持 pdf / analysis")
 
     def _run() -> None:
-        rag_service.ingest_file(body.report_id, body.source)
+        try:
+            rag_service.ingest_file(body.report_id, body.source)
+        except Exception:
+            logger.warning('rag_ingest_one_task_failed')
+            raise RuntimeError('报告索引失败，请检查服务日志') from None
 
     task_id = task_manager.submit(_run)
     if task_id is None:
@@ -5940,8 +6002,7 @@ def rag_ingest_one(body: RagIngestOneRequest) -> Dict[str, Any]:
 
 @app.delete("/api/rag/index/{report_id}/{source}")
 def rag_delete_index(report_id: str, source: str) -> Dict[str, Any]:
-    if rag_service is None:
-        raise HTTPException(503, "RAG 知识库未初始化：请配置 rag.enabled")
+    _require_rag_writable()
     if source not in ("pdf", "analysis"):
         raise HTTPException(400, "source 仅支持 pdf / analysis")
     rag_service.delete_file_index(report_id, source)
