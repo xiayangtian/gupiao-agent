@@ -18,7 +18,7 @@
 方案 | 状态 | 可执行性 | 方案入口
 --- | --- | --- | ---
 | 核心可靠性 A：财报精确匹配与来源状态 | 已实现 | — | [主记录](#core-reliability-a) |
-| 核心可靠性 B1：会话保护 | 待实现 | 先补计划 | [主记录](#core-reliability-b1) |
+| 核心可靠性 B1：会话保护 | 实施中 | — | [主记录](#core-reliability-b1) |
 | 核心可靠性 B2：索引保护 | 待实现 | 先补计划 | [主记录](#core-reliability-b2) |
 | 核心可靠性 C：PDF 与队列 | 待实现 | 先补计划 | [主记录](#core-reliability-c) |
 | 可信报告元数据 D1 登记内核 | 已实现 | — | [主记录](#trusted-metadata-d1) |
@@ -47,7 +47,7 @@
 方案 | 设计文档 | 实施计划 | 实现状态 | 可执行性 | 实现证据 | 更新日期
 --- | --- | --- | --- | --- | --- | ---
 | <a id="core-reliability-a"></a>核心可靠性 A：财报精确匹配与来源状态 | [设计](specs/2026-11-09-core-reliability.md) | [计划](plans/2026-11-09-report-exact-match.md) | 已实现 | — | TASK-20261109-004；代码 `f287771`、文档 `3d841f2` 已合入 main；合入后禁网聚焦 pytest 82 passed，compileall 通过；8000 健康 200（index_ready=false）。更宽 API 回归 25 项失败与基线一致 | 2026-11-09 |
-| <a id="core-reliability-b1"></a>核心可靠性 B1：会话保护 | [设计](specs/2026-11-09-core-reliability.md) | [计划](plans/2026-11-09-session-safety.md) | 待实现 | 先补计划 | TASK-20261109-004；计划待确认，未实施验证 | 2026-11-09 |
+| <a id="core-reliability-b1"></a>核心可靠性 B1：会话保护 | [设计](specs/2026-11-09-core-reliability.md) | [计划](plans/2026-11-09-session-safety.md) | 实施中 | — | TASK-20261109-005；用户确认计划；分支 fix/chat-store-readonly；尚未实施验证 | 2026-11-09 |
 | <a id="core-reliability-b2"></a>核心可靠性 B2：索引保护 | [设计](specs/2026-11-09-core-reliability.md) | 未创建 | 待实现 | 先补计划 | TASK-20261109-004；需先证明 Chroma 切换与重启一致性 | 2026-11-09 |
 | <a id="core-reliability-c"></a>核心可靠性 C：PDF 与队列 | [设计](specs/2026-11-09-core-reliability.md) | 未创建 | 待实现 | 先补计划 | TASK-20261109-004；尚未实施验证 | 2026-11-09 |
 | <a id="chat-agent-langgraph-stage-a"></a>网页 Agent → LangGraph 迁移（阶段 A：基线与持久运行底座） | [设计](specs/2026-10-27-chat-agent-langgraph-migration-design.md) | [阶段 A](plans/2026-10-27-langgraph-agent-stage-a.md) | 已实现 | — | 任务 `TASK-20261027-013`；合并 10e0b7c（快进；含阶段 A 初始实现 e47471d）。新增 LangGraph 1.2.18、SQLite saver 3.1.2、OpenAI-compatible adapter 1.0.3（OpenAI SDK 1.109.1）；安全 state、事件白名单、checkpointer 生命周期与 smoke graph 完成。验证 `python3 -m pytest tests/unit/test_agent_graph_*.py tests/unit/test_source_call_ledger.py tests/unit/test_source_runtime.py tests/unit/test_source_adapters.py tests/unit/test_rag_policy_m2.py tests/unit/test_chat_execution.py tests/unit/test_chat_facts.py tests/unit/test_chat_evidence.py tests/unit/test_chat_verifier.py tests/unit/test_rag_context.py tests/unit/test_rag_qa.py tests/unit/test_chat_scope.py tests/unit/test_chat_request_resolution.py tests/unit/test_chat_followups.py tests/unit/test_chat_context_budget.py tests/unit/test_chat_langgraph_asgi.py tests/unit/test_chat_runs.py tests/unit/test_chat_refresh_recovery.py tests/unit/test_chat_agent_contract_baseline.py -q`（606 passed）。4 个并发线程各执行 20 个 checkpoint transition，关闭/重开后均可读且无交叉；官方 PyPI clean dependency env `pip check` 通过。阶段 B 同提交启用普通/RAG/general-web 路径，行情/研究仍未迁移。 | 2026-10-28 |
