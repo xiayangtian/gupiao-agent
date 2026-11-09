@@ -70,24 +70,9 @@ def test_owner_lock_blocks_other_process_until_last_same_process_close(tmp_path)
 
 @pytest.mark.skipif(not hasattr(os, 'fork'), reason='requires fork')
 def test_owner_lock_rejects_inherited_registry_after_fork(tmp_path):
-    owner = SnapshotCoordinator(str(tmp_path), limits=SnapshotLimits())
-    pid = os.fork()
-    if pid == 0:
-        try:
-            with owner.read():
-                os._exit(3)
-        except SnapshotUnavailableError:
-            pass
-        try:
-            SnapshotCoordinator(str(tmp_path), limits=SnapshotLimits())
-        except SnapshotBusyError:
-            os._exit(0)
-        except BaseException:
-            os._exit(2)
-        os._exit(1)
-    _, status = os.waitpid(pid, 0)
-    owner.close()
-    assert os.waitstatus_to_exitcode(status) == 0
+    script = '''import os,sys\nfrom financial_report_fetcher.rag.snapshot import SnapshotCoordinator\nfrom financial_report_fetcher.rag.snapshot_models import SnapshotLimits, SnapshotBusyError, SnapshotUnavailableError\nowner=SnapshotCoordinator(sys.argv[1], limits=SnapshotLimits())\npid=os.fork()\nif pid == 0:\n try:\n  with owner.read(): os._exit(3)\n except SnapshotUnavailableError: pass\n try: SnapshotCoordinator(sys.argv[1], limits=SnapshotLimits())\n except SnapshotBusyError: os._exit(0)\n except BaseException: os._exit(2)\n os._exit(1)\n_,status=os.waitpid(pid,0)\nowner.close()\nsys.exit(os.waitstatus_to_exitcode(status))\n'''
+    result = subprocess.run([sys.executable, '-c', script, str(tmp_path)], timeout=10, check=False)
+    assert result.returncode == 0
 
 
 @pytest.mark.parametrize('raw', [
