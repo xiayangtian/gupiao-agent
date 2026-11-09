@@ -33,7 +33,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import requests
 from pydantic import BaseModel, Field, model_validator
@@ -116,7 +116,7 @@ from .chat_verifier import (
 from .chat_scope import ScopeRequest, ScopeResolution, ScopeResolver
 from .chat_time import MarketWindow, resolve_financial_period, resolve_financial_period_range, resolve_market_window, select_market_bars
 from .market_breadth import get_market_snapshot, load_a_share_index_kline
-from .chat_store import ChatStore
+from .chat_store import ChatStore, ChatStoreReadOnlyError
 from .agent_graph.builder import build_agent_graph, build_general_chat_graph, build_market_graph
 from .agent_graph.nodes.intake import prepare_agent_graph_state
 from .agent_graph.nodes.market import source_result_from_state, source_result_to_state
@@ -166,6 +166,11 @@ ANALYSIS_DIR = os.path.join(REPORTS_DIR, "analysis")
 DATA_DIR = Path(BASE_DIR) / "data"
 
 app = FastAPI(title="财报分析工具")
+
+
+@app.exception_handler(ChatStoreReadOnlyError)
+async def _chat_store_read_only_error(request: Request, exc: ChatStoreReadOnlyError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": "会话历史无法安全写入，请检查存储状态"})
 def _positive_int_env(name: str, default: int) -> int:
     try:
         return max(1, int(os.getenv(name, str(default))))
@@ -3427,6 +3432,7 @@ async def chat_stream(body: StreamChatRequest, request: Request) -> StreamingRes
     """Return a stream immediately; blocking planning and orchestration run in a bounded worker."""
     if not body.question.strip():
         raise HTTPException(400, "问题不能为空")
+    chat_store.require_writable()
     session = chat_store.get_or_create(body.session_id)
     sid = session["id"]
     run_id = uuid.uuid4().hex
@@ -5288,6 +5294,7 @@ def get_research_run(run_id: str, session_id: str = Query(...)) -> Dict[str, Any
 
 @app.post("/api/chat/research/{run_id}/resume")
 async def resume_research_run(run_id: str, body: ResumeResearchRequest, request: Request) -> StreamingResponse:
+    chat_store.require_writable()
     research_run = chat_store.get_research_run(body.session_id, run_id)
     if research_run is None:
         raise HTTPException(404, "研究运行不存在")
@@ -5381,6 +5388,7 @@ async def resolve_chat_supplement(
     授权只在一次性登记表中生效且与会话绑定：跨会话、重放、过期、超限、篡改
     候选都返回 409 且不调用下载器；拒绝或全部失败仍基于现有证据给出回答。
     """
+    chat_store.require_writable()
     started_at = time.perf_counter()
     _require_ai()
     if rag_qa is None:

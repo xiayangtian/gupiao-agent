@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from webapp.chat_models import AnswerRun, EvidenceArtifact, Scope
-from webapp.chat_store import ChatStore
+from webapp.chat_store import ChatStore, ChatStoreReadOnlyError
 
 
 def _stopped_run_with_pdf_artifact() -> AnswerRun:
@@ -343,9 +343,7 @@ def test_load_survives_non_mapping_supplements_field(tmp_path):
     assert store.get_session("s1")["messages"][0]["content"] == "问题"
     assert store.get_supplement("sup-1") is None
 
-    sid = store.create_session()["id"]
-    assert store.save_supplement(_supplement_request(sid))["session_id"] == sid
-
-    reloaded = ChatStore(str(path))
-    assert sorted(session["id"] for session in reloaded.list_sessions()) == sorted(["s1", sid])
-    assert reloaded.get_supplement("sup-1")["session_id"] == sid
+    before = path.read_bytes()
+    with pytest.raises(ChatStoreReadOnlyError):
+        store.create_session()
+    assert path.read_bytes() == before

@@ -10,6 +10,7 @@ import logging
 import os
 import threading
 import uuid
+from functools import wraps
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -49,11 +50,16 @@ def _message_now_iso() -> str:
     return datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
 
 
+class ChatStoreReadOnlyError(RuntimeError):
+    """会话数据不能安全写入。"""
+
+
 class ChatStore:
     def __init__(self, path: Optional[str] = None) -> None:
         self.path = path or DEFAULT_PATH
         self._lock = threading.RLock()
         self._session_delete_hooks: List[Callable[[str], None]] = []
+        self._read_only = False
         self._data = self._load()
 
     # ── 持久化 ──────────────────────────────────────────────
@@ -74,39 +80,92 @@ class ChatStore:
         normalized["messages"] = [cls._normalize_message(message) for message in messages]
         return normalized
 
+    @staticmethod
+    def _preserves_original(original: Any, normalized: Any) -> bool:
+        if isinstance(original, dict):
+            return isinstance(normalized, dict) and all(
+                key in normalized and ChatStore._preserves_original(value, normalized[key])
+                for key, value in original.items()
+            )
+        if isinstance(original, list):
+            return isinstance(normalized, list) and len(original) == len(normalized) and all(
+                ChatStore._preserves_original(a, b) for a, b in zip(original, normalized)
+            )
+        return type(original) is type(normalized) and original == normalized
+
+    @staticmethod
+    def _unique_object(pairs: list) -> Dict[str, Any]:
+        result: Dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
     def _load(self) -> Dict[str, Any]:
+        empty = {"schema_version": 2, "sessions": [], "supplements": {}, "research_runs": {}}
         try:
+            # os.replace would replace a file symlink itself rather than its target.
+            if os.path.islink(self.path):
+                self._read_only = True
             with open(self.path, encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict) and isinstance(data.get("sessions"), list):
-                supplements = data.get("supplements")
-                if not isinstance(supplements, Mapping):
-                    # 旧版或损坏的 supplements 字段（如数组）一律忽略，不影响会话读取。
-                    supplements = {}
-                return {
-                    "schema_version": 2,
-                    "sessions": [
-                        self._normalize_session(session)
-                        for session in data["sessions"]
-                        if isinstance(session, Mapping)
-                    ],
-                    "supplements": {
-                        str(key): dict(value)
-                        for key, value in supplements.items()
-                        if isinstance(value, Mapping)
-                    },
-                    "research_runs": {
-                        str(key): dict(value)
-                        for key, value in (data.get("research_runs") or {}).items()
-                        if isinstance(value, Mapping) and isinstance(value.get("session_id"), str)
-                        and isinstance(value.get("run"), Mapping)
-                    } if isinstance(data.get("research_runs", {}), Mapping) else {},
-                }
-        except (OSError, json.JSONDecodeError, ValueError):
-            pass
-        return {"schema_version": 2, "sessions": [], "supplements": {}, "research_runs": {}}
+                data = json.load(f, object_pairs_hook=self._unique_object)
+        except FileNotFoundError:
+            if os.path.lexists(self.path):
+                self._read_only = True
+                logger.error("会话存储路径不可用，已进入只读模式")
+            return empty
+        except (OSError, UnicodeError, ValueError):
+            self._read_only = True
+            logger.error("会话存储无法安全读取，已进入只读模式")
+            return empty
+        if not isinstance(data, dict) or not isinstance(data.get("sessions"), list):
+            self._read_only = True
+            return empty
+        version = data.get("schema_version", 1)
+        if type(version) is not int or version not in (1, 2):
+            self._read_only = True
+        result = dict(data)  # 保留未知顶层字段，避免正常写入时丢失。
+        result["schema_version"] = 2
+        result["sessions"] = []
+        seen = set()
+        for session in data["sessions"]:
+            try:
+                if not isinstance(session, Mapping) or not isinstance(session.get("id"), str) or not session["id"] or session["id"] in seen:
+                    raise ValueError("invalid session identity")
+                normalized = self._normalize_session(session)
+                if not self._preserves_original(session, normalized):
+                    self._read_only = True
+                result["sessions"].append(normalized)
+                seen.add(session["id"])
+            except (TypeError, ValueError, KeyError):
+                self._read_only = True
+        for key in ("supplements", "research_runs"):
+            values = data.get(key, {})
+            if not isinstance(values, Mapping):
+                self._read_only = True
+                result[key] = {}
+                continue
+            result[key] = {}
+            for item_id, value in values.items():
+                valid = isinstance(value, Mapping)
+                if key == "research_runs" and valid:
+                    valid = isinstance(value.get("session_id"), str) and isinstance(value.get("run"), Mapping)
+                if not valid:
+                    self._read_only = True
+                    continue
+                result[key][item_id] = dict(value)
+        if self._read_only:
+            logger.error("会话存储包含无法安全保存的数据，已进入只读模式")
+        return result
+
+    def require_writable(self) -> None:
+        with self._lock:
+            if self._read_only:
+                raise ChatStoreReadOnlyError("会话历史无法安全写入，请先检查存储文件")
 
     def _save(self) -> None:
+        self.require_writable()
         self._data["schema_version"] = 2
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
@@ -222,6 +281,15 @@ class ChatStore:
 
     # ── 写入 ────────────────────────────────────────────────
 
+    @staticmethod
+    def _write_guard(method: Callable) -> Callable:
+        @wraps(method)
+        def guarded(self, *args, **kwargs):
+            self.require_writable()
+            return method(self, *args, **kwargs)
+        return guarded
+
+    @_write_guard
     def create_session(self) -> Dict[str, Any]:
         with self._lock:
             now = _now_iso()
@@ -236,6 +304,7 @@ class ChatStore:
             self._save()
             return dict(session)
 
+    @_write_guard
     def get_or_create_empty(self) -> Dict[str, Any]:
         """已有「未对话过的新会话」（空会话）则复用，否则新建。
 
@@ -248,6 +317,7 @@ class ChatStore:
                     return dict(s)
             return self.create_session()
 
+    @_write_guard
     def get_or_create(self, sid: Optional[str]) -> Dict[str, Any]:
         """按 id 取会话；不存在或未传 id 时创建独立新会话"""
         if sid:
@@ -256,6 +326,7 @@ class ChatStore:
                 return existing
         return self.create_session()
 
+    @_write_guard
     def rename_session(self, sid: str, title: str) -> Optional[Dict[str, Any]]:
         """重命名会话标题；不存在返回 None"""
         title = (title or "").strip()
@@ -315,6 +386,7 @@ class ChatStore:
             now = now.replace(tzinfo=timezone.utc)
         return now.astimezone(timezone.utc)
 
+    @_write_guard
     def save_pending(self, sid: str, pending: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         """Replace a session's single validated clarification slot."""
         record = self._normalize_pending(pending)
@@ -328,6 +400,7 @@ class ChatStore:
                 return json.loads(json.dumps(record, ensure_ascii=False))
         return None
 
+    @_write_guard
     def consume_pending(self, sid: str, *, now: datetime, expected_version: str) -> Optional[Dict[str, Any]]:
         """Atomically consume an unexpired slot once, bound to its session and version."""
         current = self._utc_now(now)
@@ -361,6 +434,7 @@ class ChatStore:
                 return json.loads(json.dumps(record, ensure_ascii=False))
         return None
 
+    @_write_guard
     def clear_pending(self, sid: str) -> bool:
         with self._lock:
             for session in self._data["sessions"]:
@@ -371,6 +445,7 @@ class ChatStore:
                 return True
         return False
 
+    @_write_guard
     def append_clarification(
         self, sid: str, question: str, reply: str, pending: Mapping[str, Any],
     ) -> Optional[Dict[str, Any]]:
@@ -397,6 +472,7 @@ class ChatStore:
 
     # ── 补充授权请求 ────────────────────────────────────────
 
+    @_write_guard
     def save_supplement(self, request: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         """持久化补充授权请求；会话不存在返回 None，已绑定的会话不可更换。"""
         if not isinstance(request, Mapping):
@@ -426,6 +502,7 @@ class ChatStore:
                 return None
             return json.loads(json.dumps(record, ensure_ascii=False))
 
+    @_write_guard
     def save_research_run(self, sid: str, run: ResearchRun) -> Optional[Dict[str, Any]]:
         """Persist a complete M3 run under its owner; no cross-session lookup exists."""
         if not isinstance(run, ResearchRun):
@@ -456,6 +533,7 @@ class ChatStore:
         with self._lock:
             self._session_delete_hooks.append(hook)
 
+    @_write_guard
     def delete_session(self, sid: str) -> bool:
         """删除会话；不存在返回 False，并在持久化后通知关联的派生索引。"""
         with self._lock:
@@ -505,6 +583,7 @@ class ChatStore:
             return dict(session)
         return None
 
+    @_write_guard
     def append_turn(
         self,
         sid: str,
@@ -523,6 +602,7 @@ class ChatStore:
         with self._lock:
             return self._append_normalized_messages(sid, messages)
 
+    @_write_guard
     def append_messages(
         self,
         sid: str,
