@@ -9,6 +9,7 @@ financial_report_fetcher.datasource
 
 import datetime
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 from functools import lru_cache
@@ -16,6 +17,7 @@ from functools import lru_cache
 import requests
 
 from financial_report_fetcher.models import ReportMeta, ReportType
+from financial_report_fetcher.exceptions import ReportSourceError
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +163,10 @@ class CNINFODatasource:
         List[ReportMeta]
             匹配的财报元信息列表。
         """
-        self._ensure_stock_map()
+        try:
+            self._ensure_stock_map()
+        except Exception as exc:
+            raise ReportSourceError("财报数据源暂时不可用") from exc
 
         if stock_code not in self._stock_map:
             logger.warning("未找到股票代码 %s，跳过查询", stock_code)
@@ -173,7 +178,10 @@ class CNINFODatasource:
         # 公告查询范围需要比报告期范围更宽：
         # 年报通常在次年 3~4 月发布，半年报/季报也可能延迟，
         # 因此 seDate 的 end 向后扩展一年以确保不漏
-        cninfo_end = end_date.replace(year=end_date.year + 1)
+        try:
+            cninfo_end = end_date.replace(year=end_date.year + 1)
+        except ValueError:
+            cninfo_end = end_date.replace(year=end_date.year + 1, day=28)
 
         for rt in report_types:
             categories = _CATEGORY_MAP.get(rt)
@@ -191,9 +199,9 @@ class CNINFODatasource:
                         start_date=start_date,
                         end_date=cninfo_end,
                     )
-                except Exception:
-                    logger.exception("查询 %s 的 %s 公告失败", stock_code, cat)
-                    continue
+                except Exception as exc:
+                    logger.warning("财报来源查询失败：code=%s category=%s error_type=%s", stock_code, cat, type(exc).__name__)
+                    raise ReportSourceError("财报数据源暂时不可用") from exc
 
                 for e in entries:
                     # 跳过英文版和摘要版，仅保留正式中文报告
@@ -203,6 +211,14 @@ class CNINFODatasource:
 
                     # 从标题推断报告期
                     period = self._infer_period(title, e.announcement_time)
+                    expected_type = (
+                        ReportType.ANNUAL if period and period.month == 12 else
+                        ReportType.SEMI_ANNUAL if period and period.month == 6 else
+                        ReportType.QUARTERLY if period and period.month in (3, 9) else None
+                    )
+                    if period is None or expected_type != rt or not start_date <= period <= end_date:
+                        logger.warning("跳过无法匹配请求范围或类型的财报：code=%s", stock_code)
+                        continue
 
                     download_url = CNINFO_PDF_BASE + e.adjunct_url
 
@@ -342,45 +358,22 @@ class CNINFODatasource:
     @staticmethod
     def _infer_period(
         title: str, announcement_time: datetime.datetime
-    ) -> datetime.date:
-        """
-        从公告标题或时间推断报告期（通常是年报的年末日期）。
-
-        规则：
-        - 年报：标题中出现的年份的 12 月 31 日
-        - 半年报：标题中出现的年份的 6 月 30 日
-        - 一季报：标题中出现的年份的 3 月 31 日
-        - 三季报：标题中出现的年份的 9 月 30 日
-        - 无法推断时回退到公告时间的年份
-
-        参数
-        ----
-        title : str
-            公告标题
-        announcement_time : datetime
-            公告时间
-
-        返回
-        ----
-        date
-            推断的报告期
-        """
-        import re
-
-        year = announcement_time.year
-
-        # 从标题中提取年份
-        year_match = re.search(r"(\d{4})", title)
-        if year_match:
-            year = int(year_match.group(1))
-
-        # 判断报告类型
-        if "一季报" in title or "一季" in title or "第一季度" in title:
-            return datetime.date(year, 3, 31)
-        if "半年报" in title or "半年" in title or "中期报告" in title or "中报" in title:
-            return datetime.date(year, 6, 30)
-        if "三季报" in title or "三季" in title or "第三季度" in title:
-            return datetime.date(year, 9, 30)
-
-        # 年报或其他 → 12月31日
-        return datetime.date(year, 12, 31)
+    ) -> Optional[datetime.date]:
+        """提取标题明确声明的唯一年份和报告类型；公告时间不证明报告期。"""
+        del announcement_time
+        years = {int(value) for value in re.findall(r"(?<!\d)((?:19|20)\d{2})(?!\d)", title)}
+        if len(years) != 1:
+            return None
+        kinds = []
+        if re.search(r"一季报|第一季度|1季度", title):
+            kinds.append((3, 31))
+        if re.search(r"半年报|半年度报告|中期报告|中报", title):
+            kinds.append((6, 30))
+        if re.search(r"三季报|第三季度|3季度", title):
+            kinds.append((9, 30))
+        if re.search(r"(?<!半)年度报告|(?<!半)年报(?!告)", title):
+            kinds.append((12, 31))
+        if len(kinds) != 1:
+            return None
+        month, day = kinds[0]
+        return datetime.date(next(iter(years)), month, day)

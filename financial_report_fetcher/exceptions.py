@@ -10,6 +10,10 @@ class FetcherBaseError(Exception):
     """所有自定义异常的基类"""
 
 
+class ReportSourceError(FetcherBaseError):
+    """财报来源不可用，不能视为无报告。"""
+
+
 class ConfigFileNotFoundError(FetcherBaseError):
     """
     配置文件不存在时抛出。

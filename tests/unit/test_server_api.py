@@ -4412,6 +4412,19 @@ class TestChatSupplementApi:
         assert done["run"]["status"] == "partial"
         assert supplement_env["downloader"].calls == []
 
+    def test_supplement_source_failure_is_not_reported_as_no_candidates(
+        self, client, supplement_env,
+    ):
+        from financial_report_fetcher.exceptions import ReportSourceError
+        server.datasource.fetch_reports.side_effect = ReportSourceError("secret source detail")
+        events = _read_sse(client.post("/api/chat/stream", json=_supplement_question()))
+        done = _event(events, "done")
+        assert done["run"]["status"] == "partial"
+        assert "数据源暂时不可用" in done["answer"]
+        assert "secret" not in done["answer"]
+        assert "supplement_needed" not in [name for name, _ in events]
+        assert supplement_env["downloader"].calls == []
+
     def test_chat_tool_defs_includes_supplement_request_tool(self, monkeypatch):
         """问答工具定义必须包含受控补报工具，否则模型无法申请授权。"""
         class FakeSearch:

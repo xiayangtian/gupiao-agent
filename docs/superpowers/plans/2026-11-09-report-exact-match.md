@@ -28,6 +28,7 @@
 
 - [ ] 使用 fake datasource 构造请求 `2024-12-31` 而只返回 `2025-12-31`、错误公司和错误类型，均应404，禁止调用下载/分析；不支持的报告期日期应400；上游 `ReportSourceError` 在报告列表和单报查询均为安全503；无匹配仍为404。
 - [ ] 运行上述新测试确认行为红灯；修改 `_report_type_for_period` / `_find_report_meta` 和列表入口，精确匹配并捕获 `ReportSourceError`，不在响应返回原始异常。
+- [ ] 补充财报 SSE 流需区分来源失败与无候选：在 `TestChatSupplementApi` 注入 `ReportSourceError`，断言 `partial` 明确提示数据源暂不可用、不下载、不泄露异常；先红后绿，正常无候选行为不变。
 - [ ] 重新运行新测试，并运行 datasource、downloader、报告 server API 的直接回归。出现失败先与 main 基线比较，不掩盖新增失败。
 
 ## Task 3：交付

@@ -50,6 +50,7 @@ from financial_report_fetcher.analyzer import (
     clean_analysis_payload,
 )
 from financial_report_fetcher.datasource import CNINFODatasource
+from financial_report_fetcher.exceptions import ReportSourceError
 from financial_report_fetcher.downloader import ReportDownloader
 from financial_report_fetcher.models import DownloadStatus, ReportMeta, ReportType
 from financial_report_fetcher.report_identity import build_report_id
@@ -1350,11 +1351,13 @@ class FavoriteRunRequest(BaseModel):
 
 def _report_type_for_period(period: dt.date) -> ReportType:
     """按报告期月推断财报类型：3/9 月=季报，6 月=半年报，12 月=年报"""
-    if period.month == 6:
+    if (period.month, period.day) == (6, 30):
         return ReportType.SEMI_ANNUAL
-    if period.month in (3, 9):
+    if (period.month, period.day) in {(3, 31), (9, 30)}:
         return ReportType.QUARTERLY
-    return ReportType.ANNUAL
+    if (period.month, period.day) == (12, 31):
+        return ReportType.ANNUAL
+    raise HTTPException(400, "报告期必须为季度、半年或年度期末日期")
 
 
 def _parse_period(value: str) -> dt.date:
@@ -1374,16 +1377,17 @@ def _find_report_meta(code: str, period: dt.date) -> ReportMeta:
             start_date=period,
             end_date=period,
         )
-    except requests.exceptions.RequestException as exc:
-        logger.warning("查询 %s 财报元数据失败：%s", code, exc)
+    except (requests.exceptions.RequestException, ReportSourceError) as exc:
+        logger.warning("查询 %s 财报元数据失败，异常类型：%s", code, type(exc).__name__)
         raise HTTPException(
             503, "财报数据源暂时不可用，请稍后重试"
         ) from exc
-    if not reports:
+    matching = [r for r in reports if r.company_id == code and r.period == period and r.report_type == rt]
+    if not matching:
         raise HTTPException(
             404, f"{code} 在 {period.isoformat()} 无 {rt.value} 财报"
         )
-    return min(reports, key=lambda r: abs((r.period - period).days))
+    return matching[0]
 
 
 def _local_pdf_path(meta: ReportMeta) -> str:
@@ -1798,16 +1802,15 @@ def list_reports(
     if not stock_index.is_valid_code(code):
         raise HTTPException(404, f"未知股票代码：{code}")
 
-    reports = datasource.fetch_reports(
-        stock_code=code,
-        report_types=[
-            ReportType.ANNUAL,
-            ReportType.SEMI_ANNUAL,
-            ReportType.QUARTERLY,
-        ],
-        start_date=start_date,
-        end_date=end_date,
-    )
+    try:
+        reports = datasource.fetch_reports(
+            stock_code=code,
+            report_types=[ReportType.ANNUAL, ReportType.SEMI_ANNUAL, ReportType.QUARTERLY],
+            start_date=start_date,
+            end_date=end_date,
+        )
+    except (requests.exceptions.RequestException, ReportSourceError) as exc:
+        raise HTTPException(503, "财报数据源暂时不可用，请稍后重试") from exc
     reports.sort(key=lambda r: r.period, reverse=True)
     analyzed = analyzed_periods_for_code(ANALYSIS_DIR, code)
     items = [
@@ -2580,8 +2583,7 @@ def _indexed_report_ids() -> List[str]:
 def _fetch_supplement_reports(scope: Scope, needs: List[Dict[str, Any]]) -> List[ReportMeta]:
     """按受控披露需求查询目标公司的报告元数据。
 
-    只查询当前 Scope 的公司；查询失败或需求非法时返回空列表（按现有证据回答，
-    不下载、不向调用方抛异常）。
+    只查询当前 Scope 的公司；需求非法返回空列表，来源失败抛出受控异常以区分无候选。
     """
     if scope.mode != "company_only" or not scope.companies:
         return []
@@ -2605,9 +2607,9 @@ def _fetch_supplement_reports(scope: Scope, needs: List[Dict[str, Any]]) -> List
             start_date=dt.date(min(period.year for period in periods) - 2, 1, 1),
             end_date=max(periods),
         ))
-    except Exception:
-        logger.warning("补充财报候选查询失败，按现有证据回答", exc_info=True)
-        return []
+    except Exception as exc:
+        logger.warning("补充财报候选查询失败：%s", type(exc).__name__)
+        raise ReportSourceError("财报数据源暂时不可用") from exc
 
 
 def _handle_supplement_request(payload: Dict[str, Any]) -> bool:
@@ -4986,9 +4988,21 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
 
                 if state.supplement_request is not None:
                     # 模型申请补充财报：解析受控候选并暂停等待用户授权。
-                    proposal = _propose_supplement(
-                        sid, body.question, scope, state.supplement_request
-                    )
+                    try:
+                        proposal = _propose_supplement(
+                            sid, body.question, scope, state.supplement_request
+                        )
+                    except ReportSourceError:
+                        unavailable = "财报数据源暂时不可用，无法确认是否有可补充的报告，请稍后重试。"
+                        run = _persist("partial", unavailable)
+                        yield _sse("done", {
+                            "answer": unavailable,
+                            "citations": [],
+                            "session_id": sid,
+                            "run": run.to_dict(),
+                            "elapsed_seconds": round(time.perf_counter() - started_at, 3),
+                        })
+                        return
                     if proposal is not None:
                         run = _persist(
                             "waiting_consent", _SUPPLEMENT_WAITING_TEXT,
