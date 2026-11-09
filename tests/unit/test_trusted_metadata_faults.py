@@ -77,3 +77,60 @@ def test_begin_timeout_is_storage_error(tmp_path):
     with MetadataStore(db) as s:
         assert s.list_audit(operation_id='timeout') == ()
         assert len(s.list_revisions(a.asset_id)) == 1
+
+@pytest.mark.parametrize('field,value', [('reason', '\ud800'), ('basename', '\ud800.pdf'),
+                                         ('reason', '\x00'), ('basename', 'x\x00.pdf')])
+def test_invalid_text_rejected_before_sql(tmp_path, field, value):
+    from financial_report_fetcher.trusted_metadata_models import ValidationError
+    with MetadataStore(tmp_path/'m.sqlite3') as s:
+        statements = []
+        s.connection.set_trace_callback(statements.append)
+        args = dict(pdf_hash=H, basename='a.pdf', expected_locator_version=0,
+                    operation_id='create', actor=ACTOR, reason='reason')
+        args[field] = value
+        with pytest.raises(ValidationError):
+            s.create_asset(**args)
+        assert statements == []
+        s.connection.set_trace_callback(None)
+        assert s.connection.execute('select count(*) from operations').fetchone()[0] == 0
+        assert s.connection.execute('select count(*) from audit').fetchone()[0] == 0
+
+
+def test_unicode_text_preserved(tmp_path):
+    with MetadataStore(tmp_path/'m.sqlite3') as s:
+        result = s.create_asset(pdf_hash=H, basename='报告😀.pdf', expected_locator_version=0,
+                                operation_id='unicode', actor=ACTOR, reason='确认😀')
+        assert result.locator.basename == '报告😀.pdf'
+        assert s.list_audit(operation_id='unicode')[0].reason == '确认😀'
+
+
+def test_engine_deferred_foreign_key_commit_failure(tmp_path):
+    db = tmp_path/'m.sqlite3'
+    a = setup(db)
+    with MetadataStore(db) as s:
+        # Synthetic objects are added only after the production schema was validated.
+        s.connection.executescript('''
+            CREATE TABLE synthetic_parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE synthetic_child(id INTEGER REFERENCES synthetic_parent(id)
+                DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER synthetic_failure AFTER INSERT ON audit
+                WHEN NEW.operation_id = 'engine_fault'
+                BEGIN INSERT INTO synthetic_child VALUES (1); END;
+        ''')
+        statements = []
+        s.connection.set_trace_callback(statements.append)
+        with pytest.raises(StorageError) as error:
+            s.revoke(asset_id=a.asset_id, expected_revision=1, expected_hash=H,
+                     operation_id='engine_fault', actor=ACTOR, reason='revoke')
+        assert isinstance(error.value.__cause__, sqlite3.IntegrityError)
+        assert 'COMMIT' in statements and 'ROLLBACK' in statements
+        assert not s.connection.in_transaction
+        assert len(s.list_revisions(a.asset_id)) == 1
+        assert s.list_audit(operation_id='engine_fault') == ()
+        assert s.connection.execute("select count(*) from operations where operation_id='engine_fault'").fetchone()[0] == 0
+        assert s.connection.execute('select count(*) from synthetic_child').fetchone()[0] == 0
+    with MetadataStore(db) as s:
+        assert len(s.list_revisions(a.asset_id)) == 1
+        assert s.list_audit(operation_id='engine_fault') == ()
+        assert s.connection.execute("select count(*) from operations where operation_id='engine_fault'").fetchone()[0] == 0
+        assert s.connection.execute('select count(*) from synthetic_child').fetchone()[0] == 0

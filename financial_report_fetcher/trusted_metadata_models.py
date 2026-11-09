@@ -80,9 +80,17 @@ def _integer(value, minimum=1):
         raise ValidationError('invalid integer')
 
 
+def _utf8(value):
+    try:
+        value.encode('utf-8', errors='strict')
+    except UnicodeEncodeError as exc:
+        raise ValidationError('invalid text') from exc
+
+
 def _reason(value):
     if not isinstance(value, str) or not value.strip() or len(value) > 1000 or '\x00' in value:
         raise ValidationError('invalid reason')
+    _utf8(value)
 
 
 def _basename(value):
@@ -90,6 +98,7 @@ def _basename(value):
             '/' in value or '\\' in value or '\x00' in value or
             not value.lower().endswith('.pdf')):
         raise ValidationError('invalid basename')
+    _utf8(value)
 
 
 @dataclass(frozen=True)
@@ -149,7 +158,10 @@ class Declaration:
         _reason(self.reason)
         if not isinstance(self.confirmed_at, str) or not self.confirmed_at:
             raise ValidationError('invalid confirmation time')
-        if self.supersedes_revision != (None if self.revision == 1 else self.revision - 1) or isinstance(self.supersedes_revision, bool):
+        _utf8(self.confirmed_at)
+        if self.revision > 1:
+            _integer(self.supersedes_revision)
+        if self.supersedes_revision != (None if self.revision == 1 else self.revision - 1):
             raise ValidationError('invalid predecessor')
 
 
@@ -209,6 +221,8 @@ class AuditEvent:
             raise ValidationError('invalid outcome')
         if self.error_code is not None and not isinstance(self.error_code, str):
             raise ValidationError('invalid error')
+        if self.error_code is not None:
+            _utf8(self.error_code)
         if self.asset_id is not None:
             _match(self.asset_id, r'[0-9a-f]{32}')
         if self.pdf_hash is not None:
@@ -220,3 +234,4 @@ class AuditEvent:
         _reason(self.reason)
         if not isinstance(self.occurred_at, str) or not self.occurred_at:
             raise ValidationError('invalid event time')
+        _utf8(self.occurred_at)

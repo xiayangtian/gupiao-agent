@@ -83,3 +83,13 @@ def test_audit_event_strict_fields():
                     {'before_revision': False}, {'actor': 'bad'}, {'reason': ''}):
         with pytest.raises(ValidationError):
             replace(e, **changes)
+
+
+@pytest.mark.parametrize('predecessor', [1.0, True, '1'])
+def test_declaration_predecessor_requires_integer(predecessor):
+    from financial_report_fetcher.trusted_metadata_models import Declaration
+    args = ('a'*32, 2, 'confirmed', 'sha256:'+'a'*64, valid_claim(),
+            'local-uid:1000', 'user_declaration', 'reason', 'now')
+    with pytest.raises(ValidationError):
+        Declaration(*args, predecessor)
+    assert Declaration(*args, 1).supersedes_revision == 1
