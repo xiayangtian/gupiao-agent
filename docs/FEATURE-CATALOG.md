@@ -15,6 +15,7 @@
 
 | 功能 | 用户能力 | 实现入口 | 验证入口 | 最近变更 |
 | --- | --- | --- | --- | --- |
+| [可信报告元数据 D1 登记内核](#trusted-metadata-d1-kernel) | 独立内核，不接入在线问答 | `financial_report_fetcher/trusted_metadata.py`、`financial_report_fetcher/trusted_metadata_models.py` | `tests/unit/test_trusted_metadata_{faults,locators,models,schema,transactions}.py` | `16cdeff`：建立可信登记与审计内核，合成 SQLite 聚焦验证 102 passed；不改变现有在线路径 |
 | [财报发现、下载与预览](#report-download) | 查询公司、下载本地 PDF、在浏览器预览 | `datasource.py`、`downloader.py`、`webapp/server.py` | `test_downloader.py`、`test_download_flow.py` | 见设计台账登记证据 |
 | [证据化财报分析](#evidence-analysis) | 对单份财报生成可回溯分析、事实和证据 | `analysis_pipeline.py`、`evidence/`、`facts.py` | `test_analysis_pipeline.py`、`test_evidence_*.py` | 见设计台账登记证据 |
 | [分析阅读、历史与可视化](#analysis-reading) | 渐进式主题阅读、历史报告、财务结构图表 | `analysis_workflow.js`、`analysis_visualizations.js`、`history.py` | `test_progressive_analysis_ui.py`、`test_visualizations.py` | `17e4dab`、`1107509` |
@@ -26,6 +27,15 @@
 | [本机 Pi 代码改进闭环](#pi-improvement-loop) | 开发者显式启动本机 Pi，在隔离 worktree 内默认/最多 20 轮改进并逐轮离线验证；`repo_search` 支持目录递归或单文件目标，并沿用忽略、路径与符号链接保护；`extension_error` 在每轮最多自动重试一次；不参与在线应用请求，不自动合并/推送/重启 | `scripts/pi_improvement/cli.py`、`controller.py`、`pi_runner.py`、`pi_tools.ts`、`pi_tools_core.mjs`、`validation.py`、`worktree.py`、`reporting.py` | `tests/unit/test_pi_improvement_cli.py`、`test_pi_improvement_controller.py`、`test_pi_improvement_runner.py`、`test_pi_improvement_validation.py`、`test_pi_improvement_worktree.py`、`test_pi_improvement_tools.py` | `3a52df1`：阶段 1 CLI、有界控制器、固定工具边界与 fail-closed sandbox 验证已快进合入；宿主聚焦回归 108 passed，clean-worktree sandbox 回归 106 passed / 2 skipped；无真实 Pi/Provider 请求。`c86b85d`：preflight 增加 run-id 目标唯一性与 main worktree 改动数量检查，报告路径与 controller sidecar 对齐；仅本地只读检查。`add1345`：将 `setActiveTools` 延后到 Pi `session_start`，修复当前 Pi CLI 的扩展加载失败；宿主111 passed、sandbox 109 passed / 2 skipped，PI_OFFLINE 无 prompt RPC 扩展加载 smoke 成功。`a7a3c1c`：runner新增allowlist失败分类与usage保留，原始stderr/provider错误仅在进程内分类、不写入报告；聚焦回归115 passed。`a4519cc`：CLI验证context-file后传递相对路径，供新建目标worktree读取基线文件；宿主聚焦回归116 passed，sandbox 60 passed。`f5df4a9`：repo_read支持有界1-based `start_line`/`max_lines` 分块读取大文件（4 MiB文件/24 KiB响应上限），路径保护不变，`repo_edit`文件上限320 KiB、`repo_write`保持128 KiB；宿主聚焦121 passed、sandbox 31 passed。`9559c8b`：repo_edit对既有常规文件支持≤320 KiB唯一精确替换，repo_write仍128 KiB；host suite 124 passed，sandbox 34 passed。`99e7759`：`repo_search` 支持指定单个文件并保留目录搜索行为；显式文件目标继续遵循 `.gitignore`、路径保护、大小/输出限制和不跟随符号链接规则。固定 sandbox 聚焦验证 27 passed；Node 语法检查与 `git diff --check` 通过；无真实 Pi/Provider 请求。`097c1be`：Pi 调用在 `extension_error` 时先校验工作区路径，满足安全条件则同一改进轮自动重试一次；重试提示不包含原始错误，usage/诊断逐次记录，重复错误仍停止。OS sandbox 的 controller/runner 聚焦测试 46 passed；`compileall` 与 `git diff --check` 通过。`8229d33`：修复20轮容量遗漏的扩展硬编码5轮上限；runner从共享 `MAX_ROUNDS` 注入可信环境，`pi_tools.ts`/core统一校验轮号，权限边界不变。固定 OS sandbox 的 CLI/controller/models/runner/worktree/tools/design registry 测试 125 passed；Node core语法检查和 `git diff --check` 通过。`0142cf3`：固定验证器输出上限不再把已通过的沙箱验证变成失败：超出 256 KiB 时保留 192 KiB 头部 + 64 KiB 尾部并标记省略字节数，`passed` 仅由 pytest 与 `git diff --check` 退出码决定；新增两项有界进程回归，固定 OS sandbox 验证 validation/runner/controller/tools/design registry 94 passed / 2 skipped |
 
 ---
+
+<a id="trusted-metadata-d1-kernel"></a>
+## 可信报告元数据 D1 登记内核
+
+**目的与边界**：`16cdeff` 建立独立登记内核；不接入真实 PDF、在线旧库或现有财报问答，不代表可信问答已上线。
+
+**实现入口**：`financial_report_fetcher/trusted_metadata.py` 与 `financial_report_fetcher/trusted_metadata_models.py`。操作和审计保持事务一致；相同操作 ID 重放原结果或失败，异参复用审计；永久 hash block 和不可变历史受保护，`require_confirmed` 才是当前可信使用门，历史重放及 `get.status` 不是使用许可。
+
+**验证入口**：`tests/unit/test_trusted_metadata_faults.py`、`test_trusted_metadata_locators.py`、`test_trusted_metadata_models.py`、`test_trusted_metadata_schema.py`、`test_trusted_metadata_transactions.py`（均在 `tests/unit/`）。合入后 git archive、合成 SQLite、禁网络 sandbox 聚焦 102 passed；sandbox 不提供文件隔离。
 
 <a id="report-download"></a>
 ## 财报发现、下载与预览
