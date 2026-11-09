@@ -4,12 +4,19 @@
 Embedding 通过构造注入的 embedder 计算（生产 LocalEmbedder，测试 FakeEmbedder）。
 """
 
+import hashlib
 import logging
-from typing import Any, Dict, List, Optional
+import math
+import numbers
+import struct
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any, Dict, List, Mapping, Optional
 
 import chromadb
 
 from .chunking import Chunk
+from .snapshot_models import SnapshotWriteError, canonical
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +34,90 @@ def _clean_meta(chunk: Chunk) -> Dict[str, Any]:
         meta["page"] = chunk.page
     meta.update({k: v for k, v in chunk.meta.items() if v is not None})
     return meta
+
+
+@dataclass(frozen=True)
+class PreparedRecord:
+    id: str
+    text: str
+    metadata: Mapping[str, Any]
+    embedding: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class PreparedReplacement:
+    report_id: str
+    source: str | None
+    records: tuple[PreparedRecord, ...]
+    embedding_model: str
+    embedding_dimension: int
+    input_digest: str
+
+
+def prepare_snapshot_replacement(chunks: List[Chunk], *, report_id: str,
+                                 source: str | None, embedder: Any,
+                                 embedding_model: str,
+                                 expected_dimension: int | None = None) -> PreparedReplacement:
+    """Freeze validated new records in memory before any snapshot mutation."""
+    if (not isinstance(report_id, str) or not report_id or source not in (None, 'pdf', 'analysis')
+            or not isinstance(embedding_model, str) or not embedding_model.strip()
+            or not isinstance(chunks, list) or not chunks
+            or (expected_dimension is not None and (type(expected_dimension) is not int or expected_dimension <= 0))):
+        raise SnapshotWriteError('invalid replacement input')
+    entries = []
+    ids = set()
+    for chunk in chunks:
+        if (not isinstance(chunk, Chunk) or chunk.report_id != report_id
+                or chunk.source not in ('pdf', 'analysis')
+                or (source is not None and chunk.source != source)
+                or not isinstance(chunk.text, str) or not chunk.text.strip()
+                or not isinstance(chunk.meta, dict)
+                or set(chunk.meta) & {'report_id', 'source', 'section', 'chunk_index', 'year', 'page'}):
+            raise SnapshotWriteError('invalid replacement chunk')
+        try:
+            metadata = _clean_meta(chunk)
+            if any(not isinstance(value, (str, int, float, bool)) or
+                   (isinstance(value, float) and not math.isfinite(value))
+                   for value in metadata.values()):
+                raise ValueError('invalid metadata')
+            canonical(metadata)
+            chunk_id = chunk.id
+        except (ValueError, TypeError, IndexError, OverflowError) as exc:
+            raise SnapshotWriteError('invalid replacement metadata') from exc
+        if chunk_id in ids:
+            raise SnapshotWriteError('duplicate replacement chunk')
+        ids.add(chunk_id)
+        entries.append((chunk_id, chunk.text, metadata))
+    vectors = embedder.embed([item[1] for item in entries])
+    if not isinstance(vectors, (list, tuple)) or len(vectors) != len(entries):
+        raise SnapshotWriteError('invalid embedding count')
+    records = []
+    dimension = expected_dimension
+    for (chunk_id, text, metadata), vector in zip(entries, vectors):
+        if not isinstance(vector, (list, tuple)) or not vector:
+            raise SnapshotWriteError('invalid embedding vector')
+        if dimension is None:
+            dimension = len(vector)
+        if len(vector) != dimension:
+            raise SnapshotWriteError('invalid embedding dimension')
+        values = []
+        for value in vector:
+            if isinstance(value, bool) or not isinstance(value, numbers.Real) or not math.isfinite(value):
+                raise SnapshotWriteError('invalid embedding value')
+            try:
+                encoded = struct.pack('!f', value)
+                normalized = struct.unpack('!f', encoded)[0]
+            except (OverflowError, struct.error) as exc:
+                raise SnapshotWriteError('invalid embedding value') from exc
+            if not math.isfinite(normalized):
+                raise SnapshotWriteError('invalid embedding value')
+            values.append(normalized)
+        records.append(PreparedRecord(chunk_id, text, MappingProxyType(metadata), tuple(values)))
+    digest = hashlib.sha256(canonical([
+        {'id': r.id, 'text': r.text, 'metadata': dict(r.metadata), 'embedding': r.embedding}
+        for r in sorted(records, key=lambda item: item.id)
+    ])).hexdigest()
+    return PreparedReplacement(report_id, source, tuple(records), embedding_model, dimension, digest)
 
 
 class RagStore:
