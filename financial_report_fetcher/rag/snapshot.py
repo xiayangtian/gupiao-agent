@@ -20,6 +20,22 @@ _registry_lock = threading.RLock()
 _registry = {}
 
 
+def _reset_after_fork():
+    """Drop inherited owner descriptors without unlocking the parent's locks."""
+    global _registry_lock, _registry
+    for owner in _registry.values():
+        try:
+            os.close(owner.fd)
+        except OSError:
+            pass
+    _registry = {}
+    _registry_lock = threading.RLock()
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_reset_after_fork)
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -60,6 +76,7 @@ def _unlock(fd):
 class _Owner:
     def __init__(self, fd):
         self.fd = fd
+        self.pid = os.getpid()
         self.refs = 1
         self.mutex = threading.RLock()
         self.leases = {}
@@ -98,7 +115,7 @@ class SnapshotCoordinator:
             self._owner = owner
 
     def _ensure_open(self):
-        if self._closed or self._owner.poisoned:
+        if self._closed or self._owner.poisoned or self._owner.pid != os.getpid():
             raise SnapshotUnavailableError('snapshot is unavailable')
 
     def _load(self):
@@ -120,6 +137,7 @@ class SnapshotCoordinator:
 
     @contextlib.contextmanager
     def read(self):
+        self._ensure_open()
         with self._owner.mutex:
             descriptor = self._load()
             generation = descriptor.generation
@@ -133,6 +151,7 @@ class SnapshotCoordinator:
                     del self._owner.leases[generation]
 
     def publish(self, descriptor: SnapshotDescriptor) -> None:
+        self._ensure_open()
         with self._owner.mutex:
             self._ensure_open()
             try:
@@ -185,6 +204,9 @@ class SnapshotCoordinator:
     def close(self) -> None:
         with _registry_lock:
             if self._closed:
+                return
+            if self._owner.pid != os.getpid():
+                self._closed = True
                 return
             with self._owner.mutex:
                 if self._owner.refs == 1 and self._owner.leases:

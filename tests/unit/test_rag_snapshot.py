@@ -68,6 +68,28 @@ def test_owner_lock_blocks_other_process_until_last_same_process_close(tmp_path)
     assert child() == 0
 
 
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='requires fork')
+def test_owner_lock_rejects_inherited_registry_after_fork(tmp_path):
+    owner = SnapshotCoordinator(str(tmp_path), limits=SnapshotLimits())
+    pid = os.fork()
+    if pid == 0:
+        try:
+            with owner.read():
+                os._exit(3)
+        except SnapshotUnavailableError:
+            pass
+        try:
+            SnapshotCoordinator(str(tmp_path), limits=SnapshotLimits())
+        except SnapshotBusyError:
+            os._exit(0)
+        except BaseException:
+            os._exit(2)
+        os._exit(1)
+    _, status = os.waitpid(pid, 0)
+    owner.close()
+    assert os.waitstatus_to_exitcode(status) == 0
+
+
 @pytest.mark.parametrize('raw', [
     '{"generation":"a","generation":"b"}',
     '{"generation":NaN}',
@@ -165,6 +187,35 @@ def test_owner_cannot_close_last_reference_with_active_lease(tmp_path):
         with pytest.raises(SnapshotUnavailableError):
             coordinator.close()
     coordinator.close()
+
+
+def test_replacement_embedding_failure_keeps_published_records(tmp_path):
+    from financial_report_fetcher.rag.chunking import Chunk
+    from financial_report_fetcher.rag.store import RagStore
+
+    class Embedder:
+        fail = False
+        def embed(self, texts):
+            if self.fail:
+                raise RuntimeError('synthetic embedding failure')
+            return [[1.0, 0.0, 0.0] for _ in texts]
+
+    embedder = Embedder()
+    store = RagStore(str(tmp_path), embedder)
+    store.initialize_snapshot(confirm_offline=True, embedding_model='synthetic')
+    rid = '600900:2025-12-31:annual'
+    old_chunk = Chunk(rid, 'pdf', 'old', 'section', 1, 0)
+    prepared = store.prepare_replacement([old_chunk], report_id=rid, source='pdf')
+    store.replace(prepared, manifest={rid: {'pdf_hash': 'old', 'pdf_chunks': 1}})
+    embedder.fail = True
+    with pytest.raises(RuntimeError):
+        store.prepare_replacement([Chunk(rid, 'pdf', 'new', 'section', 1, 0)],
+                                  report_id=rid, source='pdf')
+    embedder.fail = False
+    assert store.count_source_chunks(rid, 'pdf') == 1
+    assert [item['text'] for item in store.query('query')] == ['old']
+    assert store.read_manifest()[rid]['pdf_hash'] == 'old'
+    store.close()
 
 
 def test_descriptor_symlink_is_not_followed(tmp_path):
