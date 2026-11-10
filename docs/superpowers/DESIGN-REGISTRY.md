@@ -32,6 +32,7 @@
 | 债券问答分析覆盖（阶段 D2） | 待实现 | 可直接执行 | [主记录](#investment-market-analysis-bonds) |
 | 宏观与行业问答分析覆盖（阶段 D3） | 待实现 | 可直接执行 | [主记录](#investment-market-analysis-macro-sector) |
 | 跨领域复合分析质量评测（阶段 E） | 待实现 | 可直接执行 | [主记录](#investment-market-analysis-eval) |
+| 手动 RAG 空库与本地 Qwen3 Embedding | 实施中 | — | [主记录](#rag-manual-qwen3) |
 | 网页 Agent → LangGraph 迁移（阶段 D：研究与授权恢复） | 实施中 | — | [主记录](#chat-agent-langgraph-stage-d) |
 | 智能问答多维分析覆盖与受控效果评测（阶段 B） | 实施中 | — | [主记录](#chat-multidimensional-analysis) |
 | A 股行情多来源降级与核验（阶段 A） | 实施中 | — | [主记录](#market-data-source-fallback) |
@@ -69,6 +70,7 @@
 | <a id="financial-report-ui"></a>财报分析前端界面 | [设计](specs/2026-08-03-财报分析前端界面-design.md) | [计划](plans/2026-08-03-财报分析前端界面.md) | 已实现 | — | 用户确认 2026-09-14：历史需求已完成；原合并记录缺失；交付物已在 main：webapp/server.py、autocomplete.py、tasks.py 与静态前端；2026-09-14 回归 tests/unit/test_server_api.py、test_autocomplete.py 共 108 通过；未找到合并提交记录 | 2026-09-14 |
 | <a id="analysis-history-charts"></a>分析历史与图表 | [设计](specs/2026-08-03-分析历史与图表-design.md) | [计划](plans/2026-08-03-分析历史与图表.md) | 已实现 | — | 用户确认 2026-09-14：历史需求已完成；原合并记录缺失；交付物已在 main：webapp/history.py、指标抽取与 Chart.js 折线图；2026-09-14 回归 tests/unit/test_history.py、test_insights.py 共 19 通过；未找到合并提交记录 | 2026-09-14 |
 | <a id="financial-agent-architecture"></a>财报分析智能体架构优化 | [设计](specs/2026-08-05-智能体架构优化设计.md) | 未创建 | 已实现 | — | 用户确认 2026-09-14：历史需求已完成；原合并记录缺失；交付物已在 main：evidence/models.py、facts.py、report_identity.py、webapp/task_store.py；2026-09-14 回归 test_evidence_models.py、test_facts.py、test_tasks.py 共 32 通过；无同主题实施计划，未找到合并提交记录 | 2026-09-14 |
+| <a id="rag-manual-qwen3"></a>手动 RAG 空库与本地 Qwen3 Embedding | [设计](specs/2026-11-10-rag-manual-qwen3.md) | [计划](plans/2026-11-10-rag-manual-qwen3.md) | 实施中 | — | TASK-20261110-003；用户确认方案，实施分支 `feat/rag-manual-qwen3`；尚未验证或合入 | 2026-11-10 |
 | <a id="rag-knowledge-qa"></a>RAG 知识库与通用问答 | [设计](specs/2026-08-17-RAG知识库与通用问答设计.md) | [计划](plans/2026-08-17-RAG知识库与通用问答-Phase1.md) | 已实现 | — | 用户确认 2026-09-14：历史需求已完成；原合并记录缺失；交付物已在 main：financial_report_fetcher/rag/ 子包与 rag CLI；.superpowers/sdd/2026-08-17-RAG知识库与通用问答-Phase1/ 存有任务报告；2026-09-14 回归 rag 五个单测文件共 59 通过；未找到合并提交记录 | 2026-09-14 |
 | <a id="rag-enhanced-analysis"></a>RAG 增强多维度分析 | [设计](specs/2026-08-18-RAG增强多维度分析设计.md) | [计划](plans/2026-08-18-RAG增强多维度分析.md) | 已实现 | — | 用户确认 2026-09-14：历史需求已完成；原合并记录缺失；交付物已在 main：rag/analysis.py 与维度配置；2026-09-14 回归 test_rag_analysis.py、test_analysis_config.py 共 12 通过；未找到合并提交记录 | 2026-09-14 |
 | <a id="rag-reranker"></a>RAG 查询重排序（rerank） | [设计](specs/2026-08-19-RAG查询重排序rerank设计.md) | 未创建 | 已实现 | — | 用户确认 2026-09-14：历史需求已完成；原合并记录缺失；交付物已在 main：rag/reranker.py；2026-09-14 回归 test_rag_reranker.py 31 通过；设计文档自述尚未实施，但代码与测试均已存在，且未找到合并提交记录 | 2026-09-14 |
