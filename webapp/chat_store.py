@@ -8,8 +8,10 @@ data/chat_sessions.json（已加入 .gitignore）。提供新建/列表/读取/�
 import json
 import logging
 import os
+import re
 import threading
 import uuid
+from contextlib import contextmanager
 from functools import wraps
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -22,6 +24,8 @@ from webapp.research_models import ResearchRun
 logger = logging.getLogger(__name__)
 
 DEFAULT_PATH = "data/chat_sessions.json"
+_GRAPH_CONTEXT_SENSITIVE_KEY = re.compile(r'(?i)(?:api[_-]?key|authorization|password|secret|cookie|headers?|pdf_(?:bytes|text|data|content)|document|page_content|full_text|raw_text|source_html)')
+_GRAPH_CONTEXT_SENSITIVE_VALUE = re.compile(r'(?i)(?:\bsk-[A-Za-z0-9_-]{16,}\b|\bbearer\s+[A-Za-z0-9._-]{12,}\b|\bdata:[^,]{0,120};base64,)')
 
 # 会话标题取首条用户消息的最大字符数
 TITLE_MAX_CHARS = 24
@@ -60,7 +64,9 @@ class ChatStore:
         self._lock = threading.RLock()
         self._session_delete_hooks: List[Callable[[str], None]] = []
         self._read_only = False
+        self._loaded_raw = None
         self._data = self._load()
+        self._loaded_cache = json.dumps(self._data, sort_keys=True, ensure_ascii=False)
 
     # ── 持久化 ──────────────────────────────────────────────
 
@@ -110,6 +116,7 @@ class ChatStore:
                 self._read_only = True
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f, object_pairs_hook=self._unique_object)
+                self._loaded_raw = json.dumps(data, sort_keys=True, ensure_ascii=False)
         except FileNotFoundError:
             if os.path.lexists(self.path):
                 self._read_only = True
@@ -165,6 +172,129 @@ class ChatStore:
             if self._read_only:
                 raise ChatStoreReadOnlyError("会话历史无法安全写入，请先检查存储文件")
 
+    @contextmanager
+    def lifecycle_lock(self):
+        """Coordinate trusted research operations with existing store writers."""
+        with self._lock:
+            yield
+
+    def fresh_authority_data(self) -> Dict[str, Any]:
+        """Read strict durable authority without replacing the in-memory snapshot."""
+        with self._lock:
+            self.require_writable()
+            try:
+                if os.path.islink(self.path):
+                    raise ValueError('authority_invalid')
+                fd = os.open(self.path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+                with os.fdopen(fd, encoding='utf-8') as f:
+                    data = json.load(f, object_pairs_hook=self._unique_object,
+                                     parse_constant=lambda _: (_ for _ in ()).throw(ValueError('non-finite')))
+                if (not isinstance(data, dict) or type(data.get('schema_version')) is not int
+                        or data['schema_version'] != 2 or not isinstance(data.get('sessions'), list)
+                        or not isinstance(data.get('research_runs', {}), dict)
+                        or not isinstance(data.get('supplements', {}), dict)):
+                    raise ValueError('authority_invalid')
+                return data
+            except (OSError, UnicodeError, ValueError) as exc:
+                raise ValueError('authority_invalid') from exc
+
+    def _require_current_authority_document(self) -> None:
+        """Refuse stale-cache writes if the durable document has changed."""
+        try:
+            self.require_writable()
+            if os.path.islink(self.path):
+                raise ValueError('chat store cannot safely delete or write')
+            fd = os.open(self.path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+            with os.fdopen(fd, encoding='utf-8') as f:
+                durable = json.load(f, object_pairs_hook=self._unique_object,
+                                    parse_constant=lambda _: (_ for _ in ()).throw(ValueError('non-finite')))
+            raw = json.dumps(durable, sort_keys=True, ensure_ascii=False, allow_nan=False)
+            cached = json.dumps(self._data, sort_keys=True, ensure_ascii=False, allow_nan=False)
+            if raw != self._loaded_raw or cached != self._loaded_cache:
+                raise ValueError('chat store cannot safely delete or write')
+        except (OSError, ValueError, TypeError, RecursionError):
+            self._read_only = True
+            raise
+
+    def save_graph_run_context(self, sid: str, run_id: str, context: Mapping[str, Any], *,
+                               research_run_id: str) -> bool:
+        """Store bounded immutable server-owned research context, never a client grant."""
+        with self._lock:
+            self.require_writable()
+            if (not all(isinstance(value, str) and value and len(value) <= 128
+                        for value in (sid, run_id, research_run_id)) or not isinstance(context, Mapping)):
+                return False
+
+            def safe(value: Any, depth: int = 0) -> bool:
+                if depth > 8:
+                    return False
+                if value is None or isinstance(value, (bool, int, float)):
+                    return True
+                if isinstance(value, str):
+                    return len(value) <= 16000 and not _GRAPH_CONTEXT_SENSITIVE_VALUE.search(value)
+                if isinstance(value, dict):
+                    return len(value) <= 100 and all(
+                        isinstance(key, str) and key and len(key) <= 80
+                        and not _GRAPH_CONTEXT_SENSITIVE_KEY.search(key) and safe(item, depth + 1)
+                        for key, item in value.items())
+                if isinstance(value, list):
+                    return len(value) <= 200 and all(safe(item, depth + 1) for item in value)
+                return False
+
+            try:
+                encoded = json.dumps(dict(context), ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+                if len(encoded.encode('utf-8')) > 32000:
+                    return False
+                normalized = json.loads(encoded)
+                if not safe(normalized):
+                    return False
+            except (TypeError, ValueError, RecursionError):
+                return False
+            if not any(s.get('id') == sid for s in self._data['sessions']):
+                return False
+            self._require_current_authority_document()
+            contexts = self._data.setdefault('graph_run_contexts', {})
+            if not isinstance(contexts, dict):
+                raise ChatStoreReadOnlyError('会话历史无法安全写入，请先检查存储文件')
+            candidate = {'session_id': sid, 'research_run_id': research_run_id, 'context': normalized}
+            if run_id in contexts:
+                return contexts[run_id] == candidate
+            contexts[run_id] = candidate
+            try:
+                self._save()
+            except Exception:
+                # Replace may have an unknown outcome; prevent later stale writes.
+                self._read_only = True
+                raise
+            return True
+
+    def cancel_research_graph(self, sid: str, research_run_id: str, graph_run_id: str,
+                              stop_event: threading.Event) -> None:
+        """Persist an irreversible cancellation before notifying the worker."""
+        with self._lock:
+            self.require_writable()
+            record = self._data.get('graph_run_contexts', {}).get(graph_run_id)
+            if (not isinstance(record, Mapping) or record.get('session_id') != sid
+                    or record.get('research_run_id') != research_run_id):
+                raise ValueError('invalid graph ownership')
+            self._require_current_authority_document()
+            markers = self._data.setdefault('research_cancellations', {})
+            if not isinstance(markers, dict):
+                raise ValueError('invalid cancellation store')
+            marker = {'session_id': sid, 'research_run_id': research_run_id}
+            if graph_run_id in markers:
+                if markers[graph_run_id] != marker:
+                    raise ValueError('invalid cancellation marker')
+            else:
+                markers[graph_run_id] = marker
+                try:
+                    self._save()
+                except Exception:
+                    # The disk outcome may be unknown; fail closed, including future writes.
+                    self._read_only = True
+                    raise
+            stop_event.set()
+
     def _save(self) -> None:
         self.require_writable()
         self._data["schema_version"] = 2
@@ -173,6 +303,8 @@ class ChatStore:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self._data, f, ensure_ascii=False, indent=2)
         os.replace(tmp, self.path)
+        self._loaded_raw = json.dumps(self._data, sort_keys=True, ensure_ascii=False)
+        self._loaded_cache = self._loaded_raw
 
     # ── 查询 ────────────────────────────────────────────────
 
@@ -533,6 +665,41 @@ class ChatStore:
             raise ValueError("session delete hook must be callable")
         with self._lock:
             self._session_delete_hooks.append(hook)
+
+    @_write_guard
+    def delete_research_session_projection(self, sid: str) -> None:
+        """Delete the durable projection after the ledger deletion marker is committed."""
+        if not isinstance(sid, str) or not sid or len(sid) > 128:
+            raise ValueError('invalid session identity')
+        with self._lock:
+            self.require_writable()
+            self._require_current_authority_document()
+            names = ('supplements', 'research_runs', 'graph_run_contexts',
+                     'graph_run_leases', 'research_cancellations')
+            if set(self._data) - {'schema_version', 'sessions', *names}:
+                raise ValueError('chat store cannot safely delete unknown projections')
+            for name in names:
+                values = self._data.get(name, {})
+                if (not isinstance(values, dict) or any(
+                        not isinstance(item, Mapping) or not isinstance(item.get('session_id'), str)
+                        or not item.get('session_id') for item in values.values())):
+                    raise ValueError('invalid research projection')
+            self._data['sessions'] = [item for item in self._data['sessions'] if item['id'] != sid]
+            for name in names:
+                if name in self._data:
+                    self._data[name] = {key: value for key, value in self._data[name].items()
+                                        if value.get('session_id') != sid}
+            try:
+                self._save()
+            except Exception:
+                self._read_only = True
+                raise
+            hooks = tuple(self._session_delete_hooks)
+        for hook in hooks:
+            try:
+                hook(sid)
+            except Exception:
+                logger.exception('session delete hook failed')
 
     @_write_guard
     def delete_session(self, sid: str) -> bool:
