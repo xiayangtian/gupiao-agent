@@ -48,7 +48,8 @@ def test_partial_ingest_failure_is_task_failure(monkeypatch):
     from financial_report_fetcher.rag.ingest import IngestResult
     from concurrent.futures import Future
     manager = MagicMock()
-    def run_inline(fn):
+    def run_inline(fn, *, dedupe_key):
+        assert dedupe_key == 'rag:all'
         with __import__('pytest').raises(RuntimeError, match='部分报告索引失败'):
             fn()
         from webapp.tasks import TaskSubmitResult

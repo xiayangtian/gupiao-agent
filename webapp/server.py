@@ -66,7 +66,7 @@ from financial_report_fetcher.rag.mcp_tools import (
     to_openai_tools,
 )
 from financial_report_fetcher.rag.config import RagConfig
-from financial_report_fetcher.rag.embedding import LocalEmbedder
+from financial_report_fetcher.rag.embedding import LocalEmbedder, build_embedder
 from financial_report_fetcher.rag.ingest import IngestionService
 from financial_report_fetcher.rag.qa import (
     SUPPLEMENT_REASON_MAX_CHARS,
@@ -366,6 +366,8 @@ rag_store = None
 rag_service = None
 rag_qa = None
 _rag_snapshot_mode = 'uninitialized'
+_rag_config = None
+_rag_config_error = False
 
 
 # MCP 工具定义缓存（进程内只尝试一次；不可用时保持 None，问答不注入假工具）
@@ -1190,20 +1192,22 @@ def _build_reranker(cfg) -> Optional[Any]:
 
 def _init_rag() -> None:
     """按 config.yaml 的 rag: 段初始化 RAG 组件；未启用或初始化失败则保持 None"""
-    global rag_store, rag_service, rag_qa, _rag_snapshot_mode
+    global rag_store, rag_service, rag_qa, _rag_snapshot_mode, _rag_config, _rag_config_error
     new_store = None
+    _rag_config_error = True
     try:
         cfg = RagConfig.load()
+        _rag_config = cfg
+        _rag_config_error = False
         if not cfg.enabled:
             _rag_snapshot_mode = 'uninitialized'
             return
-        embedder = LocalEmbedder(
-            cfg.embedding_model,
-            hf_endpoint=getattr(cfg, "hf_endpoint", ""),
-        )
+        embedder = (build_embedder(cfg) if getattr(cfg, 'embedding_backend', 'fastembed') != 'fastembed'
+                    else LocalEmbedder(cfg.embedding_model, hf_endpoint=getattr(cfg, 'hf_endpoint', '')))
+        identity = cfg.embedding_identity() if hasattr(cfg, 'embedding_identity') else cfg.embedding_model
         _rag_snapshot_mode = 'unavailable'
         new_store = RagStore(cfg.store_path, embedder, limits=cfg.snapshot_limits(),
-                             embedding_model=cfg.embedding_model)
+                             embedding_model=identity)
         rag_store = new_store
         _rag_snapshot_mode = rag_store.snapshot_mode
         rag_service = IngestionService(
@@ -1245,6 +1249,9 @@ def _init_rag() -> None:
         _rag_snapshot_mode = 'active'
         logger.info("RAG 知识库已初始化")
     except Exception as exc:
+        if _rag_config_error:
+            _rag_config = None
+            _rag_snapshot_mode = 'unavailable'
         logger.warning("rag_init_failed error_type=%s", type(exc).__name__)
         if new_store is not None:
             try:
@@ -5937,32 +5944,62 @@ def batch_delete_chat_sessions(body: DeleteSessionsRequest) -> Dict[str, Any]:
     return {"ok": True, "deleted_session_ids": deleted, "missing_session_ids": missing}
 
 
+def _rag_error_code() -> Optional[str]:
+    if _rag_config_error:
+        return 'config_invalid'
+    if _rag_snapshot_mode == 'unavailable':
+        return 'snapshot_unavailable'
+    if _rag_model_state() == 'missing':
+        return 'model_missing'
+    if _rag_model_state() == 'error':
+        return 'model_error'
+    return None
+
+
+def _rag_model_state() -> str:
+    cfg = _rag_config
+    if cfg is None or getattr(cfg, 'embedding_backend', 'fastembed') != 'sentence_transformers':
+        return 'unknown'
+    from financial_report_fetcher.rag.model_assets import REQUIRED_FILES
+    model_path = getattr(cfg, 'embedding_model_path', '')
+    if not model_path or any(not os.path.isfile(os.path.join(model_path, name)) for name in REQUIRED_FILES):
+        return 'missing'
+    embedder = getattr(rag_store, '_embedder', None)
+    return getattr(embedder, 'state', 'available') if embedder is not None else 'available'
+
+
 @app.get("/api/rag/status")
 def rag_status() -> Dict[str, Any]:
     if rag_service is None:
-        return {"enabled": False, "reports": {}, "total_chunks": 0,
+        return {"enabled": bool(_rag_config and _rag_config.enabled), "reports": {}, "total_chunks": 0,
                 "snapshot_mode": _rag_snapshot_mode, "generation": None,
-                "ready": False, "writable": False}
+                "ready": False, "writable": False,
+                "manual_only": bool(_rag_config and not _rag_config.auto_ingest),
+                "model_state": _rag_model_state(), "error_code": _rag_error_code()}
     try:
         st = rag_service.status()
-        return {"enabled": True, **st, **rag_store.snapshot_info()}
+        return {"enabled": True, **st, **rag_store.snapshot_info(),
+                "manual_only": bool(_rag_config and not _rag_config.auto_ingest),
+                "model_state": _rag_model_state(), "error_code": _rag_error_code()}
     except SnapshotUnavailableError as exc:
         raise HTTPException(503, 'RAG 索引暂不可用') from exc
 
 
-def _require_rag_writable() -> None:
+def _require_rag_writable(*, require_model: bool = False) -> None:
     if rag_service is None or rag_store is None:
         raise HTTPException(503, "RAG 知识库不可用，请检查快照状态")
     try:
         if not rag_store.snapshot_info()['writable']:
             raise HTTPException(503, "RAG 知识库不可写，请检查快照状态")
+        if require_model and _rag_model_state() == 'missing':
+            raise HTTPException(503, '本地 embedding 模型未准备')
     except SnapshotUnavailableError as exc:
         raise HTTPException(503, "RAG 知识库不可用，请检查快照状态") from exc
 
 
 @app.post("/api/rag/ingest")
 def rag_ingest() -> Dict[str, Any]:
-    _require_rag_writable()
+    _require_rag_writable(require_model=True)
     def _run():
         try:
             result = rag_service.ingest_all()
@@ -5972,37 +6009,44 @@ def rag_ingest() -> Dict[str, Any]:
         except Exception:
             logger.warning('rag_ingest_task_failed')
             raise RuntimeError('部分报告索引失败，请检查服务日志') from None
-    task_id = _task_admission_id(task_manager.submit_result(_run))
+    task_id = _task_admission_id(task_manager.submit_result(_run, dedupe_key='rag:all'))
     return {"task_id": task_id}
 
 
 @app.get("/api/rag/files")
 def rag_files() -> Dict[str, Any]:
     if rag_service is None:
-        return {"enabled": False, "items": [], "stats": {"added": 0, "not_added": 0, "total_chunks": 0}}
+        from financial_report_fetcher.rag.file_catalog import list_report_files
+        items = list_report_files(REPORTS_DIR, ANALYSIS_DIR, {})
+        return {"enabled": bool(_rag_config and _rag_config.enabled), "writable": False,
+                "snapshot_mode": _rag_snapshot_mode, "model_state": _rag_model_state(),
+                "error_code": _rag_error_code(), "items": items,
+                "stats": {"added": 0, "not_added": len(items), "total_chunks": 0}}
     items = rag_service.list_files()
     stats = {
         "added": sum(1 for it in items if it["added"]),
         "not_added": sum(1 for it in items if not it["added"]),
         "total_chunks": rag_store.count_chunks() if rag_store is not None else 0,
     }
-    return {"enabled": True, "items": items, "stats": stats}
+    return {"enabled": True, "items": items, "stats": stats,
+            "model_state": _rag_model_state(), "error_code": _rag_error_code(), **rag_store.snapshot_info()}
 
 
 @app.post("/api/rag/ingest/one")
 def rag_ingest_one(body: RagIngestOneRequest) -> Dict[str, Any]:
-    _require_rag_writable()
+    _require_rag_writable(require_model=True)
     if body.source not in ("pdf", "analysis"):
         raise HTTPException(400, "source 仅支持 pdf / analysis")
 
-    def _run() -> None:
+    def _run(progress) -> None:
         try:
-            rag_service.ingest_file(body.report_id, body.source)
+            rag_service.ingest_file(body.report_id, body.source, progress=progress)
         except Exception:
             logger.warning('rag_ingest_one_task_failed')
             raise RuntimeError('报告索引失败，请检查服务日志') from None
 
-    task_id = _task_admission_id(task_manager.submit_result(_run))
+    task_id = _task_admission_id(task_manager.submit_result(
+        _run, progressive=True, dedupe_key=f'rag:{body.source}:{body.report_id}'))
     return {"task_id": task_id}
 
 

@@ -39,8 +39,14 @@ class RagConfig:
     chunk_overlap: int = 100
     top_k: int = 8
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
+    embedding_backend: str = 'fastembed'
+    embedding_revision: str = ''
+    embedding_model_path: str = ''
+    embedding_device: str = 'auto'
+    embedding_batch_size: int = 4
+    embedding_max_length: int = 2048
     hf_endpoint: str = ""
-    auto_ingest: bool = True
+    auto_ingest: bool = False
     snapshot_batch_size: int = 256
     snapshot_max_payload_bytes: int = 2147483648
     snapshot_min_free_bytes: int = 1073741824
@@ -48,6 +54,22 @@ class RagConfig:
 
     def __post_init__(self) -> None:
         self.snapshot_limits()
+        if self.embedding_backend not in ('fastembed', 'sentence_transformers'):
+            raise ValueError('unsupported embedding backend')
+        if self.embedding_backend == 'sentence_transformers':
+            import re
+            from .qwen_embedding import MODEL_ID, MODEL_REVISION
+            if self.embedding_model != MODEL_ID or self.embedding_revision != MODEL_REVISION:
+                raise ValueError('unsupported sentence transformer model or revision')
+            if not re.fullmatch(r'[0-9a-f]{40}', self.embedding_revision):
+                raise ValueError('fixed embedding revision required')
+            if self.embedding_device not in ('auto', 'cpu', 'mps') or type(self.embedding_batch_size) is not int or self.embedding_batch_size < 1 or type(self.embedding_max_length) is not int or not 1 <= self.embedding_max_length <= 32768:
+                raise ValueError('invalid embedding settings')
+
+    def embedding_identity(self) -> str:
+        if self.embedding_backend == 'fastembed':
+            return self.embedding_model
+        return f'{self.embedding_backend}|{self.embedding_model}|{self.embedding_revision}|1024|{self.embedding_max_length}|query-v1|normalized'
 
     def snapshot_limits(self) -> SnapshotLimits:
         return SnapshotLimits(batch_size=self.snapshot_batch_size,
@@ -86,8 +108,14 @@ class RagConfig:
             chunk_overlap=int(raw.get("chunk_overlap", 100)),
             top_k=int(raw.get("top_k", 8)),
             embedding_model=str(raw.get("embedding_model", "BAAI/bge-small-zh-v1.5")),
+            embedding_backend=str(raw.get('embedding_backend', 'fastembed')),
+            embedding_revision=str(raw.get('embedding_revision', '')),
+            embedding_model_path=str(raw.get('embedding_model_path', '')),
+            embedding_device=str(raw.get('embedding_device', 'auto')),
+            embedding_batch_size=raw.get('embedding_batch_size', 4),
+            embedding_max_length=raw.get('embedding_max_length', 2048),
             hf_endpoint=str(raw.get("hf_endpoint", "") or ""),
-            auto_ingest=_to_bool(raw.get("auto_ingest"), True),
+            auto_ingest=_to_bool(raw.get("auto_ingest"), False),
             snapshot_batch_size=raw.get('snapshot_batch_size', 256),
             snapshot_max_payload_bytes=raw.get('snapshot_max_payload_bytes', 2147483648),
             snapshot_min_free_bytes=raw.get('snapshot_min_free_bytes', 1073741824),

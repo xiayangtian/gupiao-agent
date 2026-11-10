@@ -9,6 +9,20 @@ class Embedder:
         return [[1.0, 0.0, 0.0] for _ in texts]
 
 
+def test_new_qwen_snapshot_refuses_nonempty_unrelated_directory(tmp_path):
+    from financial_report_fetcher.rag.qwen_embedding import MODEL_ID, MODEL_REVISION
+    from financial_report_fetcher.rag.config import RagConfig
+    cfg = RagConfig(embedding_backend='sentence_transformers', embedding_model=MODEL_ID,
+                    embedding_revision=MODEL_REVISION)
+    (tmp_path / 'unrelated.txt').write_text('preserve')
+    store = RagStore(str(tmp_path), Embedder(), embedding_model=cfg.embedding_identity())
+    with pytest.raises(SnapshotUnavailableError):
+        store.initialize_snapshot(confirm_offline=True, embedding_model=cfg.embedding_identity())
+    assert (tmp_path / 'unrelated.txt').read_text() == 'preserve'
+    assert not (tmp_path / '.snapshots-v2').exists()
+    store.close()
+
+
 def test_constructor_does_not_create_or_open_uninitialized_chroma(tmp_path):
     root = tmp_path / 'missing'
     store = RagStore(str(root), Embedder())

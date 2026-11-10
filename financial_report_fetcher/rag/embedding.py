@@ -19,6 +19,19 @@ class Embedder(Protocol):
         ...
 
 
+def build_embedder(cfg):
+    """Construct a lazy configured backend without loading or downloading models."""
+    if cfg.embedding_backend == 'fastembed':
+        return LocalEmbedder(cfg.embedding_model, hf_endpoint=cfg.hf_endpoint)
+    if cfg.embedding_backend == 'sentence_transformers':
+        from .qwen_embedding import QwenEmbedder
+        if not cfg.embedding_model_path:
+            raise ValueError('local embedding model path required')
+        return QwenEmbedder(cfg.embedding_model_path, device=cfg.embedding_device,
+                            batch_size=cfg.embedding_batch_size, max_length=cfg.embedding_max_length)
+    raise ValueError('unsupported embedding backend')
+
+
 class LocalEmbedder:
     """基于 fastembed（ONNX 运行时）的本地中文 Embedding。
 

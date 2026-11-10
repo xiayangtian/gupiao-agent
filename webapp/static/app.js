@@ -160,7 +160,7 @@ async function initHomePage() {
   try {
     var ragRes = await fetch('/api/rag/status');
     var rag = await ragRes.json();
-    $('#stat-rag').textContent = rag.enabled ? (rag.total_chunks || 0) : '未启用';
+    $('#stat-rag').textContent = !rag.enabled ? '未启用' : (rag.ready ? (rag.total_chunks || 0) : '待准备');
   } catch (_) {
     $('#stat-rag').textContent = '—';
   }
@@ -1946,7 +1946,7 @@ function destroyAllCharts() {
 // ═══════════════════════════════════════════════════════════════
 
 var RAG_FILTERS = { all: '全部', annual: '年报', semi_annual: '半年报', quarterly: '季报' };
-var ragState = { items: [], filter: 'all', loading: false };
+var ragState = { items: [], filter: 'all', loading: false, writable: false, modelState: 'unknown' };
 
 async function initRagPage() {
   var statusBar = $('#rag-status-bar');
@@ -2041,21 +2041,31 @@ async function loadRagFiles() {
   }
 }
 
+function ragStatusMessage(data) {
+  if (data.error_code === 'config_invalid') return '知识库配置无法读取，请检查配置。';
+  if (!data.enabled) return 'RAG 未启用，请检查配置。';
+  if (data.snapshot_mode === 'legacy_readonly') return '旧索引处于只读保护状态，请先准备新的安全知识库。';
+  if (data.snapshot_mode === 'uninitialized') return '知识库尚未初始化，请联系管理员离线初始化。';
+  if (!data.writable) return '知识库暂不可写，请检查快照状态。';
+  if (data.model_state === 'missing') return '本地 embedding 模型尚未准备，暂不能加入。';
+  if (data.model_state === 'loading') return '本地模型加载或向量化中。';
+  if (data.model_state === 'error') return '本地模型加载或推理失败，可检查服务后重试。';
+  return '手动选择文件加入知识库。';
+}
+
 function renderRagPage(data) {
   ragState.items = data.items || [];
-  if (!data.enabled) {
-    $('#rag-status-bar').innerHTML =
-      '<p class="hint">RAG 未启用：请在 config.yaml 中配置 rag.enabled: true 并重启服务。</p>';
-    $('#rag-toolbar').style.display = 'none';
-    $('#rag-files').innerHTML = '';
-    return;
-  }
+  ragState.writable = !!data.writable;
+  ragState.modelState = data.model_state || 'unknown';
   var stats = data.stats || {};
   $('#rag-status-bar').innerHTML =
-    '<span class="badge badge-ok">已加入 ' + stats.added + '</span> '
-    + '<span class="badge badge-warn">未加入 ' + stats.not_added + '</span> '
-    + '<span class="badge">总片段 ' + stats.total_chunks + '</span>';
+    '<p class="hint">' + escapeHtml(ragStatusMessage(data)) + '</p>'
+    + '<span class="badge badge-ok">已加入 ' + (stats.added || 0) + '</span> '
+    + '<span class="badge badge-warn">未加入 ' + (stats.not_added || 0) + '</span> '
+    + '<span class="badge">总片段 ' + (stats.total_chunks || 0) + '</span>';
   $('#rag-toolbar').style.display = '';
+  var allBtn = $('#rag-ingest-all-btn');
+  if (allBtn) allBtn.disabled = !ragState.writable || ragState.modelState === 'missing';
 
   var filters = $('#rag-filters');
   filters.innerHTML = Object.keys(RAG_FILTERS).map(function (key) {
@@ -2094,9 +2104,9 @@ function renderRagList() {
     var srcLabel = it.source === 'analysis' ? 'AI 分析报告' : 'PDF 原文';
     var action = it.added
       ? '<button class="btn btn-sm" data-action="delete" data-rid="' + escapeHtml(it.report_id)
-        + '" data-source="' + it.source + '">删除索引</button>'
+        + '" data-source="' + it.source + '"' + (!ragState.writable ? ' disabled' : '') + '>删除索引</button>'
       : '<button class="btn btn-sm primary" data-action="ingest" data-rid="' + escapeHtml(it.report_id)
-        + '" data-source="' + it.source + '">加入</button>';
+        + '" data-source="' + it.source + '"' + (!ragState.writable || ragState.modelState === 'missing' ? ' disabled' : '') + '>加入</button>';
     return '<div class="rag-file-row">'
       + '<div class="rag-file-info">'
       + '<div class="rag-file-name">' + escapeHtml(it.filename) + '</div>'
@@ -2121,7 +2131,7 @@ function renderRagList() {
 }
 
 async function ingestOneFile(reportId, source, btn) {
-  if (btn) { btn.disabled = true; btn.textContent = '加入中…'; }
+  if (btn) { btn.disabled = true; btn.textContent = '准备模型并加入…'; }
   try {
     var res = await fetch('/api/rag/ingest/one', {
       method: 'POST',
@@ -2130,10 +2140,13 @@ async function ingestOneFile(reportId, source, btn) {
     });
     var data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'HTTP ' + res.status);
-    await pollRagTask(data.task_id);
+    await pollRagTask(data.task_id, function (progress) {
+      if (!btn) return;
+      btn.textContent = progress >= 0.8 ? '发布索引…' : progress >= 0.4 ? '加载模型并向量化…' : progress >= 0.1 ? '解析文件…' : '排队中…';
+    });
     await loadRagFiles();
   } catch (err) {
-    alert('加入失败：' + err.message);
+    alert(err.taskPending ? ('任务状态暂不可确认，任务编号：' + err.taskId + '。请稍后查看，勿重复提交。') : ('加入失败：' + err.message));
     await loadRagFiles();
   }
 }
@@ -2156,15 +2169,24 @@ async function deleteIndex(reportId, source, btn) {
   }
 }
 
-async function pollRagTask(taskId) {
-  for (var i = 0; i < 600; i++) {           // 最多等 60s
-    await new Promise(function (r) { setTimeout(r, 100); });
-    var res = await fetch('/api/tasks/' + taskId);
-    var t = await res.json();
+async function pollRagTask(taskId, onProgress) {
+  for (var i = 0; i < 120; i++) {
+    await new Promise(function (r) { setTimeout(r, 1500); });
+    var t;
+    try {
+      var res = await fetch('/api/tasks/' + encodeURIComponent(taskId));
+      if (!res.ok) throw new Error('status unavailable');
+      t = await res.json();
+    } catch (_) {
+      var pending = new Error('任务状态暂不可确认');
+      pending.taskPending = true; pending.taskId = taskId; throw pending;
+    }
     if (t.status === 'done') return;
     if (t.status === 'failed') throw new Error(t.error || '任务失败');
+    if (onProgress) onProgress(typeof t.progress === 'number' ? t.progress : 0);
   }
-  throw new Error('任务超时');
+  var pending = new Error('任务仍在执行或状态暂不可确认');
+  pending.taskPending = true; pending.taskId = taskId; throw pending;
 }
 
 // 一键全部加入
@@ -2181,9 +2203,9 @@ if (ragIngestAllBtn) {
       await pollRagTask(data.task_id);
       await loadRagFiles();
     } catch (err) {
-      alert('一键加入失败：' + err.message);
+      alert(err.taskPending ? ('任务状态暂不可确认，任务编号：' + err.taskId + '。请稍后查看，勿重复提交。') : ('一键加入失败：' + err.message));
     } finally {
-      ragIngestAllBtn.disabled = false;
+      ragIngestAllBtn.disabled = !ragState.writable || ragState.modelState === 'missing';
       ragIngestAllBtn.textContent = '一键全部加入';
     }
   });

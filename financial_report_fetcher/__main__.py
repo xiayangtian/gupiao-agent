@@ -42,7 +42,7 @@ from .analyzer import ReportAnalyzer
 from .market import stock_mcp, tencent_quote
 from .rag.analysis import RagAnalysis
 from .rag.config import RagConfig
-from .rag.embedding import LocalEmbedder
+from .rag.embedding import LocalEmbedder, build_embedder
 from .rag.ingest import IngestionService
 from .rag.mcp_tools import DISABLED_MCP_TOOL_NAMES
 from .rag.qa import RagQA
@@ -283,12 +283,11 @@ def _build_rag_components():
     cfg = RagConfig.load()
     if not cfg.enabled:
         return None, None, None
-    embedder = LocalEmbedder(
-        cfg.embedding_model,
-        hf_endpoint=getattr(cfg, "hf_endpoint", ""),
-    )
+    embedder = (build_embedder(cfg) if getattr(cfg, 'embedding_backend', 'fastembed') != 'fastembed'
+                else LocalEmbedder(cfg.embedding_model, hf_endpoint=getattr(cfg, 'hf_endpoint', '')))
+    identity = cfg.embedding_identity() if hasattr(cfg, 'embedding_identity') else cfg.embedding_model
     store = RagStore(cfg.store_path, embedder, limits=cfg.snapshot_limits(),
-                     embedding_model=cfg.embedding_model)
+                     embedding_model=identity)
     try:
         svc = IngestionService(
             store,
@@ -305,16 +304,22 @@ def _build_rag_components():
 
 def cmd_rag(args: argparse.Namespace) -> None:
     """RAG 知识库：摄取 / 状态 / 通用问答"""
+    if args.rag_action == 'model-prepare':
+        from .rag.model_assets import prepare_qwen_model
+        print(prepare_qwen_model(args.cache_dir))
+        return
     if args.rag_action == 'snapshot-init':
         cfg = RagConfig.load()
         if not args.confirm_offline or args.embedding_model != cfg.embedding_model:
             print('❌ 必须确认离线，并声明与配置一致的 embedding 模型')
             sys.exit(1)
-        embedder = LocalEmbedder(cfg.embedding_model, hf_endpoint=cfg.hf_endpoint)
+        embedder = (build_embedder(cfg) if getattr(cfg, 'embedding_backend', 'fastembed') != 'fastembed'
+                    else LocalEmbedder(cfg.embedding_model, hf_endpoint=cfg.hf_endpoint))
+        identity = cfg.embedding_identity() if hasattr(cfg, 'embedding_identity') else cfg.embedding_model
         store = RagStore(cfg.store_path, embedder, limits=cfg.snapshot_limits(),
-                         embedding_model=cfg.embedding_model)
+                         embedding_model=identity)
         try:
-            store.initialize_snapshot(confirm_offline=True, embedding_model=args.embedding_model)
+            store.initialize_snapshot(confirm_offline=True, embedding_model=identity)
             print('✅ 快照存储已初始化；模型身份为操作员声明')
         finally:
             store.close()
@@ -520,6 +525,8 @@ def main() -> None:
     r_ing.add_argument("--pdf", help="单份 PDF 路径（连带摄取对应分析报告）")
     r_ing.add_argument("--force", action="store_true", help="忽略 manifest 强制重建")
     rsub.add_parser("status", help="查看知识库状态")
+    prepare = rsub.add_parser('model-prepare', help='显式下载并校验固定版本本地 embedding 模型')
+    prepare.add_argument('--cache-dir', required=True, help='专用模型缓存目录')
     snapshot = rsub.add_parser('snapshot-init', help='离线初始化快照（需停止所有旧服务）')
     snapshot.add_argument('--confirm-offline', action='store_true', help='确认所有旧服务和写入进程已停止')
     snapshot.add_argument('--embedding-model', required=True, help='声明旧索引 embedding 模型，须与配置一致')

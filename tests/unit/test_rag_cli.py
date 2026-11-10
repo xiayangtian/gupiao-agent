@@ -44,6 +44,32 @@ def _enable_rag(monkeypatch):
     monkeypatch.setattr(main, "RagStore", FakeRagStore)
 
 
+def test_explicit_model_prepare_uses_cache_and_prints_path(monkeypatch, tmp_path, capsys):
+    from financial_report_fetcher.rag import model_assets
+    calls = []
+    monkeypatch.setattr(model_assets, 'prepare_qwen_model', lambda path: calls.append(path) or '/synthetic/model')
+    main.cmd_rag(main.argparse.Namespace(rag_action='model-prepare', cache_dir=str(tmp_path)))
+    assert calls == [str(tmp_path)]
+    assert '/synthetic/model' in capsys.readouterr().out
+
+
+def test_snapshot_init_uses_full_configured_qwen_identity(monkeypatch, tmp_path):
+    from financial_report_fetcher.rag.config import RagConfig
+    from financial_report_fetcher.rag.qwen_embedding import MODEL_ID, MODEL_REVISION
+    cfg = RagConfig(enabled=True, store_path=str(tmp_path / 'new'), embedding_model=MODEL_ID,
+                    embedding_backend='sentence_transformers', embedding_revision=MODEL_REVISION,
+                    embedding_model_path=str(tmp_path / 'model'))
+    calls = {}
+    class FakeStore:
+        def __init__(self, path, embedder, **kw): calls['constructed'] = kw['embedding_model']
+        def initialize_snapshot(self, **kw): calls['initialized'] = kw['embedding_model']
+        def close(self): pass
+    monkeypatch.setattr(main.RagConfig, 'load', lambda: cfg)
+    monkeypatch.setattr(main, 'RagStore', FakeStore)
+    main.cmd_rag(main.argparse.Namespace(rag_action='snapshot-init', confirm_offline=True, embedding_model=MODEL_ID))
+    assert calls == {'constructed': cfg.embedding_identity(), 'initialized': cfg.embedding_identity()}
+
+
 def test_cmd_rag_ingest_all(monkeypatch, tmp_path, fake_embedder):
     """rag ingest --all 调用 IngestionService.ingest_all 并打印结果"""
     calls = {}

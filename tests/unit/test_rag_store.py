@@ -17,6 +17,24 @@ def test_upsert_and_query(tmp_path, fake_embedder):
     assert hits[0]["report_id"] == "600900:2025-12-31:annual"
 
 
+def test_document_and_query_use_distinct_embedding_interfaces(tmp_path):
+    class Embedder:
+        def __init__(self): self.calls = []
+        def embed(self, texts):
+            raise AssertionError('ambiguous legacy interface must not be used')
+        def embed_documents(self, texts):
+            self.calls.append(('documents', list(texts)))
+            return [[1.0, 0.0, 0.0] for _ in texts]
+        def embed_query(self, text):
+            self.calls.append(('query', text))
+            return [1.0, 0.0, 0.0]
+    embedder = Embedder()
+    store = RagStore(str(tmp_path), embedder)
+    store.upsert([_chunk('合成财报内容')])
+    store.query('合成问题')
+    assert embedder.calls == [('documents', ['合成财报内容']), ('query', '合成问题')]
+
+
 def test_upsert_idempotent(tmp_path, fake_embedder):
     store = RagStore(str(tmp_path), fake_embedder)
     chunks = [_chunk("营业收入862亿元")]
@@ -80,14 +98,22 @@ def test_count_source_chunks_isolated_by_pdf_and_analysis_source(tmp_path, fake_
 
 
 def test_rag_config_load(tmp_path, monkeypatch):
-    """读不到配置时默认 disabled；auto_ingest 默认开启"""
+    """读不到配置时默认 disabled；auto_ingest 默认关闭。"""
     from financial_report_fetcher.rag.config import RagConfig
     monkeypatch.setattr("financial_report_fetcher.rag.config._CONFIG_PATHS", [str(tmp_path / "none.yaml")])
     cfg = RagConfig.load()
     assert cfg.enabled is False
     assert cfg.store_path == "data/rag"
     assert cfg.top_k == 8
-    assert cfg.auto_ingest is True
+    assert cfg.auto_ingest is False
+
+
+def test_rag_config_auto_ingest_explicit_true(tmp_path, monkeypatch):
+    from financial_report_fetcher.rag.config import RagConfig
+    path = tmp_path / 'config.yaml'
+    path.write_text('rag:\n  auto_ingest: true\n')
+    monkeypatch.setattr('financial_report_fetcher.rag.config._CONFIG_PATHS', [str(path)])
+    assert RagConfig.load().auto_ingest is True
 
 
 def test_rag_config_auto_ingest_false(tmp_path, monkeypatch):

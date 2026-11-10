@@ -168,8 +168,10 @@ class IngestionService:
         # ingest_one atomically publishes vectors and manifest.
 
     @_locked
-    def ingest_file(self, report_id: str, source: str, file_path: Optional[str] = None) -> None:
+    def ingest_file(self, report_id: str, source: str, file_path: Optional[str] = None, progress=None) -> None:
         """文件级摄取：仅处理单个来源（pdf 或 analysis），不连带另一来源"""
+        if progress:
+            progress(0.1)
         if source == "pdf":
             path = file_path or self._find_pdf(report_id)
             if path is None:
@@ -185,7 +187,11 @@ class IngestionService:
         else:
             raise ValueError(f"未知来源：{source}")
 
+        if progress:
+            progress(0.4)
         prepared = self.store.prepare_replacement(chunks, report_id=report_id, source=source)
+        if progress:
+            progress(0.8)
         new_manifest = copy.deepcopy(self._manifest)
         new_manifest['__identity_version__'] = RAG_IDENTITY_VERSION
         info = new_manifest.setdefault(report_id, {
@@ -252,31 +258,12 @@ class IngestionService:
         meta = data.get("meta") if isinstance(data, dict) else None
         return derive_analysis_report_id(json_path, meta)
 
-    @_locked
     def list_files(self) -> List[Dict[str, Any]]:
-        """本地文件清单（PDF + 分析报告），与 manifest 对比标注 added"""
-        out: List[Dict[str, Any]] = []
-        if os.path.isdir(self.reports_dir):
-            for name in sorted(os.listdir(self.reports_dir)):
-                if not name.endswith(PDF_SUFFIX):
-                    continue
-                p = os.path.join(self.reports_dir, name)
-                rid = parse_pdf_report_id(p)
-                if rid is None:
-                    continue
-                info = self._manifest.get(rid) or {}
-                out.append(self._entry(rid, "pdf", name, info, is_pdf=True))
-        if os.path.isdir(self.analysis_dir):
-            for name in sorted(os.listdir(self.analysis_dir)):
-                if not name.endswith(ANALYSIS_SUFFIX):
-                    continue
-                p = os.path.join(self.analysis_dir, name)
-                rid = self._analysis_report_id(p)
-                if rid is None:
-                    continue
-                info = self._manifest.get(rid) or {}
-                out.append(self._entry(rid, "analysis", name, info, is_pdf=False))
-        return out
+        """List metadata using the committed manifest without a write transaction."""
+        from .file_catalog import list_report_files
+        with self._lock:
+            manifest = self.store.read_manifest()
+            return list_report_files(self.reports_dir, self.analysis_dir, manifest)
 
     @staticmethod
     def _entry(report_id: str, source: str, filename: str,

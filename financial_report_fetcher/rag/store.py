@@ -97,7 +97,8 @@ def prepare_snapshot_replacement(chunks: List[Chunk], *, report_id: str,
             raise SnapshotWriteError('duplicate replacement chunk')
         ids.add(chunk_id)
         entries.append((chunk_id, chunk.text, metadata))
-    vectors = embedder.embed([item[1] for item in entries])
+    document_encoder = getattr(embedder, 'embed_documents', None)
+    vectors = (document_encoder if callable(document_encoder) else embedder.embed)([item[1] for item in entries])
     if not isinstance(vectors, (list, tuple)) or len(vectors) != len(entries):
         raise SnapshotWriteError('invalid embedding count')
     records = []
@@ -261,6 +262,8 @@ class RagStore:
         if self._root.exists() or self._root.is_symlink():
             raise SnapshotUnavailableError('snapshot already exists')
         has_legacy = (self._path / 'chroma.sqlite3').exists() or (self._path / 'manifest.json').exists()
+        if embedding_model.startswith('sentence_transformers|') and self._path.exists() and any(self._path.iterdir()):
+            raise SnapshotUnavailableError('new embedding snapshot requires an empty directory')
         if has_legacy:
             return self._initialize_legacy_copy(embedding_model)
         self._root.mkdir(parents=True, exist_ok=False)
@@ -551,7 +554,8 @@ class RagStore:
     def query(self, text: str, top_k: int = 8, where: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         if top_k <= 0:
             return []
-        emb = self._embedder.embed([text])[0]
+        query_encoder = getattr(self._embedder, 'embed_query', None)
+        emb = query_encoder(text) if callable(query_encoder) else self._embedder.embed([text])[0]
         with self._read_collection() as (_, collection):
             res = collection.query(query_embeddings=[emb], n_results=top_k, where=where)
         out: List[Dict[str, Any]] = []
