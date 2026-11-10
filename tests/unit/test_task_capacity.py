@@ -2,6 +2,16 @@ import threading
 from webapp.tasks import TaskManager
 
 
+def test_queue_configuration_accepts_zero_and_rejects_invalid(monkeypatch, caplog):
+    from webapp.tasks import _default_max_queued
+    monkeypatch.setenv('TASK_MAX_QUEUED', '0')
+    assert _default_max_queued() == 0
+    for value in ('-1', 'bad'):
+        monkeypatch.setenv('TASK_MAX_QUEUED', value)
+        assert _default_max_queued() == 8
+    assert 'TASK_MAX_QUEUED 无效' in caplog.text
+
+
 def test_capacity_and_duplicate_admission_are_atomic(tmp_path):
     manager = TaskManager(max_workers=1, max_queued=1, db_path=str(tmp_path / 'tasks.sqlite3'))
     gate = threading.Event()

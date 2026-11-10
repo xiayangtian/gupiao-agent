@@ -46,12 +46,13 @@
 | --- | --- |
 | 核心代码 | `financial_report_fetcher/datasource.py`（报告元数据）、`downloader.py`（下载与落盘）、`report_identity.py`（报告身份）、`webapp/autocomplete.py`、`webapp/server.py`、`webapp/static/app.js`（报告列表排序） |
 | Web/API | 报告列表、PDF 预览及下载相关路由定义在 `webapp/server.py`；启动与配置见 [`docs/startup.md`](startup.md) |
-| 关键不变量 | 报告列表严格按真实报告期降序排列，类型只作标签、不参与优先级；`report_id` 采用 `ticker:真实报告期:report_type`；无法可靠识别报告期时拒绝猜测；下载必须原子落盘，不能以半成品替换有效 PDF |
+| 关键不变量 | 报告列表严格按真实报告期降序排列，类型只作标签、不参与优先级；`report_id` 采用 `ticker:真实报告期:report_type`；无法可靠识别报告期时拒绝猜测；PDF 须通过严格结构检查后才使用或原子落盘，失败保留原文件；结构校验不证明来源真实性或绝对完整 |
 | 验证 | `tests/unit/test_report_exact_match.py`、`test_datasource.py`、`test_downloader.py`、`test_models.py`、`test_server_api.py`、`test_analysis_workflow_js.py`、`tests/integration/test_download_flow.py` |
 | 设计与记录 | [财报分析前端界面](superpowers/specs/2026-08-03-财报分析前端界面-design.md)、[P0 可靠性修复](superpowers/specs/2026-08-30-P0可靠性修复设计.md) |
 
 **变更记录**
 
+- `b2672ce`：下载及使用前执行严格 PDF 结构校验，失败保留已有文件；加密或无法解析的 PDF 不再被接受，结构校验不证明来源真实性。
 - `f287771`：查询财报时只接受标题能唯一识别且落在目标范围的报告期与类型；单份报告不再选择最接近的其他期间。来源失败返回 503，智能问答补报明确提示来源不可用。兼容影响：模糊或包含多个不同年份的标题会被跳过；标题声明不等于已验证 PDF 可信身份。禁网聚焦回归 80 passed。
 - `23c745b`：修复行情/金融回答被“数值暂时无法核验”单独屏蔽的问题。市场路径的强制标记不再把纯 `unsupported_numeric_claim` 当成事实错误；候选回答保留、运行降为 `partial`，并附加待核对提示。若同范围、同指标、同期间已有已核验事实且数值确实冲突，仍硬拦截并优先返回已验证数据。市场概览失败但部分行情证据可用时继续生成有边界的分析，不再提前只输出数据摘要；没有有效候选时仍使用安全兜底。新增回归覆盖数值观察模式、明确冲突硬拦截、缺市场概览仍分析、无效行情草稿兜底。固定 sandbox verifier/registry 49 passed；聚焦 API+verifier 回归 51 passed。
 - `4524139`：为“为什么今天跌得这么狠”这类无显式行情词、且意图模型低置信误判为通用金融知识的宽市场归因问题，增加窄条件的确定性回退到 A 股大盘复盘路径，启用现有指数/市场概览/可用网页证据链；仍明确排除股票代码/已识别个股、财报指标、非 A 股资产，不扩大个股授权。新增 request-resolution 与 ASGI 测试；固定 sandbox 的 request-resolution、intent、registry 110 passed，受影响 API 聚焦集成与 resolver 57 passed。
@@ -219,12 +220,13 @@
 | 项目 | 定位信息 |
 | --- | --- |
 | 核心代码 | `webapp/tasks.py`、`task_store.py`、`server.py`、`browser_preflight.py`；聊天持久化见 `chat_store.py` |
-| 关键不变量 | 合法状态转换受控；未知任务不得写入；服务重启后遗留运行任务需要诚实转为可重试失败；当前多进程 ownership/lease 尚未实现，生产部署必须保持单服务进程/单 TaskManager |
-| 验证 | `tests/unit/test_tasks.py`、`test_server_api.py`、`test_service_scripts.py`、`test_browser_test_safety.py` |
+| 关键不变量 | 合法状态转换受控；未知任务不得写入；后台任务有界准入，默认 3 执行加 8 排队，同一报告分析不得重叠；运行取消仅在 worker 结束后释放容量；服务重启后遗留运行任务诚实转为可重试失败；当前多进程 ownership/lease 尚未实现，生产部署必须保持单服务进程/单 TaskManager |
+| 验证 | `tests/unit/test_tasks.py`、`test_task_capacity*.py`、`test_task_admission_integration.py`、`test_server_api.py`、`test_service_scripts.py`、`test_browser_test_safety.py` |
 | 设计与记录 | [P0 可靠性修复](superpowers/specs/2026-08-30-P0可靠性修复设计.md)、[改进路线图](IMPROVEMENT_ROADMAP.md) |
 
 **变更记录**
 
+- `b2672ce`：后台任务增加有界准入和精确报告去重；等待队列默认 8，可用 `TASK_MAX_QUEUED` 配置；满载 503，重复分析 409，取消后运行任务仍占容量至 worker 结束。
 - 历史实现已在设计台账中确认（[P0 可靠性修复](superpowers/DESIGN-REGISTRY.md#p0-reliability)）；原始合并记录缺失。
 
 <a id="investment-news"></a>
