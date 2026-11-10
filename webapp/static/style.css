@@ -1911,6 +1911,7 @@ input, select, button { font-family: inherit; font-size: inherit; }
 .mcp-status-error { color: var(--danger, #c53b3b); }
 
 .rag-status-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+#rag-check-task[hidden] { display: none; }
 .rag-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; flex-wrap: wrap; }
 .tab-group { display: flex; gap: 6px; flex-wrap: wrap; }
 .tab-btn { padding: 4px 12px; border: 1px solid var(--border); border-radius: 14px; background: transparent; cursor: pointer; font-size: 13px; color: var(--text-secondary); transition: all var(--transition-fast); }

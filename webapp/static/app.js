@@ -2146,7 +2146,8 @@ async function ingestOneFile(reportId, source, btn) {
     });
     await loadRagFiles();
   } catch (err) {
-    alert(err.taskPending ? ('任务状态暂不可确认，任务编号：' + err.taskId + '。请稍后查看，勿重复提交。') : ('加入失败：' + err.message));
+    if (err.taskPending) rememberRagTask(err.taskId);
+    alert(err.taskPending ? ('任务状态暂不可确认，任务编号：' + err.taskId + '。请继续查看同一任务，勿重复提交。') : ('加入失败：' + err.message));
     await loadRagFiles();
   }
 }
@@ -2189,6 +2190,26 @@ async function pollRagTask(taskId, onProgress) {
   pending.taskPending = true; pending.taskId = taskId; throw pending;
 }
 
+var ragPendingTask = null;
+var ragCheckTaskBtn = $('#rag-check-task');
+function rememberRagTask(taskId) {
+  ragPendingTask = taskId;
+  if (ragCheckTaskBtn) { ragCheckTaskBtn.hidden = false; ragCheckTaskBtn.textContent = '继续查看任务 ' + taskId; }
+}
+if (ragCheckTaskBtn) ragCheckTaskBtn.addEventListener('click', async function () {
+  if (!ragPendingTask) return;
+  ragCheckTaskBtn.disabled = true;
+  try {
+    await pollRagTask(ragPendingTask);
+    ragPendingTask = null;
+    ragCheckTaskBtn.hidden = true;
+    await loadRagFiles();
+  } catch (err) {
+    if (!err.taskPending) { ragPendingTask = null; ragCheckTaskBtn.hidden = true; }
+    alert(err.taskPending ? '任务状态暂不可确认，请稍后继续查看。' : ('任务失败：' + err.message));
+  } finally { ragCheckTaskBtn.disabled = false; }
+});
+
 // 一键全部加入
 var ragIngestAllBtn = $('#rag-ingest-all-btn');
 if (ragIngestAllBtn) {
@@ -2203,7 +2224,8 @@ if (ragIngestAllBtn) {
       await pollRagTask(data.task_id);
       await loadRagFiles();
     } catch (err) {
-      alert(err.taskPending ? ('任务状态暂不可确认，任务编号：' + err.taskId + '。请稍后查看，勿重复提交。') : ('一键加入失败：' + err.message));
+      if (err.taskPending) rememberRagTask(err.taskId);
+      alert(err.taskPending ? ('任务状态暂不可确认，任务编号：' + err.taskId + '。请继续查看同一任务，勿重复提交。') : ('一键加入失败：' + err.message));
     } finally {
       ragIngestAllBtn.disabled = !ragState.writable || ragState.modelState === 'missing';
       ragIngestAllBtn.textContent = '一键全部加入';
