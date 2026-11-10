@@ -160,7 +160,7 @@ async function initHomePage() {
   try {
     var ragRes = await fetch('/api/rag/status');
     var rag = await ragRes.json();
-    $('#stat-rag').textContent = !rag.enabled ? '未启用' : (rag.ready ? (rag.total_chunks || 0) : '待准备');
+    $('#stat-rag').textContent = rag.enabled === false ? '未启用' : (rag.ready ? (rag.total_chunks || 0) : '待准备');
   } catch (_) {
     $('#stat-rag').textContent = '—';
   }

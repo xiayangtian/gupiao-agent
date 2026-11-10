@@ -1911,6 +1911,8 @@ input, select, button { font-family: inherit; font-size: inherit; }
 .mcp-status-error { color: var(--danger, #c53b3b); }
 
 .rag-status-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+.rag-status-bar .hint { color: var(--text-secondary); }
+.rag-file-actions .btn { min-height: 44px; }
 #rag-check-task[hidden] { display: none; }
 .rag-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; flex-wrap: wrap; }
 .tab-group { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -1920,7 +1922,7 @@ input, select, button { font-family: inherit; font-size: inherit; }
 .rag-files { display: flex; flex-direction: column; gap: 8px; }
 .rag-file-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .rag-file-name { font-weight: 600; }
-.rag-file-meta { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.rag-file-meta { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
 .rag-file-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .btn-sm { padding: 3px 10px; font-size: 12px; }
 

@@ -261,9 +261,8 @@ class IngestionService:
     def list_files(self) -> List[Dict[str, Any]]:
         """List metadata using the committed manifest without a write transaction."""
         from .file_catalog import list_report_files
-        with self._lock:
-            manifest = self.store.read_manifest()
-            return list_report_files(self.reports_dir, self.analysis_dir, manifest)
+        manifest = self.store.read_manifest()
+        return list_report_files(self.reports_dir, self.analysis_dir, manifest)
 
     @staticmethod
     def _entry(report_id: str, source: str, filename: str,
@@ -344,10 +343,10 @@ class IngestionService:
 
     # ── 状态 ──────────────────────────────────────────────────
 
-    @_locked
     def status(self) -> Dict[str, Any]:
+        manifest, total_chunks = self.store.read_manifest_and_count()
         reports = {}
-        for rid, info in self._manifest.items():
+        for rid, info in manifest.items():
             if rid.startswith("__"):
                 continue
             # R1：manifest 已升级为分 source 统计，这里合并为总 chunks，保持返回结构兼容
@@ -362,7 +361,7 @@ class IngestionService:
         return {
             "store_path": os.path.dirname(self.manifest_path) or "data/rag",
             "reports": reports,
-            "total_chunks": self.store.count_chunks(),
-            "warnings": list(self._manifest.get("__migration_warnings__", [])),
-            "identity_version": self._manifest.get("__identity_version__", RAG_IDENTITY_VERSION),
+            "total_chunks": total_chunks,
+            "warnings": list(manifest.get("__migration_warnings__", [])),
+            "identity_version": manifest.get("__identity_version__", RAG_IDENTITY_VERSION),
         }

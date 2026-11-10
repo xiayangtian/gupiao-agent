@@ -379,6 +379,10 @@ class RagStore:
         with self._read_collection() as (descriptor, _):
             return descriptor.manifest
 
+    def read_manifest_and_count(self) -> tuple[dict, int]:
+        with self._read_collection() as (descriptor, collection):
+            return descriptor.manifest, collection.count()
+
     @contextlib.contextmanager
     def write_transaction(self):
         if self._coordinator is None:

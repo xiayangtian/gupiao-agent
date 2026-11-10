@@ -5971,7 +5971,7 @@ def _rag_model_state() -> str:
 @app.get("/api/rag/status")
 def rag_status() -> Dict[str, Any]:
     if rag_service is None:
-        return {"enabled": bool(_rag_config and _rag_config.enabled), "reports": {}, "total_chunks": 0,
+        return {"enabled": None if _rag_config_error else bool(_rag_config and _rag_config.enabled), "reports": {}, "total_chunks": 0,
                 "snapshot_mode": _rag_snapshot_mode, "generation": None,
                 "ready": False, "writable": False,
                 "manual_only": bool(_rag_config and not _rag_config.auto_ingest),
@@ -6018,7 +6018,7 @@ def rag_files() -> Dict[str, Any]:
     if rag_service is None:
         from financial_report_fetcher.rag.file_catalog import list_report_files
         items = list_report_files(REPORTS_DIR, ANALYSIS_DIR, {})
-        return {"enabled": bool(_rag_config and _rag_config.enabled), "writable": False,
+        return {"enabled": None if _rag_config_error else bool(_rag_config and _rag_config.enabled), "writable": False,
                 "snapshot_mode": _rag_snapshot_mode, "model_state": _rag_model_state(),
                 "error_code": _rag_error_code(), "items": items,
                 "stats": {"added": 0, "not_added": len(items), "total_chunks": 0}}

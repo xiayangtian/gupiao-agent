@@ -2,6 +2,17 @@ from fastapi.testclient import TestClient
 from unittest.mock import MagicMock
 
 
+def test_configuration_error_has_safe_code_and_does_not_claim_disabled(monkeypatch):
+    import webapp.server as server
+    monkeypatch.setattr(server, 'rag_service', None)
+    monkeypatch.setattr(server, '_rag_config', None, raising=False)
+    monkeypatch.setattr(server, '_rag_config_error', True, raising=False)
+    monkeypatch.setattr(server, '_rag_snapshot_mode', 'unavailable')
+    status = TestClient(server.app).get('/api/rag/status').json()
+    assert status['error_code'] == 'config_invalid'
+    assert status['enabled'] is None
+
+
 def test_single_ingest_supplies_stable_dedupe_key(monkeypatch):
     import webapp.server as server
     from webapp.tasks import TaskSubmitResult
