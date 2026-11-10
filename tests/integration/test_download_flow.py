@@ -5,6 +5,7 @@ import logging
 
 from financial_report_fetcher.downloader import ReportDownloader
 from financial_report_fetcher.models import DownloadStatus, ReportMeta, ReportType
+from tests.unit.test_pdf_safety import make_pdf
 
 
 class _MockResponse:
@@ -41,7 +42,7 @@ def test_download_all_creates_missing_directory_and_writes_file(monkeypatch, tmp
         download_url="https://example.test/annual.pdf",
         title="annual report",
     )
-    payload = b"%PDF-1.4\nintegration-test\n"
+    payload = make_pdf()
 
     def fake_get(url: str, timeout: int):
         assert url == report.download_url
@@ -82,9 +83,10 @@ def test_download_all_logs_summary_for_success_and_skipped(monkeypatch, tmp_path
         title="quarterly report",
     )
 
-    downloaded_payload = b"%PDF-1.4 downloaded report contents\n"
+    downloaded_payload = make_pdf()
+    skipped_payload = make_pdf()
     skipped_path = storage_dir / downloader.build_filename(skipped_report)
-    skipped_path.write_bytes(b"%PDF-1.4 already on disk\n")
+    skipped_path.write_bytes(skipped_payload)
 
     def fake_get(url: str, timeout: int):
         assert url == success_report.download_url
@@ -98,7 +100,7 @@ def test_download_all_logs_summary_for_success_and_skipped(monkeypatch, tmp_path
 
     success_path = storage_dir / downloader.build_filename(success_report)
     assert success_path.read_bytes() == downloaded_payload
-    assert skipped_path.read_bytes() == b"%PDF-1.4 already on disk\n"
+    assert skipped_path.read_bytes() == skipped_payload
     assert summary.success == 1
     assert summary.skipped == 1
     assert summary.failed == 0

@@ -21,11 +21,28 @@ logger = logging.getLogger(__name__)
 
 
 def _is_valid_pdf(path: str) -> bool:
-    """仅做快速容器校验：文件非空且具有 PDF 头签名。"""
+    """Fail closed on incomplete PDF containers; not an authenticity check."""
     try:
+        from pypdf import PdfReader
         with open(path, "rb") as f:
-            return f.read(5) == b"%PDF-"
-    except OSError:
+            if f.read(5) != b"%PDF-":
+                return False
+            f.seek(0, os.SEEK_END)
+            length = f.tell()
+            f.seek(max(0, length - 4096))
+            if not f.read().rstrip().endswith(b"%%EOF"):
+                return False
+            f.seek(0)
+            reader = PdfReader(f, strict=True)
+            if reader.is_encrypted or len(reader.pages) == 0:
+                return False
+            for page in reader.pages:
+                page.get_object()
+                contents = page.get_contents()
+                if contents is not None:
+                    contents.get_data()
+            return True
+    except Exception:
         return False
 
 
@@ -85,12 +102,7 @@ class ReportDownloader:
             if _is_valid_pdf(file_path):
                 logger.info("文件已存在，跳过：%s", file_path)
                 return DownloadStatus.SKIPPED
-            logger.warning("检测到损坏或不完整 PDF，将重新下载：%s", file_path)
-            try:
-                os.remove(file_path)
-            except OSError as exc:
-                logger.error("无法清理损坏文件：%s | 原因: %s", filename, exc)
-                return DownloadStatus.FAILED
+            logger.warning("检测到损坏或不完整 PDF，将尝试重新下载并保留原文件：%s", file_path)
 
         # 执行下载（含超时 + 自动重试）
         try:

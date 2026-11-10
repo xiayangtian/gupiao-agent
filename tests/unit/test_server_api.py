@@ -451,7 +451,13 @@ def env(monkeypatch, tmp_path):
     fake_analyzer.qa.return_value = "测试 AI 回答"
 
     fake_dl = MagicMock()
-    fake_dl.download_one.return_value = DownloadStatus.SUCCESS
+    def fake_download(report, storage_dir):
+        from tests.unit.test_pdf_safety import make_pdf
+        os.makedirs(storage_dir, exist_ok=True)
+        with open(os.path.join(storage_dir, server.ReportDownloader.build_filename(report)), 'wb') as handle:
+            handle.write(make_pdf())
+        return DownloadStatus.SUCCESS
+    fake_dl.download_one.side_effect = fake_download
     fake_pipeline = FakeProgressivePipeline()
 
     monkeypatch.setattr(server, "datasource", fake_ds)
@@ -3679,8 +3685,12 @@ class TestMcpCircuit:
 class TestDownloadReport:
     def test_download_report_triggers_download(self, client, env, monkeypatch, tmp_path):
         """未下载时 POST download 触发下载并返回 downloaded=True"""
+        from tests.unit.test_pdf_safety import make_pdf
         pdf = tmp_path / "x.pdf"
-        pdf.write_bytes(b"%PDF-1.4 fake")
+        def download(*args):
+            pdf.write_bytes(make_pdf())
+            return DownloadStatus.SUCCESS
+        env['fake_dl'].download_one.side_effect = download
         monkeypatch.setattr(server, "_pdf_file_exists", lambda meta: False)
         monkeypatch.setattr(server, "_local_pdf_path", lambda meta: str(pdf))
         r = client.post("/api/reports/600900/2025-12-31/download")
@@ -3690,8 +3700,9 @@ class TestDownloadReport:
 
     def test_download_report_idempotent_when_exists(self, client, env, monkeypatch, tmp_path):
         """已下载时不重复触发下载（幂等）"""
+        from tests.unit.test_pdf_safety import make_pdf
         pdf = tmp_path / "x.pdf"
-        pdf.write_bytes(b"%PDF-1.4 fake")
+        pdf.write_bytes(make_pdf())
         monkeypatch.setattr(server, "_pdf_file_exists", lambda meta: True)
         monkeypatch.setattr(server, "_local_pdf_path", lambda meta: str(pdf))
         r = client.post("/api/reports/600900/2025-12-31/download")

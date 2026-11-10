@@ -40,7 +40,7 @@ def test_write_preflight_rejects_unavailable_snapshot_without_task(monkeypatch):
     response = client.post('/api/rag/ingest')
     assert response.status_code == 503
     assert 'sensitive internal path' not in response.text
-    manager.submit.assert_not_called()
+    manager.submit_result.assert_not_called()
 
 
 def test_partial_ingest_failure_is_task_failure(monkeypatch):
@@ -51,8 +51,9 @@ def test_partial_ingest_failure_is_task_failure(monkeypatch):
     def run_inline(fn):
         with __import__('pytest').raises(RuntimeError, match='部分报告索引失败'):
             fn()
-        return 'task-id'
-    manager.submit.side_effect = run_inline
+        from webapp.tasks import TaskSubmitResult
+        return TaskSubmitResult('accepted', 'task-id')
+    manager.submit_result.side_effect = run_inline
     monkeypatch.setattr(server, 'task_manager', manager)
     monkeypatch.setattr(server, 'rag_store', MagicMock(snapshot_info=lambda: {'writable': True}))
     service = MagicMock()

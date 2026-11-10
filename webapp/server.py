@@ -1458,12 +1458,13 @@ def _ensure_pdf(meta: ReportMeta) -> str:
     # （analyze 工作线程 / serve_pdf / chat）对同一报告重复下载互踩
     with _download_lock:
         path = _local_pdf_path(meta)
-        if _pdf_file_exists(meta):
+        from financial_report_fetcher.downloader import _is_valid_pdf
+        if _is_valid_pdf(path):
             return path
         try:
             status = downloader.download_one(meta, REPORTS_DIR)
-            if status != DownloadStatus.SUCCESS:
-                raise RuntimeError(f"下载返回 {status.value}")
+            if status not in (DownloadStatus.SUCCESS, DownloadStatus.SKIPPED) or not _is_valid_pdf(path):
+                raise RuntimeError('PDF 不可用')
         except Exception as exc:
             logger.exception("PDF 下载失败：%s", meta.title)
             raise HTTPException(503, f"PDF 下载失败：{exc}")
@@ -2050,6 +2051,16 @@ def _retire_superseded_analysis(analysis_id: str, code: str, period: dt.date) ->
         logger.info("已清理同报告期旧分析产物：%s", "、".join(removed))
 
 
+def _task_admission_id(result) -> str:
+    if result.reason == 'accepted' and result.task_id:
+        return result.task_id
+    if result.reason == 'duplicate':
+        raise HTTPException(409, '该报告已有分析任务，请稍候')
+    if result.reason == 'queue_full':
+        raise HTTPException(503, '任务队列已满，请稍后重试')
+    raise HTTPException(503, '任务服务暂不可用，请稍后重试')
+
+
 @app.post("/api/reports/{code}/{period}/analyze")
 def analyze_report(code: str, period: str, body: AnalyzeRequest) -> Dict[str, Any]:
     _require_ai()
@@ -2079,9 +2090,8 @@ def analyze_report(code: str, period: str, body: AnalyzeRequest) -> Dict[str, An
         _auto_ingest_report(path)
         return document
 
-    task_id = task_manager.submit(_run, stop_event=stop_event, eventful=True)
-    if task_id is None:
-        raise HTTPException(409, "已有分析任务进行中，请稍候")
+    task_id = _task_admission_id(task_manager.submit_result(
+        _run, stop_event=stop_event, eventful=True, dedupe_key=f'analysis:{report_id}'))
     return {
         "task_id": task_id,
         "analysis_id": analysis_id,
@@ -5962,9 +5972,7 @@ def rag_ingest() -> Dict[str, Any]:
         except Exception:
             logger.warning('rag_ingest_task_failed')
             raise RuntimeError('部分报告索引失败，请检查服务日志') from None
-    task_id = task_manager.submit(_run)
-    if task_id is None:
-        raise HTTPException(409, "已有任务进行中，请稍候")
+    task_id = _task_admission_id(task_manager.submit_result(_run))
     return {"task_id": task_id}
 
 
@@ -5994,9 +6002,7 @@ def rag_ingest_one(body: RagIngestOneRequest) -> Dict[str, Any]:
             logger.warning('rag_ingest_one_task_failed')
             raise RuntimeError('报告索引失败，请检查服务日志') from None
 
-    task_id = task_manager.submit(_run)
-    if task_id is None:
-        raise HTTPException(409, "已有任务进行中，请稍候")
+    task_id = _task_admission_id(task_manager.submit_result(_run))
     return {"task_id": task_id}
 
 

@@ -6,6 +6,7 @@ import os
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from typing import Any, Callable, Dict, Optional
 
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 # 默认并发 worker 数；同一时刻最多这么多个模型请求并行
 DEFAULT_MAX_WORKERS = 3
+DEFAULT_MAX_QUEUED = 8
 DEFAULT_HISTORY_LIMIT = 1000
 DEFAULT_DB_PATH = os.path.join("data", "tasks.sqlite3")
 _STATE_ACCEPTING = "accepting"
@@ -33,6 +35,26 @@ def _default_max_workers() -> int:
         return DEFAULT_MAX_WORKERS
 
 
+def _default_max_queued() -> int:
+    raw = os.environ.get('TASK_MAX_QUEUED')
+    if raw is None:
+        return DEFAULT_MAX_QUEUED
+    try:
+        value = int(raw)
+        if value < 0:
+            raise ValueError
+        return value
+    except ValueError:
+        logger.warning('TASK_MAX_QUEUED 无效，使用默认值')
+        return DEFAULT_MAX_QUEUED
+
+
+@dataclass(frozen=True)
+class TaskSubmitResult:
+    reason: str
+    task_id: Optional[str] = None
+
+
 def _default_history_limit() -> int:
     raw = os.environ.get("TASK_HISTORY_LIMIT", "")
     try:
@@ -47,8 +69,12 @@ class TaskManager:
         max_workers: Optional[int] = None,
         db_path: Optional[str] = None,
         history_limit: Optional[int] = None,
+        max_queued: Optional[int] = None,
     ) -> None:
         self._max_workers = max_workers or _default_max_workers()
+        self._max_queued = _default_max_queued() if max_queued is None else max_queued
+        if type(self._max_queued) is not int or self._max_queued < 0:
+            raise ValueError('invalid max_queued')
         self._db_path = db_path or os.environ.get("TASK_DB_PATH") or DEFAULT_DB_PATH
         self._history_limit = (
             _default_history_limit() if history_limit is None else max(0, history_limit)
@@ -59,6 +85,7 @@ class TaskManager:
         self._storage_error: Optional[str] = None
         self._deferred_failures: Dict[str, str] = {}
         self._futures: Dict[str, Future[Any]] = {}
+        self._dedupe_keys: Dict[str, str] = {}
         self._stop_events: Dict[str, threading.Event] = {}
         self._store: Optional[TaskStore] = TaskStore(self._db_path, self._history_limit)
         self._store.recover_interrupted()
@@ -83,18 +110,28 @@ class TaskManager:
         progressive: 为 True 时 fn 接收 report_progress(float) 回调，进度会持久化。
         eventful: 为 True 时 fn 接收 emit(event_type, payload) 回调。
         """
+        return self.submit_result(fn, stop_event=stop_event, progressive=progressive,
+                                  eventful=eventful).task_id
+
+    def submit_result(self, fn: Callable[..., Any], stop_event: Optional[threading.Event] = None,
+                      progressive: bool = False, eventful: bool = False,
+                      dedupe_key: Optional[str] = None) -> TaskSubmitResult:
         if progressive and eventful:
             raise ValueError("progressive 与 eventful 不能同时启用")
         with self._condition:
             if self._state != _STATE_ACCEPTING:
-                return None
+                return TaskSubmitResult('stopping')
+            if dedupe_key is not None and dedupe_key in self._dedupe_keys.values():
+                return TaskSubmitResult('duplicate')
+            if len(self._futures) >= self._max_workers + self._max_queued:
+                return TaskSubmitResult('queue_full')
             store = self._ensure_store()
             task_id = uuid.uuid4().hex[:12]
             try:
                 store.create(task_id)
             except TaskStorageError as exc:
                 self._set_storage_error_locked(exc)
-                return None
+                return TaskSubmitResult('storage_unavailable')
             if stop_event is not None:
                 self._stop_events[task_id] = stop_event
             try:
@@ -108,7 +145,7 @@ class TaskManager:
                         accepted_fn, task_id
                     )
                 future = self._executor.submit(self._run_task, task_id, submitted_fn)
-            except RuntimeError:
+            except Exception:
                 try:
                     store.update(
                         task_id,
@@ -121,15 +158,17 @@ class TaskManager:
                 except TaskStorageError as exc:
                     self._record_storage_failure_locked(task_id, exc)
                 self._stop_events.pop(task_id, None)
-                return None
+                return TaskSubmitResult('stopping')
             self._futures[task_id] = future
+            if dedupe_key is not None:
+                self._dedupe_keys[task_id] = dedupe_key
             future.add_done_callback(
                 lambda completed, accepted_id=task_id: self._observe_future(
                     accepted_id,
                     completed,
                 )
             )
-        return task_id
+        return TaskSubmitResult('accepted', task_id)
 
     def cancel(self, task_id: str) -> bool:
         """请求取消任务（仅 pending/running 有效）；置标志并 set stop_event"""
@@ -389,6 +428,7 @@ class TaskManager:
             exception = RuntimeError("任务在线程池关闭前未执行")
         with self._condition:
             self._futures.pop(task_id, None)
+            self._dedupe_keys.pop(task_id, None)
             if exception is not None:
                 logger.error(
                     "任务 %s 的 worker Future 异常",

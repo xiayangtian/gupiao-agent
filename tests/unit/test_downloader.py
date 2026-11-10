@@ -121,6 +121,7 @@ from unittest.mock import patch, MagicMock
 from tenacity import wait_none
 
 from financial_report_fetcher.models import DownloadStatus
+from tests.unit.test_pdf_safety import make_pdf
 
 
 def _make_mock_response(content: bytes, status_code: int = 200) -> MagicMock:
@@ -147,7 +148,7 @@ class TestDownloadOne:
     def test_download_success(self, tmp_path):
         """正常下载：返回 SUCCESS，文件被写入磁盘"""
         report = self._report()
-        fake_content = b"%PDF-1.4 fake content"
+        fake_content = make_pdf()
 
         with patch(
             "financial_report_fetcher.downloader._do_download",
@@ -170,7 +171,7 @@ class TestDownloadOne:
 
         with patch(
             "financial_report_fetcher.downloader._do_download",
-            return_value=b"%PDF-1.4 fake",
+            return_value=make_pdf(),
         ):
             downloader = ReportDownloader()
             status = downloader.download_one(report, nested_dir)
@@ -183,7 +184,7 @@ class TestDownloadOne:
     def test_skip_if_file_already_exists(self, tmp_path):
         """已存在的有效 PDF 不重新下载，返回 SKIPPED（需求 2.4）"""
         report = self._report()
-        existing_content = b"%PDF-1.4 original content"
+        existing_content = make_pdf()
         # 预先写入同名文件
         existing_file = tmp_path / "600519_年报_2023.pdf"
         existing_file.write_bytes(existing_content)
@@ -205,7 +206,7 @@ class TestDownloadOne:
         report = self._report()
         target = tmp_path / "600519_年报_2023.pdf"
         target.write_bytes(b"partial download")
-        valid_pdf = b"%PDF-1.7\ncomplete"
+        valid_pdf = make_pdf()
 
         with patch(
             "financial_report_fetcher.downloader._do_download",
@@ -303,7 +304,7 @@ class TestDownloadAll:
 
         with patch(
             "financial_report_fetcher.downloader._do_download",
-            return_value=b"%PDF-1.4 fake content",
+            return_value=make_pdf(),
         ):
             downloader = ReportDownloader()
             summary = downloader.download_all(iter(reports), str(tmp_path))
@@ -319,9 +320,9 @@ class TestDownloadAll:
 
         # 第 2 次调用抛出异常，第 1、3 次正常返回
         side_effects = [
-            b"%PDF-1.4 first",
+            make_pdf(),
             requests.ConnectionError("网络错误"),
-            b"%PDF-1.4 third",
+            make_pdf(),
         ]
 
         with patch(
@@ -342,7 +343,7 @@ class TestDownloadAll:
         # 预先写入所有文件
         downloader = ReportDownloader()
         for r in reports:
-            (tmp_path / downloader.build_filename(r)).write_bytes(b"%PDF-1.4 existing")
+            (tmp_path / downloader.build_filename(r)).write_bytes(make_pdf())
 
         with patch("financial_report_fetcher.downloader._do_download") as mock_dl:
             summary = downloader.download_all(iter(reports), str(tmp_path))
@@ -359,11 +360,11 @@ class TestDownloadAll:
         downloader = ReportDownloader()
 
         # 预先写入第一份文件（触发 SKIPPED）
-        (tmp_path / downloader.build_filename(reports[0])).write_bytes(b"%PDF-1.4 existing")
+        (tmp_path / downloader.build_filename(reports[0])).write_bytes(make_pdf())
 
         # 第二份正常下载（SUCCESS），第三份失败（FAILED）
         side_effects = [
-            b"%PDF-1.4 second",
+            make_pdf(),
             requests.Timeout("超时"),
         ]
 
