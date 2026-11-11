@@ -24,6 +24,21 @@ def test_recovered_completed_answer_is_reverified_against_sources(tmp_path, monk
     r.connection.close()
 
 
+def test_overlong_plan_never_starts_graph_call(tmp_path, monkeypatch):
+    from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
+    from webapp.research_models import ResearchStep
+    r = rig(tmp_path, monkeypatch, graph_plan=True, preload_source=False)
+    steps = [ResearchStep(f's{i}', 'tool', '搜索', tools=('web_search',)).to_dict() for i in range(9)]
+    r.store._data['research_runs'][r.identity.research_run_id]['run']['plan']['steps'] = steps
+    r.store._save()
+    sends=[]
+    mb = _build_test_model_broker(r.store, r.ledger, r.broker, lambda _: sends.append(1))
+    graph = build_research_graph(checkpointer=InMemorySaver(), store=r.store, source_broker=r.broker, model_broker=mb)
+    with pytest.raises(ValueError): graph.invoke(initial_research_cursor(r.identity), {'configurable':{'thread_id':'research-graph'}})
+    assert sends == [] and r.connection.execute('SELECT COUNT(*) FROM agent_source_call_ledger').fetchone() == (0,)
+    r.connection.close()
+
+
 def test_expired_deadline_never_starts_graph_call(tmp_path, monkeypatch):
     from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
     r = rig(tmp_path, monkeypatch, graph_plan=True, preload_source=False)
