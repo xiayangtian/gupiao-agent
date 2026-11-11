@@ -187,9 +187,11 @@ python3 -m financial_report_fetcher mcp call --tool get_realtime_data --args '{"
 ### 3.7 RAG 知识库（可选）
 
 将本地年报 PDF 原文与 AI 分析报告切块入库，提供跨报告通用问答，
-并增强单报告对话（带引用来源）。
+并增强单报告对话（带引用来源）。默认 `rag.auto_ingest: false`，在 Web 知识库页选择单份 PDF 或分析报告点击“加入”；“全部加入”需要明确确认。下载、分析和启动不会自动摄取；若显式设为 `true`，沿用自动摄取行为。文件状态来自已发布的索引清单，不代表报告真实性。
 
-**首次启用 / 旧索引迁移：**关闭所有使用同一 RAG 数据目录的服务及 CLI 进程，
+**本地 Qwen3 空库（可选）：**先执行 `python3 -m financial_report_fetcher rag model-prepare --cache-dir data/models/qwen3-embedding-06b`，联网下载并校验固定版本；命令会输出完整模型目录。配置 `embedding_backend: sentence_transformers`、`embedding_model: Qwen/Qwen3-Embedding-0.6B`、`embedding_revision: 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3`、`embedding_model_path: <输出的完整模型目录>`、独立空的 `store_path`，并设 `auto_ingest: false`。停止同一数据目录的所有服务与 CLI 后，使用下方 snapshot-init 命令并将模型名换为 `Qwen/Qwen3-Embedding-0.6B`。新 Qwen 库拒绝导入非空目录；旧索引需自行保留，不会自动迁移。模型运行只使用本地文件，不把报告发往外部 embedding API；首次加入需加载模型。
+
+**FastEmbed 首次启用 / 旧索引迁移：**关闭所有使用同一 RAG 数据目录的服务及 CLI 进程，
 确认已备份旧数据、磁盘空间充足后，才手动执行以下离线初始化。`--embedding-model`
 必须与 `rag.embedding_model` 配置完全一致；模型身份是操作员声明，并非对旧数据的验证。
 旧索引只在隔离副本中打开，原文件保留；旧版本的季度索引不会导入，需重新摄取。
@@ -232,7 +234,7 @@ MCP 带熔断保护（连续失败自动暂停使用、冷却后自动探测恢�
 需在 `config.yaml` 中开启 `rag.enabled: true`（模板见 `config.example.yaml`）。
 
 **RAG 增强多维度分析**：启用 `rag.enhanced_analysis: true`（默认开启）后，`analyze` 与 Web 分析
-任务会先自动摄取报告（幂等），再对每个维度按 `ANALYSIS_TEMPLATES` 中的检索策略（查询词 + 章节定向）
+任务使用已加入的报告；仅在显式设置 `rag.auto_ingest: true` 时才自动摄取。之后对每个维度按 `ANALYSIS_TEMPLATES` 中的检索策略（查询词 + 章节定向）
 从向量库检索片段作为分析上下文；未启用 / 未索引 / 检索为空时回退原有截断全文，分析结果格式不变。
 `rag.analysis_dimensions` 可配置分析页默认勾选的维度（缺省为内置 5 个默认维度）。
 
