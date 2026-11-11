@@ -5,6 +5,25 @@ from tests.unit.test_research_model_broker import rig
 from webapp.research_model_broker import _build_test_model_broker
 
 
+def test_recovered_completed_answer_is_reverified_against_sources(tmp_path, monkeypatch):
+    from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
+    from webapp.research_models import ResearchStepRun
+    r = rig(tmp_path, monkeypatch, graph_plan=True, preload_source=True)
+    run = r.store.get_research_run(r.identity.session_id, r.identity.research_run_id).transition('running')
+    for name in ('web', 'verify'):
+        run = run.with_step_run(ResearchStepRun(name, status='completed'))
+    r.store.save_research_run(r.identity.session_id, run)
+    bad = {'id':'c1','text':'合成主张','kind':'verified_fact','fact_ids':[], 'artifact_ids':[], 'assumptions':[], 'status':'supported'}
+    mb = _build_test_model_broker(r.store, r.ledger, r.broker, lambda _: json.dumps({'answer':'合成答案','analysis':{'schema_version':1,'claims':[bad], 'open_gaps':[], 'summary':''}}))
+    mb.synthesize(r.identity, step_id='answer', source_call_ids=[r.source.call_id])
+    run = run.with_step_run(ResearchStepRun('answer', status='completed')).transition('partial')
+    r.store.save_research_run(r.identity.session_id, run)
+    graph = build_research_graph(checkpointer=InMemorySaver(), store=r.store, source_broker=r.broker, model_broker=mb)
+    with pytest.raises(ValueError, match='research_graph_unavailable'):
+        graph.invoke(initial_research_cursor(r.identity), {'configurable':{'thread_id':'research-graph'}})
+    r.connection.close()
+
+
 def test_cross_owner_or_cancelled_run_never_sends(tmp_path, monkeypatch):
     import threading
     from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
@@ -17,6 +36,24 @@ def test_cross_owner_or_cancelled_run_never_sends(tmp_path, monkeypatch):
     with pytest.raises(ValueError): graph.invoke(initial_research_cursor(wrong), {'configurable':{'thread_id':'research-graph'}})
     r.broker.request_cancellation(r.identity, threading.Event())
     with pytest.raises(ValueError): graph.invoke(initial_research_cursor(r.identity), {'configurable':{'thread_id':'research-graph'}})
+    assert sends == [] and r.connection.execute('SELECT COUNT(*) FROM agent_source_call_ledger').fetchone() == (0,)
+    r.connection.close()
+
+
+def test_unsupported_step_terminates_partial_without_calling_source(tmp_path, monkeypatch):
+    from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
+    from webapp.research_models import ResearchPlan, ResearchRun, ResearchStep
+    r = rig(tmp_path, monkeypatch, graph_plan=True, preload_source=False)
+    current = r.store.get_research_run(r.identity.session_id, r.identity.research_run_id)
+    unsupported = ResearchPlan(current.plan.objective, current.plan.scope, (ResearchStep('get','retrieve','PDF'),), ('核对',))
+    r.store.save_research_run(r.identity.session_id, ResearchRun.new(unsupported, run_id=r.identity.research_run_id))
+    sends=[]
+    mb = _build_test_model_broker(r.store, r.ledger, r.broker, lambda _: sends.append(1))
+    graph = build_research_graph(checkpointer=InMemorySaver(), store=r.store, source_broker=r.broker, model_broker=mb)
+    result = graph.invoke(initial_research_cursor(r.identity), {'configurable':{'thread_id':'research-graph'}})
+    run = r.store.get_research_run(r.identity.session_id, r.identity.research_run_id)
+    assert result['phase'] == 'terminal' and run.status == 'partial'
+    assert run.step_runs[0].status == 'failed' and run.step_runs[0].error == 'unsupported_research_step'
     assert sends == [] and r.connection.execute('SELECT COUNT(*) FROM agent_source_call_ledger').fetchone() == (0,)
     r.connection.close()
 

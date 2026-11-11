@@ -107,6 +107,18 @@ class _ResearchGraph:
             if self._store.save_research_run(ident.session_id, run) is None:
                 raise ValueError('research run missing')
 
+    def _mark_unsupported(self, ident, step_id):
+        with self._assembly.active_session(ident.session_id):
+            current = self._fresh(ident).run
+            self._store._require_current_authority_document()
+            if current.status == 'planned':
+                current = current.transition('running')
+            if current.status != 'running':
+                raise ValueError('research run not active')
+            current = current.with_step_run(ResearchStepRun(step_id, status='failed', error='unsupported_research_step'))
+            if self._store.save_research_run(ident.session_id, current.transition('partial')) is None:
+                raise ValueError('research run missing')
+
     def _source_for_completed(self, ident, snapshot, completed):
         tools = [s for s in snapshot.run.plan.steps if s.id in completed and s.kind == 'tool']
         if not tools:
@@ -114,6 +126,17 @@ class _ResearchGraph:
         if any(step.tools != ('web_search',) for step in tools):
             raise ValueError('unsupported source')
         return self._source_result(ident, snapshot, allow_dispatch=False)
+
+    @staticmethod
+    def _verify_model_result(snapshot, source, result):
+        if source is None or (not source.evidence and not source.facts):
+            raise ValueError('verified source unavailable')
+        analysis = ResearchAnalysis.from_dict(result.analysis)
+        verification = validate_research_claims(analysis.claims, scope=snapshot.scope,
+                                                facts=source.facts, artifacts=source.evidence)
+        numeric = ClaimVerifier().verify(result.answer, snapshot.scope, source.facts, source.evidence, ())
+        if verification.status == 'blocked' or numeric.status == 'blocked':
+            raise ValueError('research verification failed')
 
     def node(self, cursor):
         ident = ResearchSourceIdentity(cursor['session_id'], cursor['research_run_id'], cursor['graph_run_id'])
@@ -126,6 +149,9 @@ class _ResearchGraph:
                for step in snapshot.run.plan.steps):
             raise ValueError('completed step has incomplete dependencies')
         source = self._source_for_completed(ident, snapshot, completed)
+        if any(step.id in completed and step.kind in ('verify', 'answer') for step in snapshot.run.plan.steps):
+            if source is None or not (source.evidence or source.facts):
+                raise ValueError('verified source unavailable')
         source_ids = [source.call_id] if source else []
         model_ids = []
         answers = [s for s in snapshot.run.plan.steps if s.id in completed and s.kind == 'answer']
@@ -133,6 +159,7 @@ class _ResearchGraph:
             result = self._model.lookup_existing(ident, step_id=answer.id, source_call_ids=source_ids)
             if result is None:
                 raise ValueError('model binding unavailable')
+            self._verify_model_result(snapshot, source, result)
             model_ids.append(result.call_id)
         if (any(item not in completed for item in cursor['completed_steps']) or
                 any(item not in source_ids for item in cursor['source_call_ids']) or
@@ -159,14 +186,11 @@ class _ResearchGraph:
             if result is None:
                 result = self._model.synthesize(ident, step_id=step.id, source_call_ids=source_ids)
             model_ids = [result.call_id]
-            analysis = ResearchAnalysis.from_dict(result.analysis)
-            verification = validate_research_claims(analysis.claims, scope=snapshot.scope,
-                                                    facts=source.facts, artifacts=source.evidence)
-            numeric = ClaimVerifier().verify(result.answer, snapshot.scope, source.facts, source.evidence, ())
-            if verification.status == 'blocked' or numeric.status == 'blocked':
-                raise ValueError('research verification failed')
+            self._verify_model_result(snapshot, source, result)
         else:
-            raise ValueError('unsupported research step')
+            self._mark_unsupported(ident, step.id)
+            return {**cursor, 'phase':'terminal', 'step_id':step.id, 'completed_steps':completed,
+                    'source_call_ids':source_ids, 'model_call_ids':model_ids}
         self._save_step(ident, step.id)
         completed.append(step.id)
         if len(completed) == len(snapshot.run.plan.steps):
