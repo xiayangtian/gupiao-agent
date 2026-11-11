@@ -1,0 +1,1 @@
+superpowers/plans/2026-11-11-trusted-metadata-d2.md
