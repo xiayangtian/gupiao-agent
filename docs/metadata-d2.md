@@ -1,0 +1,1 @@
+superpowers/specs/trusted-metadata-d2.md
