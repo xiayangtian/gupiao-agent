@@ -37,6 +37,12 @@ raise SystemExit(run_cli(args,deployment=spec,stdin=Tty('CONFIRM '+digest+'\n'),
         loc=store.get_locator('one.pdf'); assert loc is not None
         assert store.get(loc.asset_id) is None
         assert len(store.list_audit(operation_id='op1_asset')) == 1
+    other_script=script.replace("'--operation-id','op1'", "'--operation-id','other'")
+    other=subprocess.run([sys.executable,'-c',other_script,str(tmp_path.resolve()),digest,'resume'],env=env,timeout=15)
+    assert other.returncode == 2
+    with MetadataStore(db) as store:
+        loc=store.get_locator('one.pdf'); assert store.get(loc.asset_id) is None
+        assert len(store.list_audit()) == 1
     second=subprocess.run([sys.executable,'-c',script,str(tmp_path.resolve()),digest,'resume'],env=env,timeout=15)
     assert second.returncode == 0
     with MetadataStore(db) as store:

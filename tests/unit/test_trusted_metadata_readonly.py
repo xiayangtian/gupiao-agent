@@ -41,6 +41,13 @@ def test_readonly_does_not_initialize_existing_empty_db(tmp_path):
     assert path.stat().st_size == 0
 
 
+def test_readonly_rejects_extra_schema_objects(tmp_path):
+    path = tmp_path/'db.sqlite3'
+    with MetadataStore(path): pass
+    conn=sqlite3.connect(path); conn.execute('CREATE TABLE surprise (value TEXT)'); conn.commit(); conn.close()
+    with pytest.raises(SchemaError): MetadataStore.open_readonly(path)
+
+
 def test_readonly_rejects_unknown_version_and_missing_trigger(tmp_path):
     path = tmp_path/'db.sqlite3'
     with MetadataStore(path): pass

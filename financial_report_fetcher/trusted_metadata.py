@@ -65,7 +65,7 @@ def _error_from_code(code: str, message: str) -> MetadataError:
     return errors[code](message)
 
 
-def _validate_schema(connection):
+def _validate_schema(connection, *, strict=False):
     version = connection.execute('PRAGMA user_version').fetchone()[0]
     if version != 1:
         raise SchemaError('unsupported metadata schema')
@@ -73,7 +73,8 @@ def _validate_schema(connection):
         _initialize(expected)
         definitions = expected.execute("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").fetchall()
     actual = connection.execute("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").fetchall()
-    if not set(definitions).issubset(actual) or connection.execute('PRAGMA quick_check').fetchall() != [('ok',)] or connection.execute('PRAGMA foreign_key_check').fetchall():
+    matches = set(definitions) == set(actual) if strict else set(definitions).issubset(actual)
+    if not matches or connection.execute('PRAGMA quick_check').fetchall() != [('ok',)] or connection.execute('PRAGMA foreign_key_check').fetchall():
         raise SchemaError('invalid metadata schema')
 
 
@@ -98,7 +99,7 @@ class MetadataStore:
             if readonly:
                 obj.connection.execute('PRAGMA query_only=ON')
             obj.connection.execute('PRAGMA foreign_keys=ON')
-            _validate_schema(obj.connection)
+            _validate_schema(obj.connection, strict=True)
             return obj
         except sqlite3.Error as exc:
             if obj.connection is not None:
