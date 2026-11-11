@@ -24,6 +24,19 @@ def test_recovered_completed_answer_is_reverified_against_sources(tmp_path, monk
     r.connection.close()
 
 
+def test_expired_deadline_never_starts_graph_call(tmp_path, monkeypatch):
+    from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
+    r = rig(tmp_path, monkeypatch, graph_plan=True, preload_source=False)
+    r.store._data['graph_run_contexts'][r.identity.graph_run_id]['context']['deadline_at'] = 1
+    r.store._save()
+    sends=[]
+    mb = _build_test_model_broker(r.store, r.ledger, r.broker, lambda _: sends.append(1))
+    graph = build_research_graph(checkpointer=InMemorySaver(), store=r.store, source_broker=r.broker, model_broker=mb)
+    with pytest.raises(ValueError): graph.invoke(initial_research_cursor(r.identity), {'configurable':{'thread_id':'research-graph'}})
+    assert sends == [] and r.connection.execute('SELECT COUNT(*) FROM agent_source_call_ledger').fetchone() == (0,)
+    r.connection.close()
+
+
 def test_cross_owner_or_cancelled_run_never_sends(tmp_path, monkeypatch):
     import threading
     from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
