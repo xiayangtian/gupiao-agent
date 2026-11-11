@@ -63,6 +63,8 @@ class ResearchModelBroker:
             if any(status.get(dep) != 'completed' for dep in steps[0].depends_on):
                 raise ValueError('model dependencies incomplete')
             sources = [self._source.restore(identity, call_id) for call_id in source_call_ids]
+            if not any(source.evidence or source.facts for source in sources):
+                raise ValueError('model evidence unavailable')
             context = {'question': authority.question, 'scope': authority.scope.to_dict(),
                        'evidence': [item.to_dict() for source in sources for item in source.evidence],
                        'facts': [item.to_dict() for source in sources for item in source.facts]}
@@ -129,14 +131,28 @@ class ResearchModelBroker:
             raise ValueError('research_model_unavailable') from None
 
 
+def _create_research_chat_model():
+    """One physical HTTP dispatch; redirects and client/provider retries disabled."""
+    import httpx
+    from langchain_openai import ChatOpenAI
+    from financial_report_fetcher.ai_client import AIClient
+    configured = AIClient()
+    transport = httpx.HTTPTransport(retries=0)
+    http_client = httpx.Client(transport=transport, follow_redirects=False)
+    return ChatOpenAI(base_url=configured.base_url, api_key=configured.api_key or 'not-configured',
+                      model=configured.default_model, timeout=configured.timeout,
+                      temperature=0.1, max_tokens=4000, max_retries=0, http_client=http_client)
+
+
 def build_production_research_model_broker(*, store, ledger, source_broker):
     """Construct a fixed no-retry adapter; no graph/client-supplied callable."""
     from langchain_openai import ChatOpenAI
-    from webapp.agent_graph.model_provider import create_chat_model
-    model = create_chat_model()
-    if type(model) is not ChatOpenAI or model.max_retries != 0:
+    model = _create_research_chat_model()
+    if (type(model) is not ChatOpenAI or model.max_retries != 0 or model.http_client is None
+            or model.http_client.follow_redirects):
         raise ValueError('unsafe research model adapter')
     config = json.dumps({'model': model.model_name, 'base': str(model.openai_api_base or ''),
+                         'temperature':0.1, 'max_tokens':4000,
                          'adapter': 'chat-openai-v1'}, sort_keys=True, separators=(',', ':'))
     model_id = hashlib.sha256(config.encode('utf-8')).hexdigest()
     def invoke(messages):

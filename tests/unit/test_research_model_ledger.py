@@ -81,6 +81,16 @@ def test_success_without_result_is_not_cached(database):
         model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=1)
 
 
+def test_model_total_budget_persists_after_four_distinct_reservations(database):
+    from webapp.research_model_ledger import ResearchModelLedger
+    model = ResearchModelLedger(database)
+    ident = ResearchSourceIdentity('session1', 'research1', 'graph1')
+    for index in range(4):
+        assert model.reserve(ident, step_id=f'step{index}', operation='synthesis.v1', input_digest=f'{index:064x}', max_calls=4).disposition == 'reserved'
+    reloaded = ResearchModelLedger(database)
+    assert reloaded.reserve(ident, step_id='step4', operation='synthesis.v1', input_digest='f'*64, max_calls=4).disposition == 'budget_exhausted'
+
+
 def test_model_budget_cannot_exceed_server_ceiling(database):
     from webapp.research_model_ledger import ResearchModelLedger
     model = ResearchModelLedger(database)

@@ -15,14 +15,18 @@ from webapp.research_source_deletion import ResearchSourceAssembly
 from webapp.source_call_ledger import SQLiteSourceCallLedger
 
 
-def rig(tmp_path, monkeypatch):
+def rig(tmp_path, monkeypatch, *, graph_plan=False, preload_source=True):
     from webapp.research_source_broker import build_production_research_source_broker
     store = ChatStore(str(tmp_path / 'chat.json'))
     sid = store.create_session()['id']
     policy = ToolPolicy(intent='research_task', allowed_tools=('web_search',), max_calls=2,
                         source_policy=SourcePolicy(web=True))
     scope = Scope.whole_corpus(source_policy=policy.source_policy)
-    plan = ResearchPlan('合成研究', scope, (ResearchStep('answer', 'answer', '综合'),), ('核对',))
+    steps = ((ResearchStep('web', 'tool', '查询', tools=('web_search',)),
+              ResearchStep('verify', 'verify', '核对', depends_on=('web',)),
+              ResearchStep('answer', 'answer', '综合', depends_on=('verify',))) if graph_plan
+             else (ResearchStep('answer', 'answer', '综合'),))
+    plan = ResearchPlan('合成研究', scope, steps, ('核对',))
     run = ResearchRun.new(plan, run_id='research')
     store.save_research_run(sid, run)
     ctx = {'deadline_at': time.time()+3600, 'resume': {'question':'合成研究', 'scope':scope.to_dict(),
@@ -36,7 +40,8 @@ def rig(tmp_path, monkeypatch):
                         lambda query, count, depth, send_boundary: [{'url':'https://example.test/a', 'title':'合成', 'content':'合成来源', 'published_date':'2026-01-01'}])
     broker = build_production_research_source_broker(store=store, ledger=ledger)
     ident = ResearchSourceIdentity(sid, 'research', 'graph')
-    source = broker.call(ident, 'web.tavily.search.v1', {'query':'合成研究', 'max_results':1})
+    source = (broker.call(ident, 'web.tavily.search.v1', {'query':'合成研究', 'max_results':1})
+              if preload_source else None)
     return SimpleNamespace(store=store, ledger=ledger, assembly=assembly, broker=broker,
                            identity=ident, source=source, connection=connection)
 
@@ -60,13 +65,58 @@ def test_model_broker_invokes_once_and_restores_from_authority(tmp_path, monkeyp
     r.connection.close()
 
 
+def test_production_factory_rejects_redirecting_transport(tmp_path, monkeypatch):
+    import httpx
+    from langchain_openai import ChatOpenAI
+    from webapp.research_model_broker import build_production_research_model_broker
+    r = rig(tmp_path, monkeypatch)
+    client = httpx.Client(follow_redirects=True)
+    monkeypatch.setattr('webapp.research_model_broker._create_research_chat_model', lambda: ChatOpenAI(api_key='dummy', model='test', max_retries=0, http_client=client))
+    with pytest.raises(ValueError, match='unsafe research model adapter'):
+        build_production_research_model_broker(store=r.store, ledger=r.ledger, source_broker=r.broker)
+    client.close(); r.connection.close()
+
+
+@pytest.mark.parametrize('status', [307, 500, 429])
+def test_model_redirect_does_not_repeat_physical_send(tmp_path, monkeypatch, status):
+    import httpx
+    from langchain_openai import ChatOpenAI
+    from webapp.research_model_broker import build_production_research_model_broker
+    r = rig(tmp_path, monkeypatch); urls = []
+    def respond(request):
+        urls.append(str(request.url))
+        return httpx.Response(status, headers={'Location':'https://redirect.example.test/v1/chat/completions'})
+    client = httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=False)
+    monkeypatch.setattr('webapp.research_model_broker._create_research_chat_model',
+                        lambda: ChatOpenAI(api_key='dummy', model='test', base_url='https://first.example.test/v1', max_retries=0, http_client=client))
+    broker = build_production_research_model_broker(store=r.store, ledger=r.ledger, source_broker=r.broker)
+    with pytest.raises(ValueError, match='research_model_unavailable'):
+        broker.synthesize(r.identity, step_id='answer', source_call_ids=[r.source.call_id])
+    assert len(urls) == 1 and urls[0].startswith('https://first.example.test/')
+    client.close(); r.connection.close()
+
+
 def test_production_factory_rejects_provider_with_retry(tmp_path, monkeypatch):
     from langchain_openai import ChatOpenAI
     from webapp.research_model_broker import build_production_research_model_broker
     r = rig(tmp_path, monkeypatch)
-    monkeypatch.setattr('webapp.agent_graph.model_provider.create_chat_model', lambda: ChatOpenAI(api_key='dummy', model='test', max_retries=1))
+    monkeypatch.setattr('webapp.research_model_broker._create_research_chat_model', lambda: ChatOpenAI(api_key='dummy', model='test', max_retries=1))
     with pytest.raises(ValueError, match='unsafe research model adapter'):
         build_production_research_model_broker(store=r.store, ledger=r.ledger, source_broker=r.broker)
+    r.connection.close()
+
+
+def test_duplicate_response_keys_fail_closed_without_resend(tmp_path, monkeypatch):
+    from webapp.research_model_broker import _build_test_model_broker
+    r = rig(tmp_path, monkeypatch); sends = []
+    def bad(_):
+        sends.append(1)
+        return '{"answer":"a","answer":"b","analysis":{}}'
+    broker = _build_test_model_broker(r.store, r.ledger, r.broker, bad)
+    for _ in range(2):
+        with pytest.raises(ValueError, match='research_model_unavailable'):
+            broker.synthesize(r.identity, step_id='answer', source_call_ids=[r.source.call_id])
+    assert sends == [1]
     r.connection.close()
 
 
@@ -95,6 +145,17 @@ def test_model_cannot_publish_after_session_deleted_during_send(tmp_path, monkey
     with pytest.raises(ValueError, match='research_model_unavailable'):
         broker.synthesize(r.identity, step_id='answer', source_call_ids=[r.source.call_id])
     assert r.connection.execute('SELECT count(*) FROM research_model_results').fetchone() == (0,)
+    r.connection.close()
+
+
+def test_model_broker_refuses_empty_evidence_without_send(tmp_path, monkeypatch):
+    from webapp.research_model_broker import _build_test_model_broker
+    r = rig(tmp_path, monkeypatch, preload_source=False); sends=[]
+    monkeypatch.setattr('webapp.research_source_adapters._tavily_rows', lambda q,n,d,send_boundary: [])
+    result = r.broker.call(r.identity, 'web.tavily.search.v1', {'query':'合成研究','max_results':1})
+    broker = _build_test_model_broker(r.store, r.ledger, r.broker, lambda m: sends.append(1))
+    with pytest.raises(ValueError): broker.synthesize(r.identity, step_id='answer', source_call_ids=[result.call_id])
+    assert sends == []
     r.connection.close()
 
 

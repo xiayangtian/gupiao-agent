@@ -97,6 +97,7 @@ class ResearchSourceAssembly:
             self._store = store
             self._ledger = ledger
             self._send_gates = {}
+            self._execution_gates = {}
             self._send_gates_lock = threading.Lock()
             self._deletion = ResearchSourceDeletionCoordinator(store, ledger, paths=paths, _token=_coordinator_token)
             _assemblies.append(self)
@@ -140,6 +141,12 @@ class ResearchSourceAssembly:
             if self._ledger.is_session_deleting(session_id):
                 raise ValueError('session_deleting')
             yield
+
+    def execution_gate(self, identity):
+        """Serialize a run without holding the separate physical-send gate."""
+        key = (identity.session_id, identity.research_run_id, identity.graph_run_id)
+        with self._send_gates_lock:
+            return self._execution_gates.setdefault(key, threading.Lock())
 
     def send_gate(self, identity):
         """Stable per-run gate shared by all brokers using this assembly."""
