@@ -43,9 +43,12 @@ rag:
   chunk_size: 800                 # 分块字符数
   chunk_overlap: 100              # 相邻分块重叠字符数
   top_k: 8                        # 每次问答检索片段数
-  embedding_model: "BAAI/bge-small-zh-v1.5"   # 本地 embedding 模型
-  hf_endpoint: ""                 # Hugging Face 镜像地址；国内网络可填 https://hf-mirror.com
-  auto_ingest: true               # 下载 / 分析完成后自动建入 RAG（需 enabled: true）
+  embedding_model: "BAAI/bge-small-zh-v1.5"   # 默认 FastEmbed；切换 Qwen 需独立空库
+  embedding_backend: fastembed   # 或 sentence_transformers（本地 Qwen3）
+  # embedding_revision: 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3
+  # embedding_model_path: /本地模型快照完整路径
+  hf_endpoint: ""                 # 仅旧 FastEmbed 下载使用的 Hugging Face 镜像地址
+  auto_ingest: false              # 默认手动加入；显式 true 才在下载 / 分析完成后自动摄取
   enhanced_analysis: true         # 分析时用 RAG 检索上下文（需 enabled: true）
   analysis_dimensions:            # 分析页默认勾选维度；空/缺省用内置默认 5 个
     - financial_summary
