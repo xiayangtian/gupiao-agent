@@ -1,0 +1,74 @@
+import sqlite3
+import threading
+import pytest
+from webapp.research_source_authority import ResearchSourceIdentity
+from webapp.source_call_ledger import SQLiteSourceCallLedger
+
+
+@pytest.fixture
+def database(tmp_path):
+    connection = sqlite3.connect(str(tmp_path / 'ledger.sqlite3'), check_same_thread=False)
+    source = SQLiteSourceCallLedger(connection, threading.RLock())
+    source.setup()
+    yield source
+    connection.close()
+
+
+def payload():
+    return {'answer': '合成答案', 'analysis': {'schema_version': 1, 'claims': [], 'open_gaps': [], 'summary': ''}}
+
+
+def test_model_reservation_completed_result_restores_and_deletes(database):
+    from webapp.research_model_ledger import ResearchModelLedger
+    model = ResearchModelLedger(database)
+    ident = ResearchSourceIdentity('session1', 'research1', 'graph1')
+    claim = model.reserve(ident, step_id='step1', operation='synthesis.v1', input_digest='a'*64, max_calls=2)
+    assert claim.disposition == 'reserved'
+    assert model.reserve(ident, step_id='step1', operation='synthesis.v1', input_digest='a'*64, max_calls=2).disposition == 'unknown'
+    with pytest.raises(ValueError):
+        model.reserve(ident, step_id='step1', operation='synthesis.v1', input_digest='b'*64, max_calls=2)
+    model.complete(ident, claim, payload())
+    assert model.restore(ident, claim.call_id, input_digest='a'*64) == payload()
+    with pytest.raises(ValueError): model.restore(ident, claim.call_id, input_digest='b'*64)
+    database.mark_session_deleting('session1')
+    database.delete_versioned_research_bindings('session1')
+    with pytest.raises(ValueError): model.restore(ident, claim.call_id, input_digest='a'*64)
+    assert database._connection.execute('SELECT count(*) FROM research_model_results').fetchone() == (0,)
+
+
+def test_concurrent_reservation_allocates_exactly_one_call(database):
+    from concurrent.futures import ThreadPoolExecutor
+    from webapp.research_model_ledger import ResearchModelLedger
+    model = ResearchModelLedger(database)
+    ident = ResearchSourceIdentity('session1', 'research1', 'graph1')
+    def run(_):
+        return model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=2)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        claims = list(pool.map(run, range(16)))
+    assert sum(c.disposition == 'reserved' for c in claims) == 1
+    assert len({c.call_id for c in claims}) == 1
+    assert sum(c.disposition == 'unknown' for c in claims) == 15
+
+
+def test_success_without_result_is_not_cached(database):
+    from webapp.research_model_ledger import ResearchModelLedger
+    model = ResearchModelLedger(database)
+    ident = ResearchSourceIdentity('session1', 'research1', 'graph1')
+    model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=1)
+    database._connection.execute("UPDATE research_model_reservations SET status='success'")
+    database._connection.commit()
+    with pytest.raises(ValueError):
+        model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=1)
+
+
+def test_budget_and_invalid_result_are_fail_closed(database):
+    from webapp.research_model_ledger import ResearchModelLedger
+    model = ResearchModelLedger(database)
+    ident = ResearchSourceIdentity('session1', 'research1', 'graph1')
+    first = model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=1)
+    assert model.reserve(ident, step_id='b', operation='synthesis.v1', input_digest='b'*64, max_calls=1).disposition == 'budget_exhausted'
+    with pytest.raises(ValueError):
+        model.reserve(ident, step_id='b', operation='synthesis.v1', input_digest='b'*64, max_calls=2)
+    value = payload(); value['secret'] = 'do not save'
+    with pytest.raises(ValueError): model.complete(ident, first, value)
+    assert model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=1).disposition == 'unknown'
