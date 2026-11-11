@@ -154,6 +154,80 @@ def test_revision_change_after_preflight_is_rejected_and_audited(tmp_path):
         assert store.list_audit(operation_id='op2_confirm')[0].error_code == 'StaleRevision'
 
 
+def test_locator_change_after_preflight_is_rejected(tmp_path):
+    from financial_report_fetcher.trusted_metadata_cli import run_cli
+    import os
+    spec,digest,args=case(tmp_path)
+    assert invoke(spec,args,f'CONFIRM {digest}\n')[0] == 0
+    db=spec.data_target/'trusted-report-metadata'/'report_metadata.sqlite3'
+    with MetadataStore(db) as store: asset=store.get_locator('one.pdf').asset_id
+    args=list(args)+['--asset-id',asset]
+    for option,value in [('--expected-revision','1'),('--expected-locator-version','1'),('--operation-id','op2')]:
+        args[args.index(option)+1]=value
+    class RacingTty(TtyBuffer):
+        def readline(self, *a):
+            with MetadataStore(db) as store:
+                store.mark_unavailable(basename='one.pdf',expected_locator_version=1,
+                    operation_id='release',actor=f'local-uid:{os.geteuid()}',reason='race')
+            return super().readline(*a)
+    assert run_cli(args,deployment=spec,stdin=RacingTty(f'CONFIRM {digest}\n'),stderr=TtyBuffer()) == 2
+    with MetadataStore(db) as store:
+        assert store.get(asset).revision == 1 and not store.get_locator('one.pdf').available
+        assert store.list_audit(operation_id='op2_confirm')[0].error_code == 'LocatorMismatch'
+
+
+def test_lock_timeout_does_not_duplicate_or_confirm(tmp_path,monkeypatch):
+    import sqlite3
+    import financial_report_fetcher.trusted_metadata_cli as cli
+    spec,digest,args=case(tmp_path)
+    assert invoke(spec,args,f'CONFIRM {digest}\n')[0] == 0
+    db=spec.data_target/'trusted-report-metadata'/'report_metadata.sqlite3'
+    with MetadataStore(db) as store: asset=store.get_locator('one.pdf').asset_id
+    args=list(args)+['--asset-id',asset]
+    for option,value in [('--expected-revision','1'),('--expected-locator-version','1'),('--operation-id','op2')]:
+        args[args.index(option)+1]=value
+    original=MetadataStore
+    monkeypatch.setattr(cli,'MetadataStore',lambda path: original(path,timeout=.05))
+    lock=sqlite3.connect(db,isolation_level=None); lock.execute('BEGIN IMMEDIATE')
+    try:
+        code,out=invoke(spec,args,f'CONFIRM {digest}\n')
+        assert code == 3 and '写入阶段' in out
+    finally:
+        lock.execute('ROLLBACK'); lock.close()
+    with original(db) as store:
+        assert store.get(asset).revision == 1 and store.read_operation('op2_confirm') is None
+
+
+def test_conflicting_identity_blocks_hash_and_reports_partial_write(tmp_path):
+    spec,digest,args=case(tmp_path)
+    assert invoke(spec,args,f'CONFIRM {digest}\n')[0] == 0
+    (spec.reports_target/'two.pdf').write_bytes((spec.reports_target/'one.pdf').read_bytes())
+    other=list(args)
+    for option,value in [('--basename','two.pdf'),('--company-ref','cn-stock:000001'),('--operation-id','other')]:
+        other[other.index(option)+1]=value
+    rc,out=invoke(spec,other,f'CONFIRM {digest}\n')
+    assert rc == 2 and '写入阶段' in out
+    db=spec.data_target/'trusted-report-metadata'/'report_metadata.sqlite3'
+    with MetadataStore(db) as store:
+        assert store.is_hash_blocked(digest)
+        loc=store.get_locator('two.pdf'); assert loc is not None and store.get(loc.asset_id) is None
+    before=(spec.data_target/'trusted-report-metadata'/'report_metadata.sqlite3').read_bytes()
+    assert invoke(spec,other,f'CONFIRM {digest}\n')[0] == 2
+    assert db.read_bytes() == before
+
+
+def test_initialization_failure_reports_possible_empty_database(tmp_path,monkeypatch):
+    import financial_report_fetcher.trusted_metadata_cli as cli
+    from financial_report_fetcher.trusted_metadata_models import StorageError
+    spec,digest,args=case(tmp_path)
+    def fail(*a,**kw): raise StorageError('synthetic')
+    monkeypatch.setattr(cli,'MetadataStore',fail)
+    code,out=invoke(spec,args,f'CONFIRM {digest}\n')
+    assert code == 3 and '写入阶段' in out
+    db=spec.data_target/'trusted-report-metadata'/'report_metadata.sqlite3'
+    assert db.is_file() and db.stat().st_size == 0
+
+
 def test_unknown_option_and_control_name_rejected(tmp_path):
     spec,_,_=case(tmp_path)
     assert invoke(spec,['prepare','--basename','one.pdf','--root','/'])[0] == 2
