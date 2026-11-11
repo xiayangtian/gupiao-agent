@@ -99,6 +99,22 @@ def test_replay_after_revocation_is_historical_not_current(tmp_path):
     with MetadataStore(db) as store: assert store.get(asset).status == 'revoked'
 
 
+def test_main_passes_cli_source_to_production_spec_without_touching_real_data(monkeypatch):
+    import sys
+    import financial_report_fetcher.trusted_metadata_cli as cli
+    from financial_report_fetcher.trusted_metadata_deployment import _SOURCE
+    monkeypatch.setattr(cli,'__file__',str(_SOURCE/'financial_report_fetcher'/'trusted_metadata_cli.py'))
+    monkeypatch.setattr(sys,'stdin',TtyBuffer())
+    monkeypatch.setattr(sys,'stderr',TtyBuffer())
+    seen=[]
+    def no_io(args, deployment, stdin, stderr):
+        seen.append(deployment.source_root)
+        return 0
+    monkeypatch.setattr(cli,'_run',no_io)
+    assert cli.main(['prepare','--basename','one.pdf']) == 0
+    assert seen == [_SOURCE]
+
+
 def test_non_tty_rejected_before_deployment(tmp_path):
     from financial_report_fetcher.trusted_metadata_cli import run_cli
     rc=run_cli(['prepare','--basename','one.pdf'],deployment=None,stdin=io.StringIO(),stderr=TtyBuffer())

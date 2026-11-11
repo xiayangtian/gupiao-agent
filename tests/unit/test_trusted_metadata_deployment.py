@@ -6,6 +6,15 @@ from tests.unit.trusted_metadata_d2_helpers import synthetic_deployment
 from financial_report_fetcher.trusted_metadata_models import UnsafeRoot
 
 
+def test_production_spec_uses_the_real_cli_entrypoint_without_accessing_it():
+    from pathlib import Path
+    from financial_report_fetcher.trusted_metadata_deployment import production_spec, _SOURCE
+    spec=production_spec(_SOURCE/'financial_report_fetcher'/'trusted_metadata_cli.py')
+    assert spec.source_root == _SOURCE
+    with pytest.raises(UnsafeRoot):
+        production_spec(Path('/tmp/financial_report_fetcher/trusted_metadata_cli.py'))
+
+
 def test_readonly_validation_never_creates_private_dir(tmp_path):
     from financial_report_fetcher.trusted_metadata_deployment import open_deployment
     spec = synthetic_deployment(tmp_path)

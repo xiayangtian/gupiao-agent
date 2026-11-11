@@ -33,7 +33,7 @@ class DeploymentHandles:
 
 
 def production_spec(source_file: Path) -> DeploymentSpec:
-    if not isinstance(source_file, Path) or source_file != _SOURCE/'financial_report_fetcher'/'trusted_metadata_deployment.py':
+    if not isinstance(source_file, Path) or source_file != _SOURCE/'financial_report_fetcher'/'trusted_metadata_cli.py':
         raise UnsafeRoot('invalid_source_root')
     return DeploymentSpec(_SOURCE, _REPORTS, _DATA)
 
