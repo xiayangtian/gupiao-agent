@@ -5,6 +5,22 @@ from tests.unit.test_research_model_broker import rig
 from webapp.research_model_broker import _build_test_model_broker
 
 
+def test_cross_owner_or_cancelled_run_never_sends(tmp_path, monkeypatch):
+    import threading
+    from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
+    from webapp.research_source_authority import ResearchSourceIdentity
+    r = rig(tmp_path, monkeypatch, graph_plan=True, preload_source=False)
+    sends = []
+    mb = _build_test_model_broker(r.store, r.ledger, r.broker, lambda _: sends.append(1))
+    graph = build_research_graph(checkpointer=InMemorySaver(), store=r.store, source_broker=r.broker, model_broker=mb)
+    wrong = ResearchSourceIdentity('another', 'research', 'graph')
+    with pytest.raises(ValueError): graph.invoke(initial_research_cursor(wrong), {'configurable':{'thread_id':'research-graph'}})
+    r.broker.request_cancellation(r.identity, threading.Event())
+    with pytest.raises(ValueError): graph.invoke(initial_research_cursor(r.identity), {'configurable':{'thread_id':'research-graph'}})
+    assert sends == [] and r.connection.execute('SELECT COUNT(*) FROM agent_source_call_ledger').fetchone() == (0,)
+    r.connection.close()
+
+
 def test_empty_source_does_not_complete_verify_or_send_model(tmp_path, monkeypatch):
     from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
     r = rig(tmp_path, monkeypatch, graph_plan=True, preload_source=False)
