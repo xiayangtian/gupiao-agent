@@ -85,6 +85,20 @@ def test_success_without_result_is_not_cached(database):
         model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=1)
 
 
+def test_concurrent_model_reservation_grants_only_one_send(database):
+    from concurrent.futures import ThreadPoolExecutor
+    from webapp.research_model_ledger import ResearchModelLedger
+    model = ResearchModelLedger(database)
+    ident = ResearchSourceIdentity('session1', 'research1', 'graph1')
+    def reserve(_):
+        return model.reserve(ident, step_id='answer', operation='synthesis.v1', input_digest='a'*64, max_calls=4)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        claims = list(pool.map(reserve, range(8)))
+    assert [claim.disposition for claim in claims].count('reserved') == 1
+    assert [claim.disposition for claim in claims].count('unknown') == 7
+    assert len({claim.call_id for claim in claims}) == 1
+
+
 def test_model_total_budget_persists_after_four_distinct_reservations(database):
     from webapp.research_model_ledger import ResearchModelLedger
     model = ResearchModelLedger(database)
