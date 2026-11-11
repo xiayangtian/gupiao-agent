@@ -106,6 +106,20 @@ def test_production_factory_rejects_provider_with_retry(tmp_path, monkeypatch):
     r.connection.close()
 
 
+@pytest.mark.parametrize('raw', ['{"answer":"' + 'x'*65536 + '","analysis":{}}', '['*13 + '0' + ']'*13])
+def test_model_response_bounds_rejected_before_decoding(tmp_path, monkeypatch, raw):
+    from webapp.research_model_broker import _build_test_model_broker, _decode_response
+    with pytest.raises(ValueError):
+        _decode_response(raw)
+    r = rig(tmp_path, monkeypatch); sends=[]
+    broker = _build_test_model_broker(r.store, r.ledger, r.broker, lambda _: (sends.append(1),raw)[1])
+    for _ in range(2):
+        with pytest.raises(ValueError, match='research_model_unavailable'):
+            broker.synthesize(r.identity, step_id='answer', source_call_ids=[r.source.call_id])
+    assert sends == [1]
+    r.connection.close()
+
+
 def test_duplicate_response_keys_fail_closed_without_resend(tmp_path, monkeypatch):
     from webapp.research_model_broker import _build_test_model_broker
     r = rig(tmp_path, monkeypatch); sends = []

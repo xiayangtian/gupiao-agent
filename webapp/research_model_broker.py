@@ -27,6 +27,32 @@ def _unique_pairs(pairs):
     return result
 
 
+def _decode_response(raw):
+    if not isinstance(raw, str) or len(raw.encode('utf-8')) > 65536:
+        raise ValueError('invalid model response')
+    depth = 0
+    quoted = escaped = False
+    for char in raw:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char in '[{':
+            depth += 1
+            if depth > 12:
+                raise ValueError('model response too deep')
+        elif char in ']}':
+            depth -= 1
+            if depth < 0:
+                raise ValueError('invalid model response')
+    return json.loads(raw, object_pairs_hook=_unique_pairs)
+
+
 class ResearchModelBudgetExhausted(ValueError):
     pass
 
@@ -103,9 +129,7 @@ class ResearchModelBroker:
                         raise ValueError('model send unavailable')
                 raw = self._call([{'role':'system','content':_SYSTEM},
                                   {'role':'user','content':json.dumps(context, ensure_ascii=False, separators=(',', ':'))}])
-            if not isinstance(raw, str) or len(raw.encode('utf-8')) > 65536:
-                raise ValueError('invalid model response')
-            value = json.loads(raw, object_pairs_hook=_unique_pairs)
+            value = _decode_response(raw)
             _payload(value)
             with self._assembly.active_session(identity.session_id):
                 if self._input(identity, step_id, source_call_ids)[0] != digest:
