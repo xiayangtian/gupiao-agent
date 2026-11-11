@@ -10,7 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from webapp.agent_graph.research_state import validate_research_cursor
 from webapp.chat_store import ChatStore
 from webapp.chat_verifier import ClaimVerifier
-from webapp.research_model_broker import ResearchModelBroker
+from webapp.research_model_broker import ResearchModelBroker, ResearchModelBudgetExhausted
 from webapp.research_models import ResearchAnalysis, ResearchStepRun
 from webapp.research_planner import validate_plan
 from webapp.research_source_authority import ResearchSourceAuthority, ResearchSourceIdentity
@@ -107,7 +107,7 @@ class _ResearchGraph:
             if self._store.save_research_run(ident.session_id, run) is None:
                 raise ValueError('research run missing')
 
-    def _mark_unsupported(self, ident, step_id):
+    def _mark_partial(self, ident, step_id, error):
         with self._assembly.active_session(ident.session_id):
             current = self._fresh(ident).run
             self._store._require_current_authority_document()
@@ -115,7 +115,7 @@ class _ResearchGraph:
                 current = current.transition('running')
             if current.status != 'running':
                 raise ValueError('research run not active')
-            current = current.with_step_run(ResearchStepRun(step_id, status='failed', error='unsupported_research_step'))
+            current = current.with_step_run(ResearchStepRun(step_id, status='failed', error=error))
             if self._store.save_research_run(ident.session_id, current.transition('partial')) is None:
                 raise ValueError('research run missing')
 
@@ -184,11 +184,16 @@ class _ResearchGraph:
         elif step.kind == 'answer' and source is not None:
             result = self._model.lookup_existing(ident, step_id=step.id, source_call_ids=source_ids)
             if result is None:
-                result = self._model.synthesize(ident, step_id=step.id, source_call_ids=source_ids)
+                try:
+                    result = self._model.synthesize(ident, step_id=step.id, source_call_ids=source_ids)
+                except ResearchModelBudgetExhausted:
+                    self._mark_partial(ident, step.id, 'model_budget_exhausted')
+                    return {**cursor, 'phase':'terminal', 'step_id':step.id, 'completed_steps':completed,
+                            'source_call_ids':source_ids, 'model_call_ids':model_ids}
             model_ids = [result.call_id]
             self._verify_model_result(snapshot, source, result)
         else:
-            self._mark_unsupported(ident, step.id)
+            self._mark_partial(ident, step.id, 'unsupported_research_step')
             return {**cursor, 'phase':'terminal', 'step_id':step.id, 'completed_steps':completed,
                     'source_call_ids':source_ids, 'model_call_ids':model_ids}
         self._save_step(ident, step.id)

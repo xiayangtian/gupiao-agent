@@ -27,6 +27,10 @@ def _unique_pairs(pairs):
     return result
 
 
+class ResearchModelBudgetExhausted(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class ResearchModelResult:
     call_id: str
@@ -86,6 +90,8 @@ class ResearchModelBroker:
                     raise ValueError('authority changed')
                 claim = self._ledger.reserve(identity, step_id=step_id, operation='synthesis.v1',
                                              input_digest=digest, max_calls=RESEARCH_MODEL_CALL_LIMIT)
+            if claim.disposition == 'budget_exhausted':
+                raise ResearchModelBudgetExhausted('model_budget_exhausted')
             if claim.disposition != 'reserved':
                 raise ValueError('model call unavailable')
             gate = self._assembly.send_gate(identity)
@@ -106,6 +112,8 @@ class ResearchModelBroker:
                     raise ValueError('authority changed')
                 self._ledger.complete(identity, claim, value)
             return ResearchModelResult(claim.call_id, value['answer'], value['analysis'])
+        except ResearchModelBudgetExhausted:
+            raise
         except Exception:
             raise ValueError('research_model_unavailable') from None
 

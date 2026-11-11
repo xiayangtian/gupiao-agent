@@ -24,6 +24,29 @@ def test_recovered_completed_answer_is_reverified_against_sources(tmp_path, monk
     r.connection.close()
 
 
+def test_graph_model_budget_stops_fifth_answer(tmp_path, monkeypatch):
+    from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
+    from webapp.research_models import ResearchPlan, ResearchRun, ResearchStep
+    r = rig(tmp_path, monkeypatch, graph_plan=True, preload_source=False)
+    current = r.store.get_research_run(r.identity.session_id, r.identity.research_run_id)
+    steps = (ResearchStep('web','tool','搜索',tools=('web_search',)), ResearchStep('verify','verify','核验',depends_on=('web',)))
+    steps += tuple(ResearchStep(f'answer{i}','answer','综合',depends_on=('verify',)) for i in range(5))
+    r.store.save_research_run(r.identity.session_id, ResearchRun.new(ResearchPlan(current.plan.objective, current.plan.scope, steps, ('核对',)), run_id=r.identity.research_run_id))
+    sends=[]
+    def model(_):
+        sends.append(1)
+        return json.dumps({'answer':'合成答案','analysis':{'schema_version':1,'claims':[],'open_gaps':['限制'],'summary':''}})
+    mb = _build_test_model_broker(r.store, r.ledger, r.broker, model)
+    graph = build_research_graph(checkpointer=InMemorySaver(), store=r.store, source_broker=r.broker, model_broker=mb)
+    result = graph.invoke(initial_research_cursor(r.identity), {'configurable':{'thread_id':'research-graph'}})
+    run = r.store.get_research_run(r.identity.session_id, r.identity.research_run_id)
+    assert result['phase'] == 'terminal' and run.status == 'partial'
+    assert run.step_runs[-1].error == 'model_budget_exhausted'
+    assert len(sends) == 4
+    assert r.connection.execute('SELECT COUNT(*) FROM research_model_reservations').fetchone() == (4,)
+    r.connection.close()
+
+
 def test_overlong_plan_never_starts_graph_call(tmp_path, monkeypatch):
     from webapp.agent_graph.research_graph import build_research_graph, initial_research_cursor
     from webapp.research_models import ResearchStep
