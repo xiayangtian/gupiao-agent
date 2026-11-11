@@ -96,6 +96,25 @@ def test_model_redirect_does_not_repeat_physical_send(tmp_path, monkeypatch, sta
     client.close(); r.connection.close()
 
 
+def test_model_adapter_disables_external_tracing(tmp_path, monkeypatch):
+    import httpx
+    from langchain_openai import ChatOpenAI
+    from langsmith.run_helpers import get_tracing_context, tracing_context
+    from webapp.research_model_broker import build_production_research_model_broker
+    r = rig(tmp_path, monkeypatch); enabled = []
+    def respond(request):
+        enabled.append(get_tracing_context().get('enabled'))
+        return httpx.Response(500)
+    client = httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=False)
+    monkeypatch.setattr('webapp.research_model_broker._create_research_chat_model',
+        lambda: ChatOpenAI(api_key='dummy', model='test', base_url='https://first.example.test/v1', max_retries=0, http_client=client))
+    broker = build_production_research_model_broker(store=r.store, ledger=r.ledger, source_broker=r.broker)
+    with tracing_context(enabled=True):
+        with pytest.raises(ValueError): broker.synthesize(r.identity, step_id='answer', source_call_ids=[r.source.call_id])
+    assert enabled == [False]
+    client.close(); r.connection.close()
+
+
 def test_production_factory_rejects_provider_with_retry(tmp_path, monkeypatch):
     from langchain_openai import ChatOpenAI
     from webapp.research_model_broker import build_production_research_model_broker

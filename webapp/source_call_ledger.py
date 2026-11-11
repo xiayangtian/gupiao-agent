@@ -297,6 +297,10 @@ class SQLiteSourceCallLedger:
                     c.execute('DELETE FROM research_model_reservations WHERE session_id=?', (session_id,))
                     c.execute('DELETE FROM research_model_run_limits WHERE session_id=?', (session_id,))
                 c.commit()
+                cache = getattr(self, '_ephemeral_model_results', {})
+                for key in tuple(cache):
+                    if key[0] == session_id:
+                        del cache[key]
             except BaseException:
                 c.rollback()
                 raise

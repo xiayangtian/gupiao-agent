@@ -33,7 +33,7 @@ os.kill(os.getpid(),signal.SIGKILL)
     conn = sqlite3.connect(str(path)); ledger = SQLiteSourceCallLedger(conn, threading.RLock()); ledger.setup()
     model = ResearchModelLedger(ledger); ident = ResearchSourceIdentity('s', 'r', 'g')
     again = model.reserve(ident, step_id='x', operation='synthesis.v1', input_digest='a'*64, max_calls=1)
-    assert again.disposition == ('cached' if mode == 'completed' else 'unknown')
-    if mode == 'completed':
-        assert model.restore(ident, again.call_id, input_digest='a'*64)['answer'] == 'synthetic'
+    assert again.disposition == 'unknown'
+    with pytest.raises(ValueError):
+        model.restore(ident, again.call_id, input_digest='a'*64)
     conn.close()

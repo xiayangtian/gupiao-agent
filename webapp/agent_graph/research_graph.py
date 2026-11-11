@@ -11,6 +11,7 @@ from webapp.agent_graph.research_state import validate_research_cursor
 from webapp.chat_store import ChatStore
 from webapp.chat_verifier import ClaimVerifier
 from webapp.research_model_broker import ResearchModelBroker, ResearchModelBudgetExhausted
+from webapp.research_model_ledger import ModelResultUnavailable
 from webapp.research_models import ResearchAnalysis, ResearchStepRun
 from webapp.research_planner import validate_plan
 from webapp.research_source_authority import ResearchSourceAuthority, ResearchSourceIdentity
@@ -66,11 +67,20 @@ class _ResearchGraph:
             initial_research_cursor(identity)  # strict bounded identity validation
             config = {'configurable': {'thread_id': 'research-' + identity.graph_run_id}}
             with self._assembly.execution_gate(identity):
-                self._fresh(identity)
+                snapshot = self._fresh(identity)
                 checkpoint = self._graph.get_state(config)
                 if not checkpoint.values:
                     raise ValueError('research checkpoint unavailable')
-                validate_research_cursor(checkpoint.values, identity)
+                cursor = validate_research_cursor(checkpoint.values, identity)
+                if not checkpoint.next and cursor['model_call_ids']:
+                    lost = [item for item in snapshot.run.step_runs if item.error == 'model_result_unavailable']
+                    if lost:
+                        completed = [item.step_id for item in snapshot.run.step_runs if item.status == 'completed']
+                        source = self._source_for_completed(identity, snapshot, completed)
+                        return {**cursor, 'phase':'terminal', 'step_id':lost[0].step_id,
+                                'completed_steps':completed, 'source_call_ids':[source.call_id] if source else [],
+                                'model_call_ids':[]}
+                    return self.node(cursor)
                 return self._graph.invoke(None, config)
         except Exception:
             raise ValueError('research_graph_unavailable') from None
@@ -113,10 +123,14 @@ class _ResearchGraph:
             self._store._require_current_authority_document()
             if current.status == 'planned':
                 current = current.transition('running')
-            if current.status != 'running':
+            if current.status not in ('running', 'partial'):
                 raise ValueError('research run not active')
-            current = current.with_step_run(ResearchStepRun(step_id, status='failed', error=error))
-            if self._store.save_research_run(ident.session_id, current.transition('partial')) is None:
+            existing = next((item for item in current.step_runs if item.step_id == step_id), None)
+            if existing is None or existing.status != 'completed':
+                current = current.with_step_run(ResearchStepRun(step_id, status='failed', error=error))
+            if current.status == 'running':
+                current = current.transition('partial')
+            if self._store.save_research_run(ident.session_id, current) is None:
                 raise ValueError('research run missing')
 
     def _source_for_completed(self, ident, snapshot, completed):
@@ -156,7 +170,13 @@ class _ResearchGraph:
         model_ids = []
         answers = [s for s in snapshot.run.plan.steps if s.id in completed and s.kind == 'answer']
         for answer in answers:
-            result = self._model.lookup_existing(ident, step_id=answer.id, source_call_ids=source_ids)
+            try:
+                result = self._model.lookup_existing(ident, step_id=answer.id, source_call_ids=source_ids)
+            except ModelResultUnavailable:
+                self._mark_partial(ident, answer.id, 'model_result_unavailable')
+                return {**cursor, 'phase':'terminal', 'step_id':answer.id,
+                        'completed_steps':[item for item in completed if item != answer.id],
+                        'source_call_ids':source_ids, 'model_call_ids':model_ids}
             if result is None:
                 raise ValueError('model binding unavailable')
             self._verify_model_result(snapshot, source, result)
@@ -182,7 +202,12 @@ class _ResearchGraph:
             if not source.evidence and not source.facts:
                 raise ValueError('verified source unavailable')
         elif step.kind == 'answer' and source is not None:
-            result = self._model.lookup_existing(ident, step_id=step.id, source_call_ids=source_ids)
+            try:
+                result = self._model.lookup_existing(ident, step_id=step.id, source_call_ids=source_ids)
+            except ModelResultUnavailable:
+                self._mark_partial(ident, step.id, 'model_result_unavailable')
+                return {**cursor, 'phase':'terminal', 'step_id':step.id, 'completed_steps':completed,
+                        'source_call_ids':source_ids, 'model_call_ids':model_ids}
             if result is None:
                 try:
                     result = self._model.synthesize(ident, step_id=step.id, source_call_ids=source_ids)

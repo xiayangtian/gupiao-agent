@@ -18,6 +18,10 @@ _DIGEST = re.compile(r'^[0-9a-f]{64}$')
 _ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 _SECRET = re.compile(r'(?i)(?:\bsk-[A-Za-z0-9_-]{16,}|\bbearer\s+[^\s,;]+|data:[^,]{0,120};base64,)')
 
+class ModelResultUnavailable(ValueError):
+    """The durable call completed but its process-local result is gone."""
+
+
 @dataclass(frozen=True)
 class ModelClaim:
     disposition: str
@@ -46,6 +50,9 @@ class ResearchModelLedger:
         if type(source) is not SQLiteSourceCallLedger:
             raise TypeError('concrete ledger required')
         self._source = source
+        with source._lock:
+            if not hasattr(source, '_ephemeral_model_results'):
+                source._ephemeral_model_results = {}
         self._setup()
 
     def _setup(self):
@@ -60,6 +67,8 @@ class ResearchModelLedger:
                 names = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'research_model_*'")}
                 if names and names != expected:
                     raise ValueError('invalid model storage schema')
+                if names and [row[1] for row in c.execute('PRAGMA table_info(research_model_results)')] != ['graph_run_id', 'call_id']:
+                    raise ValueError('legacy model result storage requires explicit handling')
                 c.execute('''CREATE TABLE IF NOT EXISTS research_model_reservations (
                     session_id TEXT NOT NULL, research_run_id TEXT NOT NULL, graph_run_id TEXT NOT NULL,
                     call_key TEXT NOT NULL, call_id TEXT NOT NULL, input_digest TEXT NOT NULL,
@@ -67,8 +76,8 @@ class ResearchModelLedger:
                     PRIMARY KEY(graph_run_id, call_key), UNIQUE(graph_run_id, call_id),
                     UNIQUE(graph_run_id, step_id, operation))''')
                 c.execute('''CREATE TABLE IF NOT EXISTS research_model_results (
-                    graph_run_id TEXT NOT NULL, call_id TEXT NOT NULL, payload TEXT NOT NULL,
-                    payload_digest TEXT NOT NULL, PRIMARY KEY(graph_run_id, call_id))''')
+                    graph_run_id TEXT NOT NULL, call_id TEXT NOT NULL,
+                    PRIMARY KEY(graph_run_id, call_id))''')
                 c.execute('''CREATE TABLE IF NOT EXISTS research_model_run_limits (
                     graph_run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, research_run_id TEXT NOT NULL,
                     max_calls INTEGER NOT NULL)''')
@@ -112,10 +121,10 @@ class ResearchModelLedger:
                     if row[:2] != (identity.session_id, identity.research_run_id) or row[3] not in ('started', 'success'):
                         raise ValueError('model reservation conflict')
                     if row[3] == 'success':
-                        saved = c.execute('SELECT payload,payload_digest FROM research_model_results WHERE graph_run_id=? AND call_id=?', (identity.graph_run_id, row[2])).fetchone()
-                        if saved is None or hashlib.sha256(saved[0].encode()).hexdigest() != saved[1] or _payload(json.loads(saved[0])) != saved[0]:
+                        saved = c.execute('SELECT call_id FROM research_model_results WHERE graph_run_id=? AND call_id=?', (identity.graph_run_id, row[2])).fetchone()
+                        if saved is None:
                             raise ValueError('model result invalid')
-                    result = ModelClaim('cached' if row[3] == 'success' else 'unknown', key, row[2])
+                    result = ModelClaim('cached' if row[3] == 'success' and (identity.session_id, identity.graph_run_id, row[2]) in self._source._ephemeral_model_results else 'unknown', key, row[2])
                 elif c.execute('SELECT COUNT(*) FROM research_model_reservations WHERE graph_run_id=?', (identity.graph_run_id,)).fetchone()[0] >= max_calls:
                     result = ModelClaim('budget_exhausted', key, '')
                 else:
@@ -169,7 +178,7 @@ class ResearchModelLedger:
         self._identity(identity)
         if type(claim) is not ModelClaim or claim.disposition != 'reserved':
             raise ValueError('invalid model claim')
-        encoded = _payload(result); digest = hashlib.sha256(encoded.encode()).hexdigest()
+        encoded = _payload(result)
         with self._source._lock:
             c = self._source._connection; c.execute('BEGIN IMMEDIATE')
             try:
@@ -178,9 +187,13 @@ class ResearchModelLedger:
                 permission = c.execute('SELECT consumed FROM research_model_send_permissions WHERE graph_run_id=? AND call_key=?', (identity.graph_run_id, claim.call_key)).fetchone()
                 if row != (identity.session_id, identity.research_run_id, 'started') or permission != (1,):
                     raise ValueError('model reservation unavailable')
-                c.execute('INSERT INTO research_model_results VALUES (?,?,?,?)', (identity.graph_run_id, claim.call_id, encoded, digest))
+                c.execute('INSERT INTO research_model_results VALUES (?,?)', (identity.graph_run_id, claim.call_id))
                 c.execute("UPDATE research_model_reservations SET status='success' WHERE graph_run_id=? AND call_key=? AND call_id=?", (identity.graph_run_id, claim.call_key, claim.call_id))
                 c.commit()
+                cache = self._source._ephemeral_model_results
+                while len(cache) >= 128:
+                    del cache[next(iter(cache))]
+                cache[(identity.session_id, identity.graph_run_id, claim.call_id)] = encoded
             except BaseException:
                 c.rollback(); raise
 
@@ -192,14 +205,14 @@ class ResearchModelLedger:
             c = self._source._connection; c.execute('BEGIN IMMEDIATE')
             try:
                 self._source._reject_deleting(c, identity.session_id)
-                row = c.execute('''SELECT r.session_id,r.research_run_id,r.input_digest,r.operation,r.status,p.payload,p.payload_digest
+                row = c.execute('''SELECT r.session_id,r.research_run_id,r.input_digest,r.operation,r.status
                     FROM research_model_reservations r JOIN research_model_results p ON p.graph_run_id=r.graph_run_id AND p.call_id=r.call_id
                     WHERE r.graph_run_id=? AND r.call_id=?''', (identity.graph_run_id, call_id)).fetchone()
-                if row is None or row[:5] != (identity.session_id, identity.research_run_id, input_digest, 'synthesis.v1', 'success'):
+                if row != (identity.session_id, identity.research_run_id, input_digest, 'synthesis.v1', 'success'):
                     raise ValueError('model result unavailable')
-                raw, digest = row[5:]
-                if hashlib.sha256(raw.encode()).hexdigest() != digest:
-                    raise ValueError('model result invalid')
+                raw = self._source._ephemeral_model_results.get((identity.session_id, identity.graph_run_id, call_id))
+                if raw is None:
+                    raise ModelResultUnavailable('model result unavailable after restart')
                 value = json.loads(raw)
                 if _payload(value) != raw:
                     raise ValueError('model result invalid')

@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from webapp.chat_store import ChatStore
-from webapp.research_model_ledger import RESEARCH_MODEL_CALL_LIMIT, ResearchModelLedger, _payload
+from webapp.research_model_ledger import RESEARCH_MODEL_CALL_LIMIT, ResearchModelLedger, ModelResultUnavailable, _payload
 from webapp.research_source_authority import ResearchSourceAuthority, ResearchSourceIdentity
 from webapp.research_source_broker import ResearchSourceBroker, _fingerprints
 from webapp.research_source_deletion import ResearchSourceAssembly
@@ -150,6 +150,8 @@ class ResearchModelBroker:
                     return None
                 value = self._ledger.restore(identity, call_id, input_digest=digest)
                 return ResearchModelResult(call_id, value['answer'], value['analysis'])
+        except ModelResultUnavailable:
+            raise
         except Exception:
             raise ValueError('research_model_unavailable') from None
 
@@ -159,6 +161,8 @@ class ResearchModelBroker:
                 digest, _ = self._input(identity, step_id, source_call_ids)
                 value = self._ledger.restore(identity, call_id, input_digest=digest)
                 return ResearchModelResult(call_id, value['answer'], value['analysis'])
+        except ModelResultUnavailable:
+            raise
         except Exception:
             raise ValueError('research_model_unavailable') from None
 
@@ -188,7 +192,9 @@ def build_production_research_model_broker(*, store, ledger, source_broker):
                          'adapter': 'chat-openai-v1'}, sort_keys=True, separators=(',', ':'))
     model_id = hashlib.sha256(config.encode('utf-8')).hexdigest()
     def invoke(messages):
-        return model.invoke(messages).content
+        from langsmith.run_helpers import tracing_context
+        with tracing_context(enabled=False):
+            return model.invoke(messages).content
     return ResearchModelBroker(store, ledger, source_broker, invoke, model_id, _token=_TOKEN)
 
 
