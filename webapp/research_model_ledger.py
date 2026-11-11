@@ -95,6 +95,25 @@ class ResearchModelLedger:
             except BaseException:
                 c.rollback(); raise
 
+    def lookup_existing(self, identity, *, step_id, input_digest):
+        """Read an existing call identity; never create a reservation."""
+        self._identity(identity)
+        if (not isinstance(step_id, str) or not _ID.fullmatch(step_id) or
+                not isinstance(input_digest, str) or not _DIGEST.fullmatch(input_digest)):
+            raise ValueError('invalid model reference')
+        with self._source._lock:
+            c = self._source._connection
+            self._source._reject_deleting(c, identity.session_id)
+            row = c.execute('SELECT session_id,research_run_id,call_id,input_digest,status FROM research_model_reservations WHERE graph_run_id=? AND step_id=? AND operation=?',
+                            (identity.graph_run_id, step_id, 'synthesis.v1')).fetchone()
+            if row is None:
+                return None
+            if row[:2] != (identity.session_id, identity.research_run_id) or row[3] != input_digest:
+                raise ValueError('model input changed')
+            if row[4] != 'success':
+                raise ValueError('model outcome unknown')
+            return row[2]
+
     def consume_send_permission(self, identity, claim):
         self._identity(identity)
         if type(claim) is not ModelClaim or claim.disposition != 'reserved':

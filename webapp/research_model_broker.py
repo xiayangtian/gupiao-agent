@@ -107,6 +107,18 @@ class ResearchModelBroker:
         except Exception:
             raise ValueError('research_model_unavailable') from None
 
+    def lookup_existing(self, identity, *, step_id, source_call_ids):
+        try:
+            with self._assembly.active_session(identity.session_id):
+                digest, _ = self._input(identity, step_id, source_call_ids)
+                call_id = self._ledger.lookup_existing(identity, step_id=step_id, input_digest=digest)
+                if call_id is None:
+                    return None
+                value = self._ledger.restore(identity, call_id, input_digest=digest)
+                return ResearchModelResult(call_id, value['answer'], value['analysis'])
+        except Exception:
+            raise ValueError('research_model_unavailable') from None
+
     def restore(self, identity, call_id, *, step_id, source_call_ids):
         try:
             with self._assembly.active_session(identity.session_id):

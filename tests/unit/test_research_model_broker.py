@@ -51,6 +51,7 @@ def test_model_broker_invokes_once_and_restores_from_authority(tmp_path, monkeyp
     result = broker.synthesize(r.identity, step_id='answer', source_call_ids=[r.source.call_id])
     assert len(sends) == 1 and result.answer == '合成结论'
     assert broker.restore(r.identity, result.call_id, step_id='answer', source_call_ids=[r.source.call_id]).answer == '合成结论'
+    assert broker.lookup_existing(r.identity, step_id='answer', source_call_ids=[r.source.call_id]).call_id == result.call_id
     with pytest.raises(ValueError):
         broker.synthesize(r.identity, step_id='answer', source_call_ids=[r.source.call_id])
     assert len(sends) == 1

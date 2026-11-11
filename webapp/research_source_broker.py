@@ -189,6 +189,36 @@ class ResearchSourceBroker:
         return ResearchSourceResult(claim.call_id, descriptor.adapter_id, fetched_at,
                                     product.evidence, product.facts)
 
+    def lookup_existing(self, identity: Any, operation_id: str, arguments: Any) -> ResearchSourceResult | None:
+        """Recover a prior validated call without reserving or dispatching a new one."""
+        identity = _require_identity(identity)
+        descriptor = self._operation(operation_id)
+        if not isinstance(arguments, Mapping):
+            raise ResearchSourceError('invalid_arguments')
+        raw = dict(arguments)
+        _check_schema(descriptor, raw)
+        with self._active(identity.session_id):
+            snapshot = self._read_authority(identity)
+            self._authorized_fingerprints(snapshot, descriptor)
+            bound = self._bind_arguments(snapshot, descriptor, raw)
+            call = SourceCall(descriptor.provider, descriptor.adapter_id, descriptor.category, bound)
+            key = self._ledger._fingerprint(snapshot.scope.to_dict(), call)
+            with self._ledger._lock:
+                row = self._ledger._connection.execute('''SELECT l.status,l.call_id,r.session_id,r.research_run_id,
+                    r.adapter_id,r.adapter_version,r.normalizer_version,r.call_id FROM agent_source_call_ledger l
+                    LEFT JOIN research_source_reservations r ON r.graph_run_id=l.run_id AND r.call_key=l.call_key
+                    WHERE l.run_id=? AND l.call_key=?''', (identity.graph_run_id, key)).fetchone()
+            if row is None:
+                return None
+            if row[2:] != (identity.session_id, identity.research_run_id, descriptor.adapter_id,
+                          descriptor.adapter_version, descriptor.normalizer_version, row[1]):
+                raise ResearchSourceError('binding_invalid')
+            if row[0] == 'started':
+                raise ResearchSourceError('interrupted_unknown_outcome')
+            if row[0] != 'success':
+                raise ResearchSourceError('binding_invalid')
+            return self.restore(identity, row[1])
+
     def restore(self, identity: Any, call_id: str) -> ResearchSourceResult:
         """Revalidate durable authority and the fixed derivation without dispatch."""
         identity = _require_identity(identity)

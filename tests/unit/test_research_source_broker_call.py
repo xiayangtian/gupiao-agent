@@ -75,6 +75,20 @@ def bindings(rig):
     return rig.connection.execute('SELECT payload FROM research_versioned_bindings').fetchall()
 
 
+def test_lookup_existing_recovers_completed_or_rejects_unknown_without_dispatch(tmp_path, monkeypatch):
+    rig = build_rig(tmp_path, monkeypatch)
+    args = {'query': '业绩', 'max_results': 1}
+    assert rig.broker.lookup_existing(rig.identity, OPERATION, args) is None
+    result = rig.broker.call(rig.identity, OPERATION, args)
+    restored = rig.broker.lookup_existing(rig.identity, OPERATION, args)
+    assert restored.call_id == result.call_id and len(rig.dispatch) == 1
+    rig.connection.execute("UPDATE agent_source_call_ledger SET status='started'")
+    rig.connection.commit()
+    with pytest.raises(ValueError, match='interrupted_unknown_outcome'):
+        rig.broker.lookup_existing(rig.identity, OPERATION, args)
+    assert len(rig.dispatch) == 1
+
+
 def test_call_commits_started_complete_and_immutable_binding(tmp_path, monkeypatch):
     rig = build_rig(tmp_path, monkeypatch)
     result = rig.broker.call(rig.identity, OPERATION, {'query': '业绩', 'max_results': 1})
