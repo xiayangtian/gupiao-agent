@@ -205,13 +205,14 @@ class ResearchSourceBroker:
             key = self._ledger._fingerprint(snapshot.scope.to_dict(), call)
             with self._ledger._lock:
                 row = self._ledger._connection.execute('''SELECT l.status,l.call_id,r.session_id,r.research_run_id,
-                    r.adapter_id,r.adapter_version,r.normalizer_version,r.call_id FROM agent_source_call_ledger l
+                    r.adapter_id,r.adapter_version,r.normalizer_version,r.call_id,l.provider,l.operation,l.category FROM agent_source_call_ledger l
                     LEFT JOIN research_source_reservations r ON r.graph_run_id=l.run_id AND r.call_key=l.call_key
                     WHERE l.run_id=? AND l.call_key=?''', (identity.graph_run_id, key)).fetchone()
             if row is None:
                 return None
             if row[2:] != (identity.session_id, identity.research_run_id, descriptor.adapter_id,
-                          descriptor.adapter_version, descriptor.normalizer_version, row[1]):
+                          descriptor.adapter_version, descriptor.normalizer_version, row[1],
+                          descriptor.provider, descriptor.adapter_id, descriptor.category):
                 raise ResearchSourceError('binding_invalid')
             if row[0] == 'started':
                 raise ResearchSourceError('interrupted_unknown_outcome')

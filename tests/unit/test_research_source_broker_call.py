@@ -89,6 +89,17 @@ def test_lookup_existing_recovers_completed_or_rejects_unknown_without_dispatch(
     assert len(rig.dispatch) == 1
 
 
+def test_lookup_rejects_tampered_ledger_provider_metadata(tmp_path, monkeypatch):
+    rig = build_rig(tmp_path, monkeypatch)
+    args = {'query': '业绩', 'max_results': 1}
+    rig.broker.call(rig.identity, OPERATION, args)
+    rig.connection.execute("UPDATE agent_source_call_ledger SET provider='different'")
+    rig.connection.commit()
+    with pytest.raises(ValueError, match='binding_invalid'):
+        rig.broker.lookup_existing(rig.identity, OPERATION, args)
+    assert len(rig.dispatch) == 1
+
+
 def test_call_commits_started_complete_and_immutable_binding(tmp_path, monkeypatch):
     rig = build_rig(tmp_path, monkeypatch)
     result = rig.broker.call(rig.identity, OPERATION, {'query': '业绩', 'max_results': 1})
