@@ -88,8 +88,27 @@ class ResearchModelLedger:
                     call_id = uuid.uuid4().hex
                     c.execute('INSERT INTO research_model_reservations VALUES (?,?,?,?,?,?,?,?,?)',
                               (identity.session_id, identity.research_run_id, identity.graph_run_id, key, call_id, input_digest, operation, 'started', step_id))
+                    c.execute('INSERT INTO research_model_send_permissions(graph_run_id,call_key) VALUES (?,?)', (identity.graph_run_id, key))
                     result = ModelClaim('reserved', key, call_id)
                 c.commit(); return result
+            except BaseException:
+                c.rollback(); raise
+
+    def consume_send_permission(self, identity, claim):
+        self._identity(identity)
+        if type(claim) is not ModelClaim or claim.disposition != 'reserved':
+            return False
+        with self._source._lock:
+            c = self._source._connection; c.execute('BEGIN IMMEDIATE')
+            try:
+                self._source._reject_deleting(c, identity.session_id)
+                cursor = c.execute('''UPDATE research_model_send_permissions SET consumed=1
+                    WHERE graph_run_id=? AND call_key=? AND consumed=0 AND EXISTS (
+                        SELECT 1 FROM research_model_reservations r WHERE r.graph_run_id=? AND r.call_key=?
+                        AND r.call_id=? AND r.session_id=? AND r.research_run_id=? AND r.status='started')''',
+                    (identity.graph_run_id, claim.call_key, identity.graph_run_id, claim.call_key,
+                     claim.call_id, identity.session_id, identity.research_run_id))
+                c.commit(); return cursor.rowcount == 1
             except BaseException:
                 c.rollback(); raise
 
@@ -103,7 +122,8 @@ class ResearchModelLedger:
             try:
                 self._source._reject_deleting(c, identity.session_id)
                 row = c.execute('SELECT session_id,research_run_id,status FROM research_model_reservations WHERE graph_run_id=? AND call_key=? AND call_id=?', (identity.graph_run_id, claim.call_key, claim.call_id)).fetchone()
-                if row != (identity.session_id, identity.research_run_id, 'started'):
+                permission = c.execute('SELECT consumed FROM research_model_send_permissions WHERE graph_run_id=? AND call_key=?', (identity.graph_run_id, claim.call_key)).fetchone()
+                if row != (identity.session_id, identity.research_run_id, 'started') or permission != (1,):
                     raise ValueError('model reservation unavailable')
                 c.execute('INSERT INTO research_model_results VALUES (?,?,?,?)', (identity.graph_run_id, claim.call_id, encoded, digest))
                 c.execute("UPDATE research_model_reservations SET status='success' WHERE graph_run_id=? AND call_key=? AND call_id=?", (identity.graph_run_id, claim.call_key, claim.call_id))

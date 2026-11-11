@@ -27,6 +27,7 @@ def test_model_reservation_completed_result_restores_and_deletes(database):
     assert model.reserve(ident, step_id='step1', operation='synthesis.v1', input_digest='a'*64, max_calls=2).disposition == 'unknown'
     with pytest.raises(ValueError):
         model.reserve(ident, step_id='step1', operation='synthesis.v1', input_digest='b'*64, max_calls=2)
+    assert model.consume_send_permission(ident, claim) is True
     model.complete(ident, claim, payload())
     assert model.restore(ident, claim.call_id, input_digest='a'*64) == payload()
     with pytest.raises(ValueError): model.restore(ident, claim.call_id, input_digest='b'*64)
@@ -34,6 +35,25 @@ def test_model_reservation_completed_result_restores_and_deletes(database):
     database.delete_versioned_research_bindings('session1')
     with pytest.raises(ValueError): model.restore(ident, claim.call_id, input_digest='a'*64)
     assert database._connection.execute('SELECT count(*) FROM research_model_results').fetchone() == (0,)
+
+
+def test_result_cannot_complete_before_send_permission_consumed(database):
+    from webapp.research_model_ledger import ResearchModelLedger
+    model = ResearchModelLedger(database)
+    ident = ResearchSourceIdentity('session1', 'research1', 'graph1')
+    claim = model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=1)
+    with pytest.raises(ValueError): model.complete(ident, claim, payload())
+
+
+def test_one_shot_permission_is_shared_across_concurrent_senders(database):
+    from concurrent.futures import ThreadPoolExecutor
+    from webapp.research_model_ledger import ResearchModelLedger
+    model = ResearchModelLedger(database)
+    ident = ResearchSourceIdentity('session1', 'research1', 'graph1')
+    claim = model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=1)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: model.consume_send_permission(ident, claim), range(16)))
+    assert results.count(True) == 1 and results.count(False) == 15
 
 
 def test_concurrent_reservation_allocates_exactly_one_call(database):

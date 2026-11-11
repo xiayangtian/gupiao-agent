@@ -22,7 +22,9 @@ from webapp.research_model_ledger import ResearchModelLedger
 c=sqlite3.connect(sys.argv[1]); l=SQLiteSourceCallLedger(c,threading.RLock()); l.setup()
 m=ResearchModelLedger(l); i=ResearchSourceIdentity('s','r','g')
 claim=m.reserve(i,step_id='x',operation='synthesis.v1',input_digest='a'*64,max_calls=1)
-if sys.argv[2]=='yes': m.complete(i,claim,{'answer':'synthetic','analysis':{'schema_version':1,'claims':[],'open_gaps':[],'summary':''}})
+if sys.argv[2]=='yes':
+ m.consume_send_permission(i,claim)
+ m.complete(i,claim,{'answer':'synthetic','analysis':{'schema_version':1,'claims':[],'open_gaps':[],'summary':''}})
 os.kill(os.getpid(),signal.SIGKILL)
 '''
     child = subprocess.run([sys.executable, '-c', code, str(path), 'yes' if finish else 'no'], env=os.environ.copy())
