@@ -50,4 +50,4 @@
 ## Task 4：独立验收与合入
 
 - [x] 独立 `git archive` 禁网、合成材料重跑新增测试及受影响来源/研究回归 715 passed，阶段 A–C 相关回归 501 passed；`compileall` 与 `git diff --check` 通过。模型结果仅内存的 SIGKILL、SQLite/检查点及 WAL 隐私检查包含在内。
-- [ ] 明确实际支持的内部图与未支持能力；仅适用验证通过后更新 `docs/FEATURE-CATALOG.md`、设计登记与全局台账，合入本地 main；不推远端。未接生产路由，不以此宣称 Stage D 完成。
+- [x] 明确实际支持的内部图与未支持能力；验证通过后更新 `docs/FEATURE-CATALOG.md`、设计登记，合入本地 main（`6946bac`），并回写全局台账；不推远端。未接生产路由，不以此宣称 Stage D 完成。
