@@ -26,10 +26,13 @@
 
 ## Task 2：模型调用单次发送与恢复边界
 
-**文件：** 新建 `webapp/research_model_ledger.py`、`tests/unit/test_research_model_ledger.py`，必要时增加合成 fixture。
+**文件：** 新建 `webapp/research_model_ledger.py`、`tests/unit/test_research_model_ledger.py`，修改 `webapp/source_call_ledger.py` 与 `webapp/research_source_deletion.py`。
+
+**接口与数据：** 在现有受保护 SQLite 新建独立版本化模型预约表及结果表；主键绑定 `graph_run_id` 和服务端生成调用键，保存 session/research run、操作版本、输入及 authority 摘要、状态、耗用预算与最小校验后结果。通过 `ResearchSourceAssembly.shared` 共享 lifecycle lock、会话删除标记和 per-run 发送门，不另建独立锁或文件。发送预约与预算扣减在同一个 `BEGIN IMMEDIATE` 中完成；结果与成功标记在同一事务完成。公开方法分别负责 `reserve`（只返回服务端生成的 claim）、`complete`（原 claim 和摘要匹配时仅写一次）、`restore`（fresh authority 且绑定完整时读取）。内部封装确定具体 typed 签名；调用端不可传任意执行器或自行指定成功结果。恢复阶段若 started 或结果/摘要不完整，返回 unknown，不自动发送。删除协调器在写删除标记后，同事务删除会话模型结果与预约，重启重新执行；完成写入在同一生命周期锁内检查标记，不能复活数据。
 
 - [ ] 红测稳定调用身份、绑定输入指纹、持久预扣、并发唯一、预算上限、取消/过期、错误及未知结果、破损/无有效绑定，证明不得重复发送。
-- [ ] 设计并实现与固定模型操作绑定的持久预约与完成记录：模型输出须严格大小上限和 schema 校验，禁止保存密钥及任意 provider 参数；完成与结果引用一致才允许恢复。各跨存储间隙保守终止，不补发。
+- [ ] 实现与固定模型操作及版本绑定的持久预约与完成记录：模型输出须为白名单结构、限制 64 KiB/深度 12、拒绝重复 key、非有限数值、密钥和全文字段；禁止保存提示词及任意 provider 参数。固定模型发送适配器禁用 provider 重试；测试替身只能由测试装配，不能让图状态提供任意可执行对象。完成与结果引用一致才允许恢复；跨存储间隙保守终止，不补发。
+- [ ] 完整会话删除与崩溃恢复：reservation/成功结果删除后不得恢复；删除与在途发送按共享 gate 决定顺序；生产接线未交付，不承诺 SQLite WAL/备份物理擦除。
 - [ ] 使用临时 SQLite 和合成模型测试发送前、发送后/提交前、完成后及重复恢复；子进程 SIGKILL 覆盖关键窗口。若无法做到安全的持久模型调用，停止并报告，勿接入生产模型。
 
 ## Task 3：受控研究图与来源调用
