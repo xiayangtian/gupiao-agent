@@ -81,6 +81,14 @@ def test_success_without_result_is_not_cached(database):
         model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=1)
 
 
+def test_model_budget_cannot_exceed_server_ceiling(database):
+    from webapp.research_model_ledger import ResearchModelLedger
+    model = ResearchModelLedger(database)
+    ident = ResearchSourceIdentity('session1', 'research1', 'graph1')
+    with pytest.raises(ValueError):
+        model.reserve(ident, step_id='a', operation='synthesis.v1', input_digest='a'*64, max_calls=5)
+
+
 def test_budget_and_invalid_result_are_fail_closed(database):
     from webapp.research_model_ledger import ResearchModelLedger
     model = ResearchModelLedger(database)

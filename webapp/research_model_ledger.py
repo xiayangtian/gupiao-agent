@@ -13,6 +13,7 @@ from webapp.research_models import ResearchAnalysis
 from webapp.research_source_authority import ResearchSourceIdentity
 from webapp.source_call_ledger import SQLiteSourceCallLedger
 
+RESEARCH_MODEL_CALL_LIMIT = 4
 _DIGEST = re.compile(r'^[0-9a-f]{64}$')
 _ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 _SECRET = re.compile(r'(?i)(?:\bsk-[A-Za-z0-9_-]{16,}|\bbearer\s+[^\s,;]+|data:[^,]{0,120};base64,)')
@@ -56,7 +57,7 @@ class ResearchModelLedger:
         self._identity(identity)
         if (not isinstance(step_id, str) or not _ID.fullmatch(step_id) or operation != 'synthesis.v1'
                 or not isinstance(input_digest, str) or not _DIGEST.fullmatch(input_digest)
-                or type(max_calls) is not int or not 0 <= max_calls <= 64):
+                or type(max_calls) is not int or not 0 <= max_calls <= RESEARCH_MODEL_CALL_LIMIT):
             raise ValueError('invalid model call')
         key = hashlib.sha256(json.dumps([step_id, operation, input_digest], separators=(',', ':')).encode()).hexdigest()
         with self._source._lock:
