@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -97,11 +98,25 @@ def _stored(ops, key):
     return dict(ops).get(key)
 
 
+def _asset_operation_id(args, actor):
+    intent = {
+        'version': 1, 'operation_id': args.operation_id, 'basename': args.basename,
+        'expected_hash': args.expected_hash, 'expected_revision': args.expected_revision,
+        'expected_locator_version': args.expected_locator_version, 'actor': actor,
+        'reason': args.reason, 'company_ref': args.claim.company_ref,
+        'report_type': args.claim.report_type, 'period_start': args.claim.period_start,
+        'period_end': args.claim.period_end, 'period_kind': args.claim.period_kind,
+        'disclosure_date': args.claim.disclosure_date,
+    }
+    encoded = json.dumps(intent, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii')
+    return 'asset_' + hashlib.sha256(encoded).hexdigest()
+
+
 def _prepare_confirm(args, handles, actual):
     if actual != args.expected_hash:
         raise ValidationError('hash_mismatch')
     actor = _actor()
-    asset_op = args.operation_id+'_asset'
+    asset_op = _asset_operation_id(args, actor)
     confirm_op = args.operation_id+'_confirm'
     operations = (asset_op, confirm_op) if args.asset_id is None else (confirm_op,)
     pre = read_preflight(handles.database_path, basename=args.basename, asset_id=args.asset_id, operation_ids=operations, pdf_hash=actual)
@@ -120,6 +135,8 @@ def _prepare_confirm(args, handles, actual):
                     or pre.locator.pdf_hash != actual or pre.locator.version != saved.result.locator.version):
                 raise ValidationError('locator_mismatch')
         elif create_state == 'absent':
+            if _stored(pre.operations, confirm_op) is not None:
+                raise ValidationError('operation_already_used')
             if pre.locator is not None and (pre.locator.available or pre.locator.version != args.expected_locator_version):
                 raise ValidationError('locator_mismatch')
             if pre.locator is None and args.expected_locator_version != 0:
@@ -180,11 +197,11 @@ def _confirm(args, handles, stdin, stderr):
             with MetadataStore(path) as store:
                 if args.asset_id is None:
                     if create_state == 'success':
-                        created = _stored(pre.operations, args.operation_id+'_asset').result
+                        created = _stored(pre.operations, _asset_operation_id(args, actor)).result
                     else:
                         created = store.create_asset(pdf_hash=actual, basename=args.basename,
                             expected_locator_version=args.expected_locator_version,
-                            operation_id=args.operation_id+'_asset', actor=actor, reason=args.reason)
+                            operation_id=_asset_operation_id(args, actor), actor=actor, reason=args.reason)
                     asset_id = created.asset.asset_id
                     locator_version = created.locator.version
                 else:

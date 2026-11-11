@@ -345,14 +345,14 @@ def test_cancel_creates_no_private_storage(tmp_path):
 ```python
 created = store.create_asset(pdf_hash=actual_hash, basename=basename,
     expected_locator_version=expected_locator_version,
-    operation_id=operation_id + '_asset', actor=actor, reason=reason)
+    operation_id=asset_intent_id, actor=actor, reason=reason)  # asset_ + SHA-256(完整确认意图)
 result = store.confirm(asset_id=created.asset.asset_id, claim=claim,
     expected_revision=expected_revision, expected_hash=actual_hash,
     expected_locator=(basename, created.locator.version),
     operation_id=operation_id + '_confirm', actor=actor, reason=reason)
 ```
 
-已有资产使用显式asset-id及输入的expected_locator_version；新建精确重放使用已保存create结果和原规范参数，不能把当前locator版本替换成原输入。精确失败只返回原失败，不重写；reuse经再次确认后调用对应原语使D1审计，不自动换operation-id。发生变化或竞态失败后保留pending资产，明确“事务已拒绝并审计”或“尚未写库取消”；不删除pending来重试。
+用户另行确认的安全修订：`asset_intent_id` 为 `asset_` 加版本化规范 JSON 的 SHA-256，绑定用户 operation ID、basename、expected hash/revision/locator version、actor、reason 和所有 Claim 字段；reason 原样写入 D1。预检仅允许相同完整意图恢复 pending，显式 asset-id 不得认领无声明资产，确认操作已存在而创建操作不匹配时拒绝。已有资产使用显式asset-id及输入的expected_locator_version；新建精确重放使用已保存create结果和原规范参数，不能把当前locator版本替换成原输入。精确失败只返回原失败，不重写；reuse经再次确认后调用对应原语使D1审计，不自动换operation-id。发生变化或竞态失败后保留pending资产，明确“事务已拒绝并审计”或“尚未写库取消”；不删除pending来重试。
 - [ ] **5.5 实现其他命令**：prepare仅hash及只读预检；inspect仅库读取且输出“未核验当前文件字节”；revoke在明确展示/二次确认后D1事务，使用 `open_existing`（SQLite mode=rw）确保既有库消失时不创建替代库。只读事务关闭后再等交互，不能交互时长期占SQLite读锁。
 - [ ] **5.6 跑绿测**：D2所有已实现文件及D1五文件，提交 `feat: add interactive local PDF metadata commands`。
 

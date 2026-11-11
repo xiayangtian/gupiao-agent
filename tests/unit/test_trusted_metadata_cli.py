@@ -30,6 +30,27 @@ def invoke(spec, args, response=''):
     return rc,out.getvalue()
 
 
+@pytest.mark.parametrize('option,value', [
+    ('--basename','two.pdf'), ('--company-ref','cn-stock:000001'),
+    ('--report-type','custom'), ('--period-start','2025-02-01'),
+    ('--period-end','2025-11-30'), ('--period-kind','custom'),
+    ('--expected-hash','sha256:'+'f'*64), ('--expected-locator-version','1'),
+    ('--operation-id','op2'), ('--reason','other reason'),
+])
+def test_internal_asset_key_binds_complete_confirmation_intent(tmp_path, option, value):
+    from financial_report_fetcher.trusted_metadata_cli import _parse, _asset_operation_id
+    spec,digest,args=case(tmp_path)
+    original=_parse(args)
+    changed=list(args); changed[changed.index(option)+1]=value
+    if option == '--report-type': changed[changed.index('--period-kind')+1]='custom'
+    if option == '--period-kind': changed[changed.index('--report-type')+1]='custom'
+    assert _asset_operation_id(original,'local-uid:1') != _asset_operation_id(_parse(changed),'local-uid:1')
+    assert _asset_operation_id(original,'local-uid:1') != _asset_operation_id(original,'local-uid:2')
+    extra=_parse(args+['--disclosure-date','2026-01-01'])
+    assert _asset_operation_id(original,'local-uid:1') != _asset_operation_id(extra,'local-uid:1')
+    assert _asset_operation_id(original,'local-uid:1') == _asset_operation_id(_parse(args),'local-uid:1')
+
+
 def test_cancel_creates_no_private_storage(tmp_path):
     spec,digest,args=case(tmp_path)
     rc,_=invoke(spec,args,'NO\n')
@@ -73,17 +94,40 @@ def test_stale_hash_fails_before_creating_db(tmp_path):
     assert rc == 2 and not (spec.data_target/'trusted-report-metadata').exists()
 
 
-def test_operation_id_reuse_is_audited_only_after_confirmation(tmp_path):
+def test_changed_new_asset_intent_does_not_claim_existing_asset(tmp_path):
     spec,digest,args=case(tmp_path)
     assert invoke(spec,args,f'CONFIRM {digest}\n')[0] == 0
     changed=list(args); changed[changed.index('--reason')+1]='different reason'
     db=spec.data_target/'trusted-report-metadata'/'report_metadata.sqlite3'
-    assert invoke(spec,changed,'NO\n')[0] == 1
+    assert invoke(spec,changed,f'CONFIRM {digest}\n')[0] == 2
     with MetadataStore(db) as store: assert len(store.list_audit()) == 2
+
+
+def test_same_user_operation_cannot_create_second_asset(tmp_path):
+    spec,digest,args=case(tmp_path)
+    assert invoke(spec,args,f'CONFIRM {digest}\n')[0] == 0
+    (spec.reports_target/'two.pdf').write_bytes((spec.reports_target/'one.pdf').read_bytes())
+    changed=list(args); changed[changed.index('--basename')+1]='two.pdf'
+    assert invoke(spec,changed,f'CONFIRM {digest}\n')[0] == 2
+    db=spec.data_target/'trusted-report-metadata'/'report_metadata.sqlite3'
+    with MetadataStore(db) as store:
+        assert store.get_locator('two.pdf') is None
+        assert len(store.list_audit()) == 2
+
+
+def test_existing_asset_operation_reuse_is_audited_after_confirmation(tmp_path):
+    spec,digest,args=case(tmp_path)
+    assert invoke(spec,args,f'CONFIRM {digest}\n')[0] == 0
+    db=spec.data_target/'trusted-report-metadata'/'report_metadata.sqlite3'
+    with MetadataStore(db) as store: asset=store.get_locator('one.pdf').asset_id
+    changed=list(args)+['--asset-id',asset]
+    changed[changed.index('--expected-locator-version')+1]='1'
+    changed[changed.index('--reason')+1]='different reason'
+    assert invoke(spec,changed,'NO\n')[0] == 1
     rc,out=invoke(spec,changed,f'CONFIRM {digest}\n')
     assert rc == 2 and '写入阶段' in out
     with MetadataStore(db) as store:
-        events=store.list_audit(operation_id='op1_asset')
+        events=store.list_audit(operation_id='op1_confirm')
         assert len(events) == 2 and events[-1].outcome == 'operation_id_reuse'
 
 

@@ -72,7 +72,7 @@
 
 `confirm` 必须显式给出 company_ref、report_type、period_start/end、period_kind、expected_hash、expected_revision、expected_locator_version、operation_id 和 reason；disclosure_date 可缺，不从文件名、公告年或月份补猜。新资产 expected_revision=0；已有资产必须显式 asset_id。沿用 D1 枚举与 hash 冲突规则；“更正”不绕开同 hash 身份永久冲突阻断，也不提供解封。
 
-operation_id 为调用者选定的 1–120 位 `[A-Za-z0-9_-]`，为 `_asset`、`_confirm` 后缀留空间。操作者固定为 OS `local-uid:<geteuid()>`，来源固定 user_declaration。reason 是用户显式提供并将被审计保留的文本，应提示不得包含秘密；不自动持久化终端输出、PDF 正文、模型结果或配置。
+operation_id 为调用者选定的 1–120 位 `[A-Za-z0-9_-]`，为 `_confirm` 后缀留空间。新资产创建操作使用 `asset_` 加完整确认意图规范 JSON 的 SHA-256：含调用者 operation_id、basename、expected hash/revision/locator version、actor、reason 及全部 Claim 字段，规范 JSON 使用排序键、紧凑分隔符和 ASCII 转义；版本字段为 1。该摘要用于恢复绑定，不证明事实真实性，也不是保密措施。操作者固定为 OS `local-uid:<geteuid()>`，来源固定 user_declaration。reason 是用户显式提供并将被审计保留的文本，应提示不得包含秘密；不自动持久化终端输出、PDF 正文、模型结果或配置。
 
 ## 7. 单文件读取与二次确认
 
@@ -90,7 +90,7 @@ operation_id 为调用者选定的 1–120 位 `[A-Za-z0-9_-]`，为 `_asset`、
 
 ## 8. 幂等、崩溃与并发
 
-新资产先 `create_asset(<id>_asset)`，再 `confirm(<id>_confirm)`；这是两个 D1 事务，不伪装成原子确认。中间崩溃可留下 pending asset，不自动判为 confirmed。
+新资产先 `create_asset(asset_<意图摘要>)`，再 `confirm(<id>_confirm)`；这是两个 D1 事务，不伪装成原子确认。中间崩溃可留下 pending asset，不自动判为 confirmed。仅原始完整意图可匹配创建操作重放；其他操作或更改任意意图均不得认领 pending。显式 asset_id 不接受无声明的 pending。确认操作已存在而创建操作不匹配时预检拒绝；并发仍由 D1 事务守卫，可能留下待处理 pending。该标识调整由用户在发现恢复缺口后另行确认，未迁移旧数据。
 
 精确重试原命令时，只读预检先核对已保存的规范 operation 请求/结果：
 
