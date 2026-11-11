@@ -16,6 +16,7 @@
 | 功能 | 用户能力 | 实现入口 | 验证入口 | 最近变更 |
 | --- | --- | --- | --- | --- |
 | [可信报告元数据 D1 登记内核](#trusted-metadata-d1-kernel) | 独立内核，不接入在线问答 | `financial_report_fetcher/trusted_metadata.py`、`financial_report_fetcher/trusted_metadata_models.py` | `tests/unit/test_trusted_metadata_{faults,locators,models,schema,transactions}.py` | `16cdeff`：建立可信登记与审计内核，合成 SQLite 聚焦验证 102 passed；不改变现有在线路径 |
+| [可信报告元数据 D2 本机确认](#trusted-metadata-d2-local) | 固定部署、单文件终端确认、检查和撤销；不接检索 | `financial_report_fetcher/trusted_metadata_cli.py`、`trusted_metadata_deployment.py`、`trusted_metadata_files.py`、`trusted_metadata_preflight.py` | `tests/unit/test_trusted_metadata_*.py` | `00eaa61`：安全单文件声明及绑定完整意图的崩溃恢复；独立归档禁网合成测试 178 passed |
 | [财报发现、下载与预览](#report-download) | 查询公司、下载本地 PDF、在浏览器预览 | `datasource.py`、`downloader.py`、`webapp/server.py` | `test_downloader.py`、`test_download_flow.py` | 见设计台账登记证据 |
 | [证据化财报分析](#evidence-analysis) | 对单份财报生成可回溯分析、事实和证据 | `analysis_pipeline.py`、`evidence/`、`facts.py` | `test_analysis_pipeline.py`、`test_evidence_*.py` | 见设计台账登记证据 |
 | [分析阅读、历史与可视化](#analysis-reading) | 渐进式主题阅读、历史报告、财务结构图表 | `analysis_workflow.js`、`analysis_visualizations.js`、`history.py` | `test_progressive_analysis_ui.py`、`test_visualizations.py` | `17e4dab`、`1107509` |
@@ -36,6 +37,15 @@
 **实现入口**：`financial_report_fetcher/trusted_metadata.py` 与 `financial_report_fetcher/trusted_metadata_models.py`。操作和审计保持事务一致；相同操作 ID 重放原结果或失败，异参复用审计；永久 hash block 和不可变历史受保护，`require_confirmed` 才是当前可信使用门，历史重放及 `get.status` 不是使用许可。
 
 **验证入口**：`tests/unit/test_trusted_metadata_faults.py`、`test_trusted_metadata_locators.py`、`test_trusted_metadata_models.py`、`test_trusted_metadata_schema.py`、`test_trusted_metadata_transactions.py`（均在 `tests/unit/`）。合入后 git archive、合成 SQLite、禁网络 sandbox 聚焦 102 passed；sandbox 不提供文件隔离。
+
+<a id="trusted-metadata-d2-local"></a>
+## 可信报告元数据 D2 本机确认
+
+**边界**：`00eaa61` 提供固定部署路径下单 PDF 的 `prepare`、`confirm`、`inspect`、`revoke`；不接入 Web、RAG 或研究路由，不自动读取或登记真实文件。声明不是内容真实性证明。
+
+**不变量**：只允许固定 reports/data 链接目标、单文件 no-follow fd 与 100 MiB 上限；确认前只读且取消零业务写，确认后重检同 fd 和部署。新建资产及确认是两笔事务；创建 operation 绑定版本化完整确认意图的 SHA-256，pending 只能由原意图恢复，非原意图不得认领。私有目录/库分别 0700/0600；reason 原样审计且不得包含秘密。
+
+**实现及验证**：`financial_report_fetcher/trusted_metadata_{cli,deployment,files,preflight}.py` 和 D1 内核；`tests/unit/test_trusted_metadata_*.py`。独立源码归档、临时合成 PDF/SQLite、禁网 sandbox 178 passed，含真实 PTY、SIGKILL、重放、竞争和权限检查；未验证真实报告。
 
 <a id="report-download"></a>
 ## 财报发现、下载与预览
