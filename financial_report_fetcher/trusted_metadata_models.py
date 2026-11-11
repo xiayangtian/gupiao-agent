@@ -198,6 +198,14 @@ class OperationResult:
 
 
 @dataclass(frozen=True)
+class StoredOperation:
+    request_json: str
+    action: str
+    result: OperationResult | None
+    error: MetadataError | None
+
+
+@dataclass(frozen=True)
 class AuditEvent:
     event_id: int
     operation_id: str

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from .trusted_metadata_models import (
     Asset, AuditEvent, Claim, Declaration, Locator, LocatorMismatch,
     MetadataError, OperationIdReuse, OperationResult, SchemaError, StorageError,
-    ValidationError, UnknownAsset, StaleRevision, HashMismatch, HashConflict,
+    ValidationError, UnknownAsset, StaleRevision, HashMismatch, HashConflict, StoredOperation,
     _basename, _integer, _match, _reason,
 )
 
@@ -65,9 +65,44 @@ def _error_from_code(code: str, message: str) -> MetadataError:
     return errors[code](message)
 
 
+def _validate_schema(connection):
+    version = connection.execute('PRAGMA user_version').fetchone()[0]
+    if version != 1:
+        raise SchemaError('unsupported metadata schema')
+    with sqlite3.connect(':memory:') as expected:
+        _initialize(expected)
+        definitions = expected.execute("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").fetchall()
+    actual = connection.execute("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").fetchall()
+    if not set(definitions).issubset(actual) or connection.execute('PRAGMA quick_check').fetchall() != [('ok',)] or connection.execute('PRAGMA foreign_key_check').fetchall():
+        raise SchemaError('invalid metadata schema')
+
+
 class MetadataStore:
+    @classmethod
+    def open_readonly(cls, db_path, *, timeout=5.0):
+        from pathlib import Path
+        obj = cls.__new__(cls)
+        obj.connection = None
+        obj._readonly = True
+        try:
+            uri = Path(db_path).as_uri() + '?mode=ro'
+            obj.connection = sqlite3.connect(uri, uri=True, timeout=timeout, isolation_level=None)
+            obj.connection.execute('PRAGMA query_only=ON')
+            obj.connection.execute('PRAGMA foreign_keys=ON')
+            _validate_schema(obj.connection)
+            return obj
+        except sqlite3.Error as exc:
+            if obj.connection is not None:
+                obj.connection.close()
+            raise StorageError('metadata storage unavailable') from exc
+        except BaseException:
+            if obj.connection is not None:
+                obj.connection.close()
+            raise
+
     def __init__(self, db_path, *, timeout=5.0):
         self.connection = None
+        self._readonly = False
         try:
             self.connection = sqlite3.connect(db_path, timeout=timeout, isolation_level=None)
             self.connection.execute("PRAGMA foreign_keys=ON")
@@ -81,14 +116,7 @@ class MetadataStore:
                         self.connection.execute(f"CREATE TRIGGER {table}_no_{verb.lower()} BEFORE {verb} ON {table} BEGIN SELECT RAISE(ABORT, 'immutable metadata'); END")
                 self.connection.execute("PRAGMA user_version=1")
                 self.connection.execute("COMMIT")
-            elif version != 1:
-                raise SchemaError("unsupported metadata schema")
-            with sqlite3.connect(":memory:") as expected:
-                _initialize(expected)
-                definitions = expected.execute("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").fetchall()
-            actual = self.connection.execute("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").fetchall()
-            if not set(definitions).issubset(actual) or self.connection.execute("PRAGMA quick_check").fetchall() != [("ok",)] or self.connection.execute("PRAGMA foreign_key_check").fetchall():
-                raise SchemaError("invalid metadata schema")
+            _validate_schema(self.connection)
         except sqlite3.Error as exc:
             if self.connection is not None:
                 self.connection.close()
@@ -108,6 +136,8 @@ class MetadataStore:
         self.close()
 
     def _run_transaction(self, *, action, parameters, operation_id, write):
+        if self._readonly:
+            raise StorageError('metadata store is read only')
         request = _canonical_request(action, parameters)
         result = None
         committed_error = None
@@ -206,6 +236,28 @@ class MetadataStore:
 
         return self._run_transaction(action='create_asset', parameters=parameters,
                                      operation_id=operation_id, write=write)
+
+    def read_operation(self, operation_id):
+        _match(operation_id, r'[A-Za-z0-9_-]{1,128}')
+        try:
+            row = self.connection.execute('SELECT request_json,action,outcome,result_json,error_code,error_message FROM operations WHERE operation_id=?', (operation_id,)).fetchone()
+            if row is None:
+                return None
+            request, action, outcome, result_json, error_code, error_message = row
+            decoded = json.loads(request)
+            if (not isinstance(decoded, dict) or decoded.get('action') != action or
+                    json.dumps(decoded, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False) != request):
+                raise ValueError('invalid request')
+            if outcome == 'success' and result_json is not None and error_code is None and error_message is None:
+                result = _decode_result(result_json)
+                if result.operation_id != operation_id or result.action != action:
+                    raise ValueError('invalid result')
+                return StoredOperation(request, action, result, None)
+            if outcome == 'rejected' and result_json is None and error_code is not None and error_message is not None:
+                return StoredOperation(request, action, None, _error_from_code(error_code, error_message))
+            raise ValueError('invalid outcome')
+        except (sqlite3.Error, ValueError, TypeError, KeyError, ValidationError) as exc:
+            raise StorageError('metadata storage unavailable') from exc
 
     def list_audit(self, *, operation_id=None):
         if operation_id is not None:
