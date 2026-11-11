@@ -46,6 +46,39 @@ class ResearchModelLedger:
         if type(source) is not SQLiteSourceCallLedger:
             raise TypeError('concrete ledger required')
         self._source = source
+        self._setup()
+
+    def _setup(self):
+        # Explicit model assembly only: ordinary application startup does not
+        # create model tables or otherwise modify the existing storage schema.
+        with self._source._lock:
+            c = self._source._connection
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                expected = {'research_model_reservations', 'research_model_results',
+                            'research_model_run_limits', 'research_model_send_permissions'}
+                names = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'research_model_*'")}
+                if names and names != expected:
+                    raise ValueError('invalid model storage schema')
+                c.execute('''CREATE TABLE IF NOT EXISTS research_model_reservations (
+                    session_id TEXT NOT NULL, research_run_id TEXT NOT NULL, graph_run_id TEXT NOT NULL,
+                    call_key TEXT NOT NULL, call_id TEXT NOT NULL, input_digest TEXT NOT NULL,
+                    operation TEXT NOT NULL, status TEXT NOT NULL, step_id TEXT NOT NULL,
+                    PRIMARY KEY(graph_run_id, call_key), UNIQUE(graph_run_id, call_id),
+                    UNIQUE(graph_run_id, step_id, operation))''')
+                c.execute('''CREATE TABLE IF NOT EXISTS research_model_results (
+                    graph_run_id TEXT NOT NULL, call_id TEXT NOT NULL, payload TEXT NOT NULL,
+                    payload_digest TEXT NOT NULL, PRIMARY KEY(graph_run_id, call_id))''')
+                c.execute('''CREATE TABLE IF NOT EXISTS research_model_run_limits (
+                    graph_run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, research_run_id TEXT NOT NULL,
+                    max_calls INTEGER NOT NULL)''')
+                c.execute('''CREATE TABLE IF NOT EXISTS research_model_send_permissions (
+                    graph_run_id TEXT NOT NULL, call_key TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(graph_run_id, call_key), CHECK(consumed IN (0,1)))''')
+                c.commit()
+            except BaseException:
+                c.rollback()
+                raise
 
     @staticmethod
     def _identity(identity):

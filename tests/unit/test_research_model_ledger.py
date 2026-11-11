@@ -18,6 +18,10 @@ def payload():
     return {'answer': '合成答案', 'analysis': {'schema_version': 1, 'claims': [], 'open_gaps': [], 'summary': ''}}
 
 
+def test_source_setup_does_not_create_model_tables(database):
+    assert database._connection.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE 'research_model_%'").fetchone() == (0,)
+
+
 def test_model_reservation_completed_result_restores_and_deletes(database):
     from webapp.research_model_ledger import ResearchModelLedger
     model = ResearchModelLedger(database)

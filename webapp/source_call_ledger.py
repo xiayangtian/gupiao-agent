@@ -80,21 +80,6 @@ class SQLiteSourceCallLedger:
                 PRIMARY KEY (graph_run_id, call_id))''')
             self._connection.execute('''CREATE TABLE IF NOT EXISTS research_session_deletions (
                 session_id TEXT PRIMARY KEY NOT NULL, phase TEXT NOT NULL)''')
-            self._connection.execute('''CREATE TABLE IF NOT EXISTS research_model_reservations (
-                session_id TEXT NOT NULL, research_run_id TEXT NOT NULL, graph_run_id TEXT NOT NULL,
-                call_key TEXT NOT NULL, call_id TEXT NOT NULL, input_digest TEXT NOT NULL,
-                operation TEXT NOT NULL, status TEXT NOT NULL, step_id TEXT NOT NULL,
-                PRIMARY KEY(graph_run_id, call_key), UNIQUE(graph_run_id, call_id),
-                UNIQUE(graph_run_id, step_id, operation))''')
-            self._connection.execute('''CREATE TABLE IF NOT EXISTS research_model_results (
-                graph_run_id TEXT NOT NULL, call_id TEXT NOT NULL, payload TEXT NOT NULL,
-                payload_digest TEXT NOT NULL, PRIMARY KEY(graph_run_id, call_id))''')
-            self._connection.execute('''CREATE TABLE IF NOT EXISTS research_model_run_limits (
-                graph_run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, research_run_id TEXT NOT NULL,
-                max_calls INTEGER NOT NULL)''')
-            self._connection.execute('''CREATE TABLE IF NOT EXISTS research_model_send_permissions (
-                graph_run_id TEXT NOT NULL, call_key TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY(graph_run_id, call_key), CHECK(consumed IN (0,1)))''')
             self._connection.commit()
 
     @staticmethod
@@ -302,10 +287,15 @@ class SQLiteSourceCallLedger:
                     raise ValueError('invalid deletion marker')
                 c.execute('DELETE FROM research_versioned_bindings WHERE (graph_run_id, call_id) IN (SELECT graph_run_id, call_id FROM research_source_reservations WHERE session_id=?)', (session_id,))
                 c.execute('DELETE FROM research_source_bindings WHERE session_id=?', (session_id,))
-                c.execute('DELETE FROM research_model_results WHERE (graph_run_id, call_id) IN (SELECT graph_run_id, call_id FROM research_model_reservations WHERE session_id=?)', (session_id,))
-                c.execute('DELETE FROM research_model_send_permissions WHERE (graph_run_id, call_key) IN (SELECT graph_run_id, call_key FROM research_model_reservations WHERE session_id=?)', (session_id,))
-                c.execute('DELETE FROM research_model_reservations WHERE session_id=?', (session_id,))
-                c.execute('DELETE FROM research_model_run_limits WHERE session_id=?', (session_id,))
+                names = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'research_model_*'")}
+                expected = {'research_model_reservations', 'research_model_results', 'research_model_run_limits', 'research_model_send_permissions'}
+                if names and names != expected:
+                    raise ValueError('invalid model storage schema')
+                if names:
+                    c.execute('DELETE FROM research_model_results WHERE (graph_run_id, call_id) IN (SELECT graph_run_id, call_id FROM research_model_reservations WHERE session_id=?)', (session_id,))
+                    c.execute('DELETE FROM research_model_send_permissions WHERE (graph_run_id, call_key) IN (SELECT graph_run_id, call_key FROM research_model_reservations WHERE session_id=?)', (session_id,))
+                    c.execute('DELETE FROM research_model_reservations WHERE session_id=?', (session_id,))
+                    c.execute('DELETE FROM research_model_run_limits WHERE session_id=?', (session_id,))
                 c.commit()
             except BaseException:
                 c.rollback()
