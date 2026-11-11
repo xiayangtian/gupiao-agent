@@ -128,7 +128,8 @@ def _prepare_confirm(args, handles, actual):
         else:
             # Defer operation-id reuse to D1 after explicit confirmation for audit.
             asset = None
-    elif (asset is None or asset.pdf_hash != actual or pre.locator is None or not pre.locator.available
+    elif (asset is None or pre.declaration is None or asset.pdf_hash != actual
+          or pre.locator is None or not pre.locator.available
           or pre.locator.asset_id != args.asset_id or pre.locator.version != args.expected_locator_version):
         raise ValidationError('locator_mismatch')
     if pre.hash_blocked:

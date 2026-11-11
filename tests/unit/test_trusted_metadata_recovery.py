@@ -40,6 +40,9 @@ raise SystemExit(run_cli(args,deployment=spec,stdin=Tty('CONFIRM '+digest+'\n'),
     other_script=script.replace("'--operation-id','op1'", "'--operation-id','other'")
     other=subprocess.run([sys.executable,'-c',other_script,str(tmp_path.resolve()),digest,'resume'],env=env,timeout=15)
     assert other.returncode == 2
+    explicit_script=other_script.replace("if sys.argv[3]=='kill':", "args += ['--asset-id',sys.argv[4]]\nargs[args.index('--expected-locator-version')+1]='1'\nif sys.argv[3]=='kill':")
+    explicit=subprocess.run([sys.executable,'-c',explicit_script,str(tmp_path.resolve()),digest,'resume',loc.asset_id],env=env,timeout=15)
+    assert explicit.returncode == 2
     with MetadataStore(db) as store:
         loc=store.get_locator('one.pdf'); assert store.get(loc.asset_id) is None
         assert len(store.list_audit()) == 1
