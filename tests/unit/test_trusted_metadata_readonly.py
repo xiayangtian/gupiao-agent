@@ -13,6 +13,12 @@ def test_missing_readonly_database_is_not_created(tmp_path):
     assert not path.exists()
 
 
+def test_existing_writer_never_creates_missing_database(tmp_path):
+    path = tmp_path/'missing.sqlite3'
+    with pytest.raises(StorageError): MetadataStore.open_existing(path)
+    assert not path.exists()
+
+
 def test_readonly_returns_operation_without_writes(tmp_path):
     path = tmp_path/'db.sqlite3'
     with MetadataStore(path) as store:

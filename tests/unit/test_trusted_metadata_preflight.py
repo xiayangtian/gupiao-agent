@@ -36,6 +36,22 @@ def test_preflight_missing_explicit_asset_does_not_guess_locator(tmp_path):
     assert result.locator is not None and result.asset is None
 
 
+def test_preflight_checks_explicit_hash_without_existing_locator(tmp_path):
+    from financial_report_fetcher.trusted_metadata_preflight import read_preflight
+    from financial_report_fetcher.trusted_metadata_models import Claim, HashConflict
+    path=tmp_path/'db.sqlite3'; digest='sha256:'+'a'*64
+    claim=Claim('cn-stock:600519','annual','2025-01-01','2025-12-31','annual')
+    other=Claim('cn-stock:000001','annual','2025-01-01','2025-12-31','annual')
+    with MetadataStore(path) as store:
+        a=store.create_asset(pdf_hash=digest, basename='one.pdf', expected_locator_version=0, operation_id='a', actor='local-uid:1', reason='synthetic')
+        store.confirm(asset_id=a.asset.asset_id, claim=claim, expected_revision=0, expected_hash=digest, operation_id='b', actor='local-uid:1', reason='synthetic')
+        b=store.create_asset(pdf_hash=digest, basename='two.pdf', expected_locator_version=0, operation_id='c', actor='local-uid:1', reason='synthetic')
+        with pytest.raises(HashConflict):
+            store.confirm(asset_id=b.asset.asset_id, claim=other, expected_revision=0, expected_hash=digest, operation_id='d', actor='local-uid:1', reason='synthetic')
+    pre=read_preflight(path, basename='new.pdf', asset_id=None, operation_ids=(), pdf_hash=digest)
+    assert pre.asset is None and pre.hash_blocked is True
+
+
 def test_preflight_malformed_or_corrupt_database_not_empty(tmp_path):
     from financial_report_fetcher.trusted_metadata_preflight import read_preflight
     from financial_report_fetcher.trusted_metadata_models import SchemaError, StorageError

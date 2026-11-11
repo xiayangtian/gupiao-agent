@@ -43,7 +43,7 @@
 
 ```bash
 PY=/Users/xiayangtian/Desktop/code/gp-agent/.worktrees/main-chat-clarification-options/.venv/bin/python
-D=$(mktemp -d /tmp/gp-metadata-d2-XXXXXX)
+D=$(mktemp -d "$HOME/.gp-metadata-d2-XXXXXX")  # /private/tmp 是 1777，不能作为受信祖先
 mkdir "$D/home" "$D/tmp"
 run_test() {
   sandbox-exec -p '(version 1) (allow default) (deny network*)' \
@@ -199,6 +199,7 @@ class StoredOperation:
     error: MetadataError | None
 
 MetadataStore.open_readonly(db_path: Path, *, timeout: float = 5.0) -> MetadataStore
+MetadataStore.open_existing(db_path: Path, *, timeout: float = 5.0) -> MetadataStore
 MetadataStore.read_operation(operation_id: str) -> StoredOperation | None
 ```
 
@@ -248,13 +249,14 @@ class Preflight:
     operations: tuple[tuple[str, StoredOperation | None], ...]
 
 read_preflight(db_path: Path, *, basename: str | None,
-               asset_id: str | None, operation_ids: tuple[str, ...]) -> Preflight
+               asset_id: str | None, operation_ids: tuple[str, ...],
+               pdf_hash: str | None = None) -> Preflight
 # None/空字段仅表示对应对象不存在，不吞掉存储错误
 classify_operation(stored: StoredOperation | None, canonical_request: str) -> str
 # 精确返回 absent / success / rejected / reuse
 ```
 
-只查询一个 basename/显式 asset 和至多两个操作键；不是列全库入口。无 DB 时返回空 Preflight，不建库；有 DB 则使用 Task3 只读store，在一个 read transaction 中读取对象。返回 asset来源只能为显式ID、该位置记录或经过确认的精确操作结果，不根据业务report_id猜测。canonical_request 沿用 D1 `_canonical_request`，不复制编码规则。
+只查询一个 basename/显式 asset、可选实际 PDF hash 和至多两个操作键；不是列全库入口。即使当前 basename 尚无资产，也须检查实际 hash 是否已经阻断。无 DB 时返回空 Preflight，不建库；有 DB 则使用 Task3 只读store，在一个 read transaction 中读取对象。返回 asset来源只能为显式ID、该位置记录或经过确认的精确操作结果，不根据业务report_id猜测。canonical_request 沿用 D1 `_canonical_request`，不复制编码规则。
 
 - [ ] **4.1 写红测**：
 
@@ -351,7 +353,7 @@ result = store.confirm(asset_id=created.asset.asset_id, claim=claim,
 ```
 
 已有资产使用显式asset-id及输入的expected_locator_version；新建精确重放使用已保存create结果和原规范参数，不能把当前locator版本替换成原输入。精确失败只返回原失败，不重写；reuse经再次确认后调用对应原语使D1审计，不自动换operation-id。发生变化或竞态失败后保留pending资产，明确“事务已拒绝并审计”或“尚未写库取消”；不删除pending来重试。
-- [ ] **5.5 实现其他命令**：prepare仅hash及只读预检；inspect仅库读取且输出“未核验当前文件字节”；revoke在明确展示/二次确认后D1事务，既有库不存在返回拒绝不创建。只读事务关闭后再等交互，不能交互时长期占SQLite读锁。
+- [ ] **5.5 实现其他命令**：prepare仅hash及只读预检；inspect仅库读取且输出“未核验当前文件字节”；revoke在明确展示/二次确认后D1事务，使用 `open_existing`（SQLite mode=rw）确保既有库消失时不创建替代库。只读事务关闭后再等交互，不能交互时长期占SQLite读锁。
 - [ ] **5.6 跑绿测**：D2所有已实现文件及D1五文件，提交 `feat: add interactive local PDF metadata commands`。
 
 ## Task 6：真实终端、故障恢复及独立交付

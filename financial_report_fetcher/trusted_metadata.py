@@ -80,14 +80,23 @@ def _validate_schema(connection):
 class MetadataStore:
     @classmethod
     def open_readonly(cls, db_path, *, timeout=5.0):
+        return cls._open_existing(db_path, timeout=timeout, readonly=True)
+
+    @classmethod
+    def open_existing(cls, db_path, *, timeout=5.0):
+        return cls._open_existing(db_path, timeout=timeout, readonly=False)
+
+    @classmethod
+    def _open_existing(cls, db_path, *, timeout, readonly):
         from pathlib import Path
         obj = cls.__new__(cls)
         obj.connection = None
-        obj._readonly = True
+        obj._readonly = readonly
         try:
-            uri = Path(db_path).as_uri() + '?mode=ro'
+            uri = Path(db_path).as_uri() + ('?mode=ro' if readonly else '?mode=rw')
             obj.connection = sqlite3.connect(uri, uri=True, timeout=timeout, isolation_level=None)
-            obj.connection.execute('PRAGMA query_only=ON')
+            if readonly:
+                obj.connection.execute('PRAGMA query_only=ON')
             obj.connection.execute('PRAGMA foreign_keys=ON')
             _validate_schema(obj.connection)
             return obj
