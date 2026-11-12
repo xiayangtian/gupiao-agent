@@ -16,7 +16,7 @@
 - 不读取真实配置、PDF、登记库或索引；所有数据库及故障注入仅临时合成数据，OS sandbox 禁网。
 - 不扫描 data/reports，不初始化任何现有 RAG 路径；不修改 Web、研究路由、embedding 或旧分块。
 - 不运行真实迁移，不暴露生产迁移命令或 HTTP；真实库升级及备份恢复需要独立授权。
-- 普通打开支持严格 v1/v2 校验但不迁移；空库仍按既有 D1 建 v1。未知版本、额外表、异常定义均拒绝；不放宽 strict 校验以容纳新增表。
+- 普通打开不迁移；空库仍按既有 D1 建 v1。用户选择兼容策略 A：D1 v1 写构造器保留既有兼容语义（允许无关 schema 对象，但关键定义必须匹配）；D2 只读/已有库入口、显式迁移及全部 v2 入口严格校验，拒绝额外对象、异常定义和未知版本。不得放宽严格入口以容纳新增表。
 - 保持 D1 表定义、触发器、结果 codec、不可变历史和失败审计语义。D3 命名空间与 D1 操作完全分开。
 - 子代理不启用；测试聚焦 D1/D2/D3a，独立归档复测。远端 push 另行授权。
 
@@ -182,7 +182,7 @@ def test_explicit_upgrade_preserves_declarations(v1_db, tmp_path):
 ```
 
 - [ ] **2.2 跑红测**：schema tests 与 readonly tests；确认 v2 因未知版本而拒绝的既有保护被新测试精确触发。
-- [ ] **2.3 实现版本校验**：保留 v1 SQL 和 schema_version=1 的 D1 revision；user_version=2 只是库结构版本。v2 的参考定义由 v1 参考库追加新表生成。避免 metadata/schema 循环导入，schema 模块仅含追加 SQL，v1 初始化仍由原模块负责；迁移验证函数内部局部导入 MetadataStore。
+- [ ] **2.3 实现版本校验**：保留 v1 SQL 和 schema_version=1 的 D1 revision；user_version=2 只是库结构版本。按用户确认的策略 A 保留 v1 写构造器的非 strict 兼容，显式维护升级、D2 只读/已有库打开及全部 v2 打开均 strict。v2 的参考定义由 v1 参考库追加新表生成。避免 metadata/schema 循环导入，schema 模块仅含追加 SQL，v1 初始化仍由原模块负责；迁移验证函数内部局部导入 MetadataStore。
 - [ ] **2.4 实现安全备份及迁移**：仅既有普通文件、uid 所有、0600、非链接且单硬链接；backup 位于受保护目录且不存在，以 EXCL/no-follow 创建 0600。受信任内部目标均先验证祖先无链接和非 group/world 可写；不接受与源相同 inode/path。
 
 维护前置要求是停止该目标的所有其他写进程（本轮仅合成库）。先用 SQLite backup API 复制一致 v1 至新 backup，按 64 页一批，progress 回调以 monotonic 强制 5 秒截止；繁忙/超时拒绝而非无界等待。关闭、fsync 文件与父目录后重开检查严格 v1、quick_check/FK；备份失败绝不迁移，不自动删掉部分备份，明确其不可用于恢复。随后源连接 `BEGIN EXCLUSIVE`，重验 v1 与备份全部业务内容摘要一致（表有序行及 schema，不比较 SQLite 文件物理布局），不一致回滚并拒绝。逐条 `execute` 添加 SQL，禁止事务内部 `executescript` 的隐式提交；添加 trigger、设置 user_version=2、严格 v2 验证，COMMIT。错误 rollback，不自动重试、不删备份。备份完成后迁移前故障只留合法 v1 与备份。

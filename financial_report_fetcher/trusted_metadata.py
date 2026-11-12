@@ -67,6 +67,10 @@ def _error_from_code(code: str, message: str) -> MetadataError:
 
 def _validate_schema(connection, *, strict=False):
     version = connection.execute('PRAGMA user_version').fetchone()[0]
+    if version == 2:
+        from .trusted_index_schema import validate_v2
+        validate_v2(connection)
+        return
     if version != 1:
         raise SchemaError('unsupported metadata schema')
     with sqlite3.connect(':memory:') as expected:
