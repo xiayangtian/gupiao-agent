@@ -173,7 +173,7 @@ def test_copy_uses_opened_bytes(opened_pdf, workspace, synthetic_binding):
 **Interfaces:** `run_worker(*,kind:str,workspace:Path,limits:BuildLimits,model_path:Path|None=None)->None`（kind 仅 parse/embed）；worker 内 `parse_source(workspace:Path,limits:BuildLimits)->None`；`run_worker` 是受信任内部接口，不向用户暴露任意脚本/参数。parse 生成 pages.jsonl，不产 manifest。worker 从最多 16 KiB 的严格参数 JSON 读取 kind/limits/model_path；固定输入/输出文件名，拒绝额外键，不接受任意 module/callable/命令路径。配置文件是临时内部协议，成功后移除，不包含报告正文或凭证；生产不提供 fake worker 参数。
 
 - [ ] **3.1 写红测**：真实合成多页 PDF 的页数与阅读器一致，不能信任 PDF PageLabels；损坏/加密 PDF 拒绝；空/全低质量 PDF 无 native chunk。慢 worker、过量 stdout/stderr、超限输出、超 RSS、父级取消、worker SIGKILL 必须停止子进程且无 manifest。
-- [ ] **3.2 子进程协议与约束**：固定同解释器、固定模块，无 shell，start_new_session=True。stdin=DEVNULL，stdout/stderr 指向 workspace 内 0600 且合计上限 1 MiB 的诊断文件，父级只保留固定失败分类、不读取或转存原文；诊断文件不属于成功内容且返回前关闭，失败可保留私有目录。worker RLIMIT_CORE=0、RLIMIT_NOFILE=64、RLIMIT_FSIZE=512 MiB；parse RLIMIT_CPU=60 秒、embed RLIMIT_CPU=300 秒。parse RSS watchdog 上限 1 GiB，embed 上限 6 GiB；阶段壁钟分别 60/300 秒，总壁钟 420 秒。
+- [ ] **3.2 子进程协议与约束**：固定同解释器、固定模块，无 shell，start_new_session=True。stdin=DEVNULL，stdout/stderr 由父级通过非阻塞有界管道写入 workspace 内 0600 诊断文件，合计严格不超过 1 MiB；超限截断并终止进程组。父级只保留固定失败分类，不解析或对外转存原文；诊断文件不属于成功内容且返回前关闭，失败可保留私有目录。worker RLIMIT_CORE=0、RLIMIT_NOFILE=64、RLIMIT_FSIZE=512 MiB；parse RLIMIT_CPU=60 秒、embed RLIMIT_CPU=300 秒。parse RSS watchdog 上限 1 GiB，embed 上限 6 GiB；阶段壁钟分别 60/300 秒，总壁钟 420 秒。
 
 Linux 用 `/proc`、macOS 用系统 `ps` 读取工作进程组 RSS，100 ms 轮询；不得调用 agent 轮询来替代产品内 watchdog。RSS 检测是采样后 kill 而非严格预分配内存保证，可能瞬时超过阈值；不能声称具备 cgroup 硬内存隔离。不支持计量或无法设置必要 RLIMIT/禁网时拒绝。macOS sandbox 本期仅保证禁网，不声称完全文件系统沙箱；worker 不接受不受信任脚本或远程代码，受控解析仍不等于可安全执行恶意本机程序。对子进程组 TERM 后 1 秒 KILL，wait 回收，EOF/非零退出/缺协议文件均失败。管道不无限积攒；输出超预算也终止。
 

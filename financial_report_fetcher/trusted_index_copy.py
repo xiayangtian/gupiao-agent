@@ -1,6 +1,7 @@
 """Descriptor-bound copying into an explicitly supplied private candidate directory."""
 from contextlib import contextmanager
 import hashlib
+import math
 import os
 from pathlib import Path
 import stat
@@ -60,7 +61,7 @@ def copy_pdf(opened:OpenPdf,*,workspace:Path,binding:BuildBinding,limits:BuildLi
         raise CandidateValidationError('invalid_argument')
     if opened.basename != binding.basename: raise CandidateSourceChanged('source_changed')
     if deadline is None: deadline=time.monotonic()+limits.total_seconds
-    if type(deadline) not in (int,float): raise CandidateValidationError('invalid_deadline')
+    if type(deadline) not in (int,float) or not math.isfinite(deadline): raise CandidateValidationError('invalid_deadline')
     def check_deadline():
         if time.monotonic()>=deadline: raise CandidateResourceLimit('deadline')
     def timed_source_hash():
