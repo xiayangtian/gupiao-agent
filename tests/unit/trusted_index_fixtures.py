@@ -35,6 +35,15 @@ def v1_db(tmp_path):
 
 
 @pytest.fixture
+def authority(v1_db, tmp_path):
+    from financial_report_fetcher.trusted_index_schema import upgrade_v1_to_v2
+    from financial_report_fetcher.trusted_index_authority import IndexAuthority
+    upgrade_v1_to_v2(v1_db, backup_path=tmp_path/'backup.sqlite3')
+    with MetadataStore.open_existing(v1_db) as store:
+        yield IndexAuthority(store)
+
+
+@pytest.fixture
 def publish_request(v1_db):
     with MetadataStore.open_readonly(v1_db) as store:
         locator=store.get_locator('one.pdf')
