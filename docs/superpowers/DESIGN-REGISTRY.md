@@ -20,7 +20,7 @@
 | 核心可靠性 A：财报精确匹配与来源状态 | 已实现 | — | [主记录](#core-reliability-a) |
 | 核心可靠性 B1：会话保护 | 已实现 | — | [主记录](#core-reliability-b1) |
 | 可信报告元数据 D1 登记内核 | 已实现 | — | [主记录](#trusted-metadata-d1) |
-| 可信报告元数据 D2 受控本机确认 | 实施中 | — | [主记录](#trusted-metadata-d2) |
+| 可信报告元数据 D2 受控本机确认 | 已实现 | — | [主记录](#trusted-metadata-d2) |
 | 可信报告元数据自动来源 | 待实现 | 先补计划 | [主记录](#trusted-metadata-source) |
 | 可信报告元数据 D3 版本索引与发布 | 待实现 | 先补计划 | [主记录](#trusted-metadata-d3) |
 | 可信报告元数据 D4 选择与运行贯通 | 待实现 | 先补计划 | [主记录](#trusted-metadata-d4) |
