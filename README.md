@@ -152,7 +152,7 @@ D2 提供独立的 `python -m financial_report_fetcher.trusted_metadata_cli`，�
 
 `confirm` 必须明确指定 `--basename`、`--company-ref cn-stock:六位代码`、`--report-type`、`--period-start`、`--period-end`、`--period-kind`、`--expected-hash`、`--expected-revision`、`--expected-locator-version`、唯一的 `--operation-id` 和 `--reason`；已有资产还需 `--asset-id`，可选 `--disclosure-date`。报告类型与期间类型允许组合为 `annual/annual`、`semi_annual/semi_annual`、`quarterly/single_quarter`、`quarterly/year_to_date`、`custom/custom`。核对终端展示后，按提示输入完整 `CONFIRM sha256:…` 才会写入。
 
-`revoke` 需 `--asset-id`、`--expected-hash`、`--expected-revision`、唯一 `--operation-id` 和 `--reason`，按提示输入 `REVOKE <asset_id> <revision>` 确认；不会删除 PDF 或索引。原因会持久化至审计记录，请勿填写密钥等敏感信息。取消或确认前预检失败不创建登记库；确认后若发生故障可能留下待确认资产，应检查后使用完全相同的操作参数恢复，不要换 operation ID 认领。声明只反映用户确认，不证明报告内容真实；真实 PDF 的读取和登记需另行取得用户明确授权，本功能不摄取、不索引、不连接研究路由。
+`revoke` 需 `--asset-id`、`--expected-hash`、`--expected-revision`、唯一 `--operation-id` 和 `--reason`，按提示输入 `REVOKE <asset_id> <revision>` 确认；不会删除 PDF 或索引。原因会持久化至审计记录，请勿填写密钥等敏感信息。取消或确认前预检失败不创建登记库；确认后若发生故障可能留下待确认资产，应检查后使用完全相同的操作参数恢复，不要换 operation ID 认领。声明只反映用户确认，不证明报告内容真实；真实 PDF 的读取和登记需另行取得用户明确授权，本功能不摄取、不索引、不连接研究路由。D3a 已提供内部版本登记内核，但没有生产迁移命令或可信 PDF 索引功能；D3b/c 和在线接入仍未完成。
 
 ### 3.5 股票行情（腾讯免费 API）
 
