@@ -77,6 +77,13 @@ def test_hardlinked_source_is_rejected(v1_db,tmp_path):
     assert not (tmp_path/'backup.sqlite3').exists()
 
 
+def test_unknown_schema_does_not_create_backup(v1_db,tmp_path):
+    with sqlite3.connect(v1_db) as c: c.execute('PRAGMA user_version=99')
+    backup=tmp_path/'unexpected.sqlite3'
+    with pytest.raises(Exception): upgrade_v1_to_v2(v1_db,backup_path=backup)
+    assert not backup.exists()
+
+
 def test_v2_rejected_operation_requires_non_null_error(v1_db,tmp_path):
     backup=tmp_path/'backup.sqlite3'; upgrade_v1_to_v2(v1_db,backup_path=backup)
     with sqlite3.connect(v1_db) as c:
