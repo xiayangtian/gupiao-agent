@@ -77,6 +77,14 @@ def test_success_operation_without_publication_is_corruption(authority,publish_r
     with pytest.raises(IndexStorageError): authority.read_operation('corrupt')
 
 
+def test_revoke_before_publish_is_durable_rejection(authority,publish_request):
+    authority.store.revoke(asset_id=publish_request.asset_id,expected_hash=publish_request.pdf_hash,
+        expected_revision=1,operation_id='revoke_first',actor=publish_request.actor,reason='synthetic')
+    with pytest.raises(NotConfirmed): authority.record_publication(publish_request,operation_id='late')
+    assert authority.read_operation('late').error_code=='NotConfirmed'
+    assert authority.latest_publication(publish_request.asset_id) is None
+
+
 def test_success_history_not_current_after_revoke(authority,publish_request):
     pub=authority.record_publication(publish_request,operation_id='op1')
     authority.store.revoke(asset_id=publish_request.asset_id,expected_hash=publish_request.pdf_hash,
