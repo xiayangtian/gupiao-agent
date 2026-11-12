@@ -75,7 +75,7 @@ class PublishOperation:
     error_code: str | None
 ```
 
-校验规则：asset/generation/parent 为 32 位小写 hex；PDF/source digest 为 `sha256:` 加 64 位小写 hex 且两者相等；descriptor digest 同格式。revision/locator_version/chunk_count 均正整数且不超过 2^31−1；embedding_dimension 为 1–65536。parser/chunker/embedding identity 为非空 UTF-8 字符串、最多 4096 字符、拒绝控制字符；是完整版本身份或规范配置摘要，不允许仅显示名。actor/reason/basename 沿用 D1 校验，basename 额外拒绝控制字符。generation 不得等于 parent。
+校验规则：asset/generation/parent 为 32 位小写 hex；PDF/source digest 为 `sha256:` 加 64 位小写 hex 且两者相等；descriptor digest 同格式。revision/locator_version/chunk_count 均正整数且不超过 2^31−1；embedding_dimension 为 1–65536。parser/chunker/embedding identity 为非空 UTF-8 字符串、最多 4096 字符、拒绝控制字符；是完整版本身份或规范配置摘要，不允许仅显示名；D3a 仅做 `非空前缀:非空版本或摘要` 的格式下限检查，不能证明其内容真实完整，D3b/c 须核验实际 parser、权重和配置。actor/reason/basename 沿用 D1 校验，basename 额外拒绝控制字符。generation 不得等于 parent。
 
 规范 JSON：`schema_version=1` 包裹所有请求字段，ASCII 转义、排序键、紧凑分隔、allow_nan=False，拒绝重复 JSON key/额外字段/未知版本。操作 ID 为 `[A-Za-z0-9_-]{1,128}`；不与 D2 自动添加后缀混用。格式非法请求在事务前拒绝，零审计；合法请求的业务拒绝必须持久化操作和审计。
 

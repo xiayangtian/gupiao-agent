@@ -37,7 +37,7 @@ def test_canonical_roundtrip_and_all_fields_bound(publish_request):
     ('metadata_revision',True),('metadata_revision',0),('metadata_revision',2**31),
     ('locator_version',0),('chunk_count',0),('embedding_dimension',65537),
     ('basename','bad\x1b.pdf'),('parser_identity','x\n'),('chunker_identity',''),
-    ('embedding_identity','x'*4097),('pdf_hash','sha256:'+'f'*64),
+    ('embedding_identity','x'*4097),('embedding_identity','display-name-only'),('pdf_hash','sha256:'+'f'*64),
     ('asset_id','A'*32),('expected_parent_generation','c'*32)])
 def test_invalid_request_is_rejected(publish_request,field,value):
     with pytest.raises(IndexValidationError): replace(publish_request,**{field:value})

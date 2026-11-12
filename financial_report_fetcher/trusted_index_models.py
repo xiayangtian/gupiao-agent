@@ -20,7 +20,8 @@ class OperationIdReuse(IndexValidationError): pass
 
 
 def _text(value):
-    if type(value) is not str or not value or len(value) > 4096 or any(unicodedata.category(c) == 'Cc' for c in value):
+    if (type(value) is not str or ':' not in value or not all(part.strip() for part in value.split(':', 1)) or
+            len(value) > 4096 or any(unicodedata.category(c) == 'Cc' for c in value)):
         raise IndexValidationError('invalid identity')
     try:
         value.encode('utf-8', errors='strict')
