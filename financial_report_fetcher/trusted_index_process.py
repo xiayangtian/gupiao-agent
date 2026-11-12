@@ -1,5 +1,6 @@
 """Offline sandbox worker launcher with bounded lifetime and diagnostics."""
 from dataclasses import asdict
+from functools import wraps
 import json
 import math
 import os
@@ -48,6 +49,15 @@ def _terminate(proc):
         proc.wait(timeout=2)
 
 
+def _safe_io(fn):
+    @wraps(fn)
+    def guarded(*args,**kwargs):
+        try: return fn(*args,**kwargs)
+        except OSError as exc: raise CandidateWorkerError('worker_io') from exc
+    return guarded
+
+
+@_safe_io
 def run_worker(*,kind:str,workspace:Path,limits:BuildLimits,model_path:Path|None=None,deadline:float|None=None)->None:
     if kind not in ('parse','embed') or type(limits) is not BuildLimits or not isinstance(workspace,Path):
         raise CandidateValidationError('invalid_worker')

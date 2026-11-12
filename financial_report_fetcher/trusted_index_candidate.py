@@ -2,6 +2,7 @@
 from dataclasses import asdict
 import hashlib
 from importlib.metadata import version, PackageNotFoundError
+from functools import wraps
 import json
 import math
 import os
@@ -17,6 +18,14 @@ from .trusted_index_document_embed import embedding_identity
 from . import trusted_index_process
 from .trusted_metadata_files import OpenPdf, _check
 from .trusted_metadata_models import FileChanged
+
+
+def _safe_io(fn):
+    @wraps(fn)
+    def guarded(*args,**kwargs):
+        try: return fn(*args,**kwargs)
+        except OSError as exc: raise CandidateUnavailable('io_failure') from exc
+    return guarded
 
 
 def _deadline(deadline):
@@ -151,9 +160,11 @@ def _calculate(workspace,binding,limits,deadline,*,has_manifest):
         if set(vec)!={'chunk_id','vector'} or vec['chunk_id']!=chunk['chunk_id'] or type(vec['vector']) is not list or len(vec['vector'])!=1024:
             raise CandidateValidationError('vector_invalid')
         numbers=vec['vector']
-        if any(type(x) not in (int,float) or not math.isfinite(x) for x in numbers):
-            raise CandidateValidationError('vector_invalid')
-        norm=math.sqrt(sum(x*x for x in numbers))
+        try:
+            if any(type(x) not in (int,float) or not math.isfinite(x) for x in numbers):
+                raise CandidateValidationError('vector_invalid')
+            norm=math.sqrt(sum(x*x for x in numbers))
+        except (OverflowError,ValueError) as exc: raise CandidateValidationError('vector_invalid') from exc
         if not math.isfinite(norm) or abs(norm-1)>1e-5: raise CandidateValidationError('vector_invalid')
         pair=canonical_bytes({'chunk':chunk,'vector':vec})
         record_hash.update(len(pair).to_bytes(8,'big')); record_hash.update(pair)
@@ -173,6 +184,7 @@ def _calculate(workspace,binding,limits,deadline,*,has_manifest):
     return manifest
 
 
+@_safe_io
 def verify_candidate(workspace:Path,*,binding:BuildBinding,limits:BuildLimits,deadline:float|None=None)->CandidateResult:
     if not isinstance(workspace,Path) or type(binding) is not BuildBinding or type(limits) is not BuildLimits:
         raise CandidateValidationError('invalid_argument')
@@ -216,8 +228,10 @@ def _source_still_matches(opened,binding,limits,deadline):
     except (OSError,FileChanged) as exc: raise CandidateUnavailable('source_changed') from exc
 
 
+@_safe_io
 def build_candidate(opened:OpenPdf,*,binding:BuildBinding,workspace:Path,model_path:Path,limits:BuildLimits)->CandidateResult:
-    if type(opened) is not OpenPdf or type(binding) is not BuildBinding or type(limits) is not BuildLimits:
+    if (type(opened) is not OpenPdf or type(binding) is not BuildBinding or type(limits) is not BuildLimits or
+        not isinstance(workspace,Path) or not isinstance(model_path,Path)):
         raise CandidateValidationError('invalid_argument')
     deadline=time.monotonic()+limits.total_seconds
     copy_pdf(opened,workspace=workspace,binding=binding,limits=limits,deadline=deadline)

@@ -42,6 +42,18 @@ def test_slow_worker_is_terminated(tmp_path,monkeypatch):
     assert time.monotonic()-before<3 and not (work/'manifest.json').exists()
 
 
+def test_timeout_terminates_worker_descendants(tmp_path,monkeypatch):
+    import time
+    import financial_report_fetcher.trusted_index_process as process
+    work=tmp_path/'work'; work.mkdir(mode=0o700)
+    code="import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']); print(p.pid,flush=True); time.sleep(30)"
+    monkeypatch.setattr(process,'_worker_command',lambda *a:[sys.executable,'-c',code])
+    with pytest.raises(CandidateResourceLimit): run_worker(kind='parse',workspace=work,limits=BuildLimits(),deadline=time.monotonic()+1)
+    child=int((work/'parse-stdout.log').read_text().strip())
+    result=subprocess.run(['/bin/ps','-o','stat=','-p',str(child)],capture_output=True,timeout=3)
+    assert result.returncode!=0 or result.stdout.strip().startswith(b'Z')
+
+
 def test_output_is_strictly_bounded(tmp_path,monkeypatch):
     import financial_report_fetcher.trusted_index_process as process
     work=tmp_path/'work'; work.mkdir(mode=0o700)
@@ -56,7 +68,9 @@ def test_worker_os_sandbox_really_denies_loopback(tmp_path,monkeypatch):
     port=server.getsockname()[1]
     code='import socket,sys; s=socket.socket(); s.settimeout(2); s.connect(("127.0.0.1",int(sys.argv[1])))'
     try:
-        control=subprocess.run([sys.executable,'-c',code,str(port)],capture_output=True,timeout=5)
+        # This control is the sole deliberate exception to the pytest-level socket guard.
+        control=subprocess.run([sys.executable,'-c',code,str(port)],capture_output=True,timeout=5,
+                               env={'PATH':'/usr/bin:/bin','HOME':str(tmp_path),'PYTHONNOUSERSITE':'1'})
         assert control.returncode==0
         work=tmp_path/'work'; work.mkdir(mode=0o700)
         monkeypatch.setattr(process,'_worker_command',lambda *a:[sys.executable,'-c',code,str(port)])
