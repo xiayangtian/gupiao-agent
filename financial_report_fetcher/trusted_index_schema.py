@@ -16,7 +16,7 @@ V2_STATEMENTS = (
   outcome TEXT NOT NULL CHECK(outcome IN ('success','rejected')),
   error_code TEXT,
   CHECK((outcome='success' AND error_code IS NULL)
-     OR (outcome='rejected' AND error_code IN
+     OR (outcome='rejected' AND error_code IS NOT NULL AND error_code IN
        ('NotConfirmed','RevisionMismatch','HashMismatch','LocatorMismatch',
         'ParentMismatch','GenerationExists')))
 )""",

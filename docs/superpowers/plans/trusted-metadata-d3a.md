@@ -128,7 +128,7 @@ CREATE TABLE d3_operations (
   outcome TEXT NOT NULL CHECK(outcome IN ('success','rejected')),
   error_code TEXT,
   CHECK((outcome='success' AND error_code IS NULL)
-     OR (outcome='rejected' AND error_code IN
+     OR (outcome='rejected' AND error_code IS NOT NULL AND error_code IN
        ('NotConfirmed','RevisionMismatch','HashMismatch','LocatorMismatch',
         'ParentMismatch','GenerationExists')))
 );
@@ -160,7 +160,7 @@ CREATE TABLE d3_audit (
 );
 ```
 
-对三个新表均创建 BEFORE UPDATE/DELETE 触发器拒绝修改；不触碰 D1 locators 的既有可变语义。读取成功操作必须验证恰有一条关联 publication、两份 request 一致且结构字段全部对应；拒绝操作不得有关联 publication，破坏时 StorageError。所有 D3 属性都在 request_json 中保留；schema 中重复身份列用于 FK/索引且必须与规范请求严格核对。
+SQLite 的 CHECK 对 NULL 结果视为通过，故拒绝分支必须显式 `error_code IS NOT NULL`；该实施期修正避免原 SQL 未约束 NULL 的缺陷。对三个新表均创建 BEFORE UPDATE/DELETE 触发器拒绝修改；不触碰 D1 locators 的既有可变语义。读取成功操作必须验证恰有一条关联 publication、两份 request 一致且结构字段全部对应；拒绝操作不得有关联 publication，破坏时 StorageError。所有 D3 属性都在 request_json 中保留；schema 中重复身份列用于 FK/索引且必须与规范请求严格核对。
 
 - [ ] **2.1 写红测**：v1 普通读写不升级；显式升级后 D1/D2 兼容；额外表、缺 trigger、定义替换、外键损坏拒绝；v2 普通打开不调用迁移；重复升级拒绝且不覆盖 backup。
 

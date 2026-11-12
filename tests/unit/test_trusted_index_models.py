@@ -43,6 +43,11 @@ def test_invalid_request_is_rejected(publish_request,field,value):
     with pytest.raises(IndexValidationError): replace(publish_request,**{field:value})
 
 
+def test_string_subclasses_rejected(publish_request):
+    class String(str): pass
+    with pytest.raises(IndexValidationError): replace(publish_request,asset_id=String('a'*32))
+
+
 def test_decoder_rejects_noncanonical_and_duplicate_fields(publish_request):
     original=encode_request(publish_request)
     for invalid in ('{"schema_version":1,"schema_version":1}',original+' ',

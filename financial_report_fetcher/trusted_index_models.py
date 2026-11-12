@@ -53,6 +53,12 @@ class PublishRequest:
     reason: str
 
     def __post_init__(self):
+        text_fields=(self.asset_id,self.basename,self.pdf_hash,self.generation,self.descriptor_digest,
+                     self.source_blob_digest,self.parser_identity,self.chunker_identity,
+                     self.embedding_identity,self.actor,self.reason)
+        if any(type(value) is not str for value in text_fields) or (
+                self.expected_parent_generation is not None and type(self.expected_parent_generation) is not str):
+            raise IndexValidationError('invalid request')
         try:
             _match(self.asset_id, r'[0-9a-f]{32}')
             _match(self.generation, r'[0-9a-f]{32}')
