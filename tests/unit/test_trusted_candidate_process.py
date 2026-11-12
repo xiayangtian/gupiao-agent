@@ -11,7 +11,7 @@ from financial_report_fetcher.trusted_index_candidate_models import BuildLimits,
 from financial_report_fetcher.trusted_index_process import run_worker
 
 
-def make_pdf(path,texts):
+def make_pdf(path,texts,labels=False):
     writer=PdfWriter()
     font=DictionaryObject({NameObject('/Type'):NameObject('/Font'),NameObject('/Subtype'):NameObject('/Type1'),NameObject('/BaseFont'):NameObject('/Helvetica')})
     for text in texts:
@@ -19,13 +19,14 @@ def make_pdf(path,texts):
         page[NameObject('/Resources')]=DictionaryObject({NameObject('/Font'):DictionaryObject({NameObject('/F1'):writer._add_object(font)})})
         stream=DecodedStreamObject(); stream.set_data(('BT /F1 12 Tf 20 100 Td ('+text+') Tj ET').encode('ascii'))
         page[NameObject('/Contents')]=writer._add_object(stream)
+    if labels: writer.set_page_label(0,len(texts)-1,prefix='PRINTED-PAGE-',start=99)
     with path.open('wb') as out: writer.write(out)
     path.chmod(0o600)
 
 
 def test_physical_pages_extracted_in_real_worker(tmp_path):
     work=tmp_path/'work'; work.mkdir(mode=0o700)
-    make_pdf(work/'source.pdf',['PAGE ONE synthetic report '*4,'PAGE TWO synthetic report '*4])
+    make_pdf(work/'source.pdf',['PAGE ONE synthetic report '*4,'PAGE TWO synthetic report '*4],labels=True)
     run_worker(kind='parse',workspace=work,limits=BuildLimits())
     pages=[json.loads(line) for line in (work/'pages.jsonl').read_text().splitlines()]
     assert [p['physical_page'] for p in pages]==[1,2]

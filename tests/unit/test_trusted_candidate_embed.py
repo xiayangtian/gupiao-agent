@@ -71,6 +71,14 @@ def test_overflow_is_rejected_before_encoding(env,monkeypatch):
     assert not embedder.calls and not (work/'vectors.jsonl').exists()
 
 
+@pytest.mark.parametrize('vectors',[[[0.0]*1024],[[1.0]*3,[1.0]*3],[],[[1.0]*1024,[1.0]*1024]])
+def test_invalid_vector_shape_count_and_normalization_rejected(env,monkeypatch,vectors):
+    work,model,rows,embedder=env
+    monkeypatch.setattr(embedder,'embed_documents',lambda self,texts:vectors)
+    with pytest.raises(CandidateValidationError): embed_candidate(work,model,BuildLimits())
+    assert not (work/'vectors.jsonl').exists()
+
+
 def test_nonfinite_vector_rejected(env,monkeypatch):
     work,model,rows,embedder=env
     monkeypatch.setattr(embedder,'embed_documents',lambda self,texts:[[math.nan]*1024 for _ in texts])
