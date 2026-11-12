@@ -43,10 +43,11 @@ def _terminate(proc):
     try: os.killpg(proc.pid,signal.SIGTERM)
     except ProcessLookupError: pass
     try: proc.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        try: os.killpg(proc.pid,signal.SIGKILL)
-        except ProcessLookupError: pass
-        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired: pass
+    # The leader may exit before descendants; kill the group regardless.
+    try: os.killpg(proc.pid,signal.SIGKILL)
+    except ProcessLookupError: pass
+    if proc.poll() is None: proc.wait(timeout=2)
 
 
 def _safe_io(fn):

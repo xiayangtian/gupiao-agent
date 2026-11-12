@@ -61,3 +61,20 @@ e.embed_candidate(p.parent,Path(cfg['model_path']),BuildLimits(**cfg['limits']),
     with pytest.raises(CandidateUnavailable): verify_candidate(work,binding=binding,limits=BuildLimits())
     (work/'unknown').unlink()
     assert verify_candidate(work,binding=binding,limits=BuildLimits())==result
+
+    # Replacing the original after copying must be noticed before manifest creation.
+    work2=tmp_path/'work2'; work2.mkdir(mode=0o700)
+    real_run=process.run_worker
+    def replace_after_parse(**kwargs):
+        real_run(**kwargs)
+        if kwargs['kind']=='parse':
+            replacement=reports/'replacement.pdf'; replacement.write_bytes(b'synthetic replacement')
+            os.replace(replacement,pdf)
+    monkeypatch.setattr(process,'run_worker',replace_after_parse)
+    fd=os.open(reports,os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        with open_pdf(fd,'one.pdf') as opened:
+            with pytest.raises(CandidateUnavailable):
+                build_candidate(opened,binding=binding,workspace=work2,model_path=model,limits=BuildLimits())
+    finally: os.close(fd)
+    assert not (work2/'manifest.json').exists()
