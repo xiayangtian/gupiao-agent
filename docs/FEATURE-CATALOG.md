@@ -18,6 +18,7 @@
 | [可信报告元数据 D1 登记内核](#trusted-metadata-d1-kernel) | 独立内核，不接入在线问答 | `financial_report_fetcher/trusted_metadata.py`、`financial_report_fetcher/trusted_metadata_models.py` | `tests/unit/test_trusted_metadata_{faults,locators,models,schema,transactions}.py` | `16cdeff`：建立可信登记与审计内核，合成 SQLite 聚焦验证 102 passed；不改变现有在线路径 |
 | [可信报告元数据 D2 本机确认](#trusted-metadata-d2-local) | 固定部署、单文件终端确认、检查和撤销；不接检索 | `financial_report_fetcher/trusted_metadata_cli.py`、`trusted_metadata_deployment.py`、`trusted_metadata_files.py`、`trusted_metadata_preflight.py` | `tests/unit/test_trusted_metadata_*.py` | `00eaa61`：安全单文件声明及绑定完整意图的崩溃恢复；独立归档禁网合成测试 178 passed |
 | [可信索引 D3a 发布权威](#trusted-index-d3a) | 内部 SQLite 登记内核；不构建或暴露索引 | `financial_report_fetcher/trusted_index_models.py`、`trusted_index_schema.py`、`trusted_index_authority.py` | `tests/unit/test_trusted_index_*.py`、`test_trusted_metadata_*.py` | `2db1332`：显式 v2 升级及发布事务；独立归档禁网合成测试 224 passed |
+| [可信索引 D3b 页级候选](#trusted-index-d3b) | 内部候选构建，不发布、不接检索 | `financial_report_fetcher/trusted_index_candidate.py`、`trusted_index_process.py`、`trusted_index_document_embed.py` | `tests/unit/test_trusted_candidate_*.py` | `adf8869`：固定字节、物理页切片和禁网 worker；合入后独立归档聚焦测试 268 passed，真实模型未验收 |
 | [财报发现、下载与预览](#report-download) | 查询公司、下载本地 PDF、在浏览器预览 | `datasource.py`、`downloader.py`、`webapp/server.py` | `test_downloader.py`、`test_download_flow.py` | 见设计台账登记证据 |
 | [证据化财报分析](#evidence-analysis) | 对单份财报生成可回溯分析、事实和证据 | `analysis_pipeline.py`、`evidence/`、`facts.py` | `test_analysis_pipeline.py`、`test_evidence_*.py` | 见设计台账登记证据 |
 | [分析阅读、历史与可视化](#analysis-reading) | 渐进式主题阅读、历史报告、财务结构图表 | `analysis_workflow.js`、`analysis_visualizations.js`、`history.py` | `test_progressive_analysis_ui.py`、`test_visualizations.py` | `17e4dab`、`1107509` |
@@ -51,11 +52,20 @@
 <a id="trusted-index-d3a"></a>
 ## 可信索引 D3a 发布权威
 
-**边界**：`2db1332` 仅提供数据库内核，不提供生产迁移命令、不读取或迁移真实登记库、不构建或查询 PDF 索引，不接 Web 或研究图；D3b/c 和 D4 仍未实现。
+**边界**：`2db1332` 仅提供数据库内核，不提供生产迁移命令、不读取或迁移真实登记库、不构建或查询 PDF 索引，不接 Web 或研究图；D3b 候选内核已合入，D3c 和 D4 仍未实现。
 
 **不变量**：显式升级前一致备份并核对，v2 与 D2 只读严格校验；D1 v1 写构造器保留用户选择的历史兼容语义。发布记录在元数据同一事务重检声明/hash/locator 和 parent CAS；历史结果不代表当前许可。数据库记录本身不证明文件封存、页码或模型权重可信，组件身份格式检查不替代 D3b/c 实物核验。
 
 **验证**：`tests/unit/test_trusted_index_*.py` 与 `test_trusted_metadata_*.py`；合入后独立归档、合成 SQLite 和禁网 sandbox 224 passed，包括 D2 兼容、SIGKILL、竞争及损坏保护。
+
+<a id="trusted-index-d3b"></a>
+## 可信索引 D3b 页级候选
+
+**边界**：`adf8869` 是仅供内部使用的候选构建内核，没有生产命令、发布入口、查询路径或研究路由；D3c 的封存及 D4 授权仍未实现。未使用真实 PDF 或模型权重，不能声称模型质量或吞吐已验证。
+
+**不变量**：同一来源 fd 复制和重检；仅从私有副本按实际 PDF 页顺序抽取，每个 chunk 是单页精确切片；保存空白与低质量页覆盖状态。解析和 embedding worker 在 macOS 自启 OS 禁网 sandbox，进程组有时限与 RSS 采样，输出受限；不支持禁网时拒绝。候选 manifest 不等于发布权威；重新校验是内部一致性检查，不提供签名或抵御同 uid 对整个候选与 manifest 的协同篡改，D3c 必须封存并复核外部绑定。
+
+**验证**：源码归档内合成 PDF 和假模型聚焦 268 passed、compileall 通过；worker 实际 loopback 禁网对照通过。测试主进程无 OS sandbox，仅用隔离 HOME/TMPDIR 与网络 API 阻断。合入后扩展台账测试 275 passed、3 failed，3 项在合入前基线复现。
 
 <a id="report-download"></a>
 ## 财报发现、下载与预览
