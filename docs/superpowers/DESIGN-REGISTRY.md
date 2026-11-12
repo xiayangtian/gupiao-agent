@@ -23,7 +23,7 @@
 | 可信报告元数据 D2 受控本机确认 | 已实现 | — | [主记录](#trusted-metadata-d2) |
 | 可信报告元数据自动来源 | 待实现 | 先补计划 | [主记录](#trusted-metadata-source) |
 | 可信报告元数据 D3 版本索引与发布（总体） | 待实现 | 先补计划 | [主记录](#trusted-metadata-d3) |
-| 可信报告元数据 D3a schema 与发布权威 | 待实现 | 可直接执行 | [主记录](#trusted-metadata-d3a) |
+| 可信报告元数据 D3a schema 与发布权威 | 实施中 | — | [主记录](#trusted-metadata-d3a) |
 | 可信报告元数据 D3b 页级候选构建 | 待实现 | 先补计划 | [主记录](#trusted-metadata-d3b) |
 | 可信报告元数据 D3c 封存发布与恢复集成 | 待实现 | 先补计划 | [主记录](#trusted-metadata-d3c) |
 | 可信报告元数据 D4 选择与运行贯通 | 待实现 | 先补计划 | [主记录](#trusted-metadata-d4) |
@@ -129,7 +129,7 @@
 | <a id="trusted-metadata-d2"></a>可信报告元数据 D2 受控本机确认 | [D2 设计](specs/trusted-metadata-d2.md)、[总体设计](specs/trusted-report-metadata-design.md) | [独立 D2 计划](plans/2026-11-11-trusted-metadata-d2.md) | 已实现 | — | TASK-20261111-003；本地 main 快进合入 `00eaa61`。用户另行确认创建操作绑定完整确认意图摘要；真实 PTY、SIGKILL、pending 精确重放及竞争仅使用合成数据。合入代码 git archive 禁网运行 `python -m pytest -p no:cacheprovider --confcutdir=tests/unit tests/unit/test_trusted_metadata_*.py -q`：178 passed；compileall 通过。未读取或登记真实 PDF，未接索引、Web 或研究路由。 | 2026-11-11 |
 | <a id="trusted-metadata-source"></a>可信报告元数据自动来源 | [设计](specs/trusted-report-metadata-design.md) | 未创建 | 待实现 | 先补计划 | 来源字段及字节关联待独立计划；未实施 | 2026-11-09 |
 | <a id="trusted-metadata-d3"></a>可信报告元数据 D3 版本索引与发布（总体） | [独立设计](specs/trusted-metadata-d3.md)、[总体设计](specs/trusted-report-metadata-design.md) | 分阶段计划见 D3a/b/c | 待实现 | 先补计划 | TASK-20261112-001；用户确认独立设计 c9bc5b5 后要求继续编写计划。D3a/b/c 未实施，D3 与 D4 均未上线；不授权真实文件读取或库升级。 | 2026-11-12 |
-| <a id="trusted-metadata-d3a"></a>可信报告元数据 D3a schema 与发布权威 | [设计](specs/trusted-metadata-d3.md) | [D3a 计划](plans/trusted-metadata-d3a.md) | 待实现 | 可直接执行 | 显式 v2 升级、D2 兼容、同库发布登记与精确重放；仅数据库内核，无索引构建或真实迁移。计划未获批准，不实施。 | 2026-11-12 |
+| <a id="trusted-metadata-d3a"></a>可信报告元数据 D3a schema 与发布权威 | [设计](specs/trusted-metadata-d3.md) | [D3a 计划](plans/trusted-metadata-d3a.md) | 实施中 | — | TASK-20261112-002；用户已确认计划，实施分支 `feat/trusted-metadata-d3a`；仅数据库内核与合成验证，无索引构建或真实迁移。 | 2026-11-12 |
 | <a id="trusted-metadata-d3b"></a>可信报告元数据 D3b 页级候选构建 | [设计](specs/trusted-metadata-d3.md) | 未创建（独立阶段） | 待实现 | 先补计划 | 固定字节、单物理页 chunk、有界解析与本地 embedding；待独立计划确认，未实施。 | 2026-11-12 |
 | <a id="trusted-metadata-d3c"></a>可信报告元数据 D3c 封存发布与恢复集成 | [设计](specs/trusted-metadata-d3.md) | 未创建（独立阶段） | 待实现 | 先补计划 | 依赖 D3a/b；私有根、owner、封存/fsync、权威提交及绑定读取；待独立计划确认，未实施。 | 2026-11-12 |
 | <a id="trusted-metadata-d4"></a>可信报告元数据 D4 选择与运行贯通 | [设计](specs/trusted-report-metadata-design.md) | 未创建 | 待实现 | 先补计划 | 未实施 | 2026-11-09 |
