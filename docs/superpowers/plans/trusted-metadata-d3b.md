@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 不读取真实 PDF、模型权重、配置、索引或登记库；实施与验收仅临时合成 PDF/模型替身、OS 禁网。真实模型质量与吞吐不在本次验收中证明。
+- 不读取真实 PDF、模型权重、配置、索引或登记库；实施与验收仅临时合成 PDF/模型替身。用户确认方案 1：pytest 主进程不套外层 sandbox；worker 仍由 OS sandbox 强制禁网并实际负向验证。pytest 主进程自身没有 OS 网络隔离，必须使用合成替身、阻断相关网络 API 并如实披露，不能声称整体进程 OS 禁网。真实模型质量与吞吐不在本次验收中证明。
 - 不修改现有 RAG 的 active.json、collection、manifest、分块、Qwen 查询指令或服务配置；不接 CLI、HTTP、Web、研究图、D3a record_publication 或 D4 运行。
 - 候选包含 PDF 原文、页文本及向量，是私有数据；目录 0700、文件 0600，不写普通日志、测试失败消息或仓库，不上传外部。
 - 输入沿用 D2 单文件 no-follow fd 与 100 MiB 上限；不接受文件名推导出的 report_id 作为身份。不能将 DocumentExtractor 的业务路径重开当作稳定字节读取。
@@ -247,9 +247,9 @@ def test_candidate_only_is_not_publication(native_pdf_opened, candidate_env):
 
 ## Task 6：独立验收、文档与合入
 
-- [ ] **6.1 导入/边界测试**：导入新模块不读文件、不启动 child、不加载 torch/SentenceTransformer；import hook 禁止 server 和旧 store/ingest。禁网完整路径、源变化以及 worker 遗留进程检查。不得以“没有连接生产”替代边界断言。
-- [ ] **6.2 聚焦回归**：全部 trusted_metadata、trusted_index、trusted_candidate tests，以及现有 `test_qwen_embedding.py`、`test_rag_model_assets.py`；先核验这些确切测试文件存在，不存在时明确调整到对应既有入口，不静默 deselect。
-- [ ] **6.3 实现提交后 git archive 独立验收**：临时 HOME/TMPDIR、禁网、无缓存 pytest、compileall 输出在临时 pycache。报告真实 passed/failed/skip，不把 mock 验证称为真实 Qwen 性能/召回或精确财务事实验收。
+- [ ] **6.1 导入/边界测试**：导入新模块不读文件、不启动 child、不加载 torch/SentenceTransformer；import hook 禁止 server 和旧 store/ingest。worker OS 禁网的完整路径、源变化以及 worker 遗留进程检查；测试主进程仅以替身与网络 API 阻断控制，不声称 OS 禁网。不得以“没有连接生产”替代边界断言。
+- [ ] **6.2 聚焦回归**：全部 trusted_metadata、trusted_index、trusted_candidate tests，以及现有 `test_qwen_embedding.py`、`test_rag_model_assets.py`；测试主进程不套外层 sandbox，使用 env -i、隔离 HOME/TMPDIR、合成模型替身和 pytest 级别 socket 禁用（仅允许专门的 loopback 禁网负向测试）；先核验确切测试文件存在，不存在时明确调整到对应既有入口，不静默 deselect。
+- [ ] **6.3 实现提交后 git archive 独立验收**：临时 HOME/TMPDIR、pytest 主进程不套外层 sandbox（网络 API 按 6.2 阻断，非 OS 安全边界）、无缓存 pytest、compileall 输出在临时 pycache。worker 单独 OS sandbox 禁网，测试必须验证其真实生效。报告真实 passed/failed/skip，不把 mock 验证称为真实 Qwen 性能/召回或精确财务事实验收。
 - [ ] **6.4 交付**：适用验证通过后才合入本地 main，并合入后归档复测。更新 FEATURE-CATALOG、README 与设计台账，仅 D3b 标已实现，D3c/D4 仍未实现；记录没有生产入口或真实构建授权。检查并保留主工作区 data/reports 和其他用户脏文件，不 push。服务未安全确认可重启时保持原进程并说明。
 - [ ] **6.5 清理与台账**：清理已合入干净分支/worktree；有忽略数据则 detach 保留。更新全局阶段任务，不将 D3 总体升为完成。D3c 先补独立计划并确认，不沿用本阶段授权直接实施。
 
@@ -262,8 +262,7 @@ PY=/Users/xiayangtian/Desktop/code/gp-agent/.worktrees/main-chat-clarification-o
 D=$(mktemp -d "$HOME/.gp-d3b-test-XXXXXX")
 mkdir "$D/home" "$D/tmp"
 run_test() {
-  sandbox-exec -p '(version 1) (allow default) (deny network*)' \
-    env -i PATH=/usr/bin:/bin HOME="$D/home" TMPDIR="$D/tmp" \
+  env -i PATH=/usr/bin:/bin HOME="$D/home" TMPDIR="$D/tmp" \
     PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
     DD_TRACE_ENABLED=false OTEL_SDK_DISABLED=true \
@@ -272,7 +271,7 @@ run_test() {
 run_test tests/unit/test_trusted_candidate_*.py -q
 ```
 
-归档在提交后 `mkdir "$D/src"; git archive HEAD | tar -x -C "$D/src"`，cd 到 src 后运行同一函数，PYTHONPATH 必须是归档目录；不得引用未提交模块。嵌套 sandbox/worker 启动能力作为 Task 3 前置测试，不支持就停止报告，不能去掉禁网约束重跑。
+归档在提交后 `mkdir "$D/src"; git archive HEAD | tar -x -C "$D/src"`，cd 到 src 后运行同一函数，PYTHONPATH 必须是归档目录；不得引用未提交模块。用户确认不再运行嵌套 sandbox；Task 3 必须在无外层 sandbox 的测试进程启动真实 worker sandbox，并用受控本机 loopback 负向测试证明 worker 连接被 OS 拒绝，而同一目标在测试主进程可连接。若 worker sandbox 无法启动或禁网未证实，停止报告，不得回退无 sandbox。测试主进程没有 OS 级网络隔离，成果不得描述为整体禁网测试。
 
 ## 设计覆盖与未交付边界
 
@@ -283,7 +282,7 @@ run_test tests/unit/test_trusted_candidate_*.py -q
 | 解析 CPU/壁钟/输出/RSS、离线子进程 | Task 3 |
 | 本地固定模型、完整身份、无静默截断与重发 | Task 4 |
 | 向量/记录摘要、候选重读与零发布 | Task 5 |
-| 合成故障、禁网归档、兼容回归 | Task 6 |
+| 合成故障、worker OS 禁网、主进程网络 API 阻断、归档兼容回归 | Task 6 |
 | 生产目录 owner/不可变 generation、D3a fresh 提交、恢复/绑定查询 | 不属于 D3b，D3c 先补计划 |
 | 真实模型/真实报告构建与线上证据交付 | 不在本次授权内，D4 与真实数据动作另行确认 |
 
