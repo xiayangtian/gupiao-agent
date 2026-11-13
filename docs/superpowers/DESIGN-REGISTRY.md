@@ -50,7 +50,7 @@
 
 方案 | 设计文档 | 实施计划 | 实现状态 | 可执行性 | 实现证据 | 更新日期
 --- | --- | --- | --- | --- | --- | ---
-| <a id="stock-analysis-a"></a>股票分析判断能力 A：行情与归因追问闭环 | [设计](../stock-analysis-design.md) | [计划](plans/2026-11-12-stock-a.md) | 实施中 | — | TASK-20261112-005；首批代码 `db05760`，仅改善规则降级、分析提示和短追问窗口；历史证据承接及真实质量验收尚未完成，进度见 [记录](../stock-a-progress.md) | 2026-11-12 |
+| <a id="stock-analysis-a"></a>股票分析判断能力 A：行情与归因追问闭环 | [设计](../stock-analysis-design.md) | [计划](plans/2026-11-12-stock-a.md) | 实施中 | — | TASK-20261112-005；增量代码 `db05760`、`fd315e0` 改善判断、降级及短追问窗口；历史证据选择器 `5ad2996`、`94234e4` 仅内部组件，未接入实际问答；真实质量验收尚未完成，进度见 [记录](../stock-a-progress.md) | 2026-11-12 |
 | <a id="stock-analysis-b"></a>股票分析判断能力 B：基本面与财报分析 | [设计](../stock-analysis-design.md) | [计划](plans/2026-11-12-stock-b.md) | 待实现 | 可直接执行 | TASK-20261112-006；依赖 A 公共能力验收，未实施、未验证、未合入 | 2026-11-12 |
 | <a id="core-reliability-a"></a>核心可靠性 A：财报精确匹配与来源状态 | [设计](specs/2026-11-09-core-reliability.md) | [计划](plans/2026-11-09-report-exact-match.md) | 已实现 | — | TASK-20261109-004；代码 `f287771`、文档 `3d841f2` 已合入 main；合入后禁网聚焦 pytest 82 passed，compileall 通过；8000 健康 200（index_ready=false）。更宽 API 回归 25 项失败与基线一致 | 2026-11-09 |
 | <a id="core-reliability-b1"></a>核心可靠性 B1：会话保护 | [设计](specs/2026-11-09-core-reliability.md) | [计划](plans/2026-11-09-session-safety.md) | 已实现 | — | TASK-20261109-005；代码 `d957f77`、`b3ba687`，文档 `c7f773c` 已合入 main；合入后独立快照禁网 pytest 272 passed、26 项按名称排除（包括已复现的基线失败）；8000 健康 200（index_ready=false），未核验真实会话内容 | 2026-11-09 |
