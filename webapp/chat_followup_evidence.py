@@ -1,0 +1,139 @@
+"""Select historical market evidence without treating assistant prose as a source.
+
+This selector does not authorize source calls or publish an answer. Its caller must
+load the run from the same server-owned session and explicitly opt in to reuse.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime
+
+from webapp.chat_facts import detect_conflicts
+from webapp.chat_models import AnswerRun, EvidenceArtifact, Fact, Scope, ToolArtifact
+from webapp.chat_request_resolution import _restore_window
+from webapp.chat_time import MarketWindow
+from webapp.chat_verifier import _scoped_facts
+
+
+@dataclass(frozen=True)
+class InheritedEvidence:
+    origin_run_id: str
+    facts: tuple[Fact, ...]
+    artifacts: tuple[EvidenceArtifact, ...]
+    tool_artifacts: tuple[ToolArtifact, ...]
+    rejected_reasons: tuple[str, ...]
+
+
+def select_followup_evidence(
+    previous: AnswerRun, *, current_scope: Scope, requested_period: str | None,
+    window: MarketWindow | None, allowed_source_kinds: frozenset[str],
+    now: datetime, refresh_current: bool,
+) -> InheritedEvidence:
+    """Return only same-scope market facts with complete, verifiable source lineage."""
+    def reject(reason: str) -> InheritedEvidence:
+        return InheritedEvidence(previous.id, (), (), (), (reason,))
+
+    if (not isinstance(previous, AnswerRun) or not previous.id
+            or previous.status not in {"completed", "partial"} or previous.scope is None):
+        return reject("previous_run_unusable")
+    if (not isinstance(now, datetime) or not isinstance(window, MarketWindow)
+            or window.start_date is None or window.end_date is None or refresh_current):
+        return reject("window_requires_refresh")
+    if requested_period and requested_period not in {
+        window.start_date.isoformat(),
+        f"{window.start_date.isoformat()}至{window.end_date.isoformat()}",
+    }:
+        return reject("requested_period_mismatch")
+    if (not previous.scope.source_policy.market_data or not current_scope.source_policy.market_data
+            or not allowed_source_kinds.intersection({"market_indices", "market_kline", "market_quote"})):
+        return reject("market_not_authorized")
+    if (previous.scope.mode != current_scope.mode
+            or tuple(company.code for company in previous.scope.companies)
+            != tuple(company.code for company in current_scope.companies)):
+        return reject("subject_mismatch")
+    plan = previous.execution_plan or {}
+    if plan.get("source_mode") not in {"market_recap", "external_market"}:
+        return reject("not_market_run")
+    prior_window = _restore_window(plan.get("market_window"))
+    if (prior_window is None or prior_window.kind != window.kind
+            or prior_window.start_date != window.start_date
+            or prior_window.end_date != window.end_date
+            or prior_window.trading_days != window.trading_days):
+        return reject("window_mismatch")
+    candidates = tuple(fact for fact in previous.facts[:256] if fact.id
+                       and fact.source_category == "market"
+                       and fact.verification in {"reference", "verified"})
+    tools = tuple(tool for tool in previous.tool_artifacts[:64]
+                  if tool.source_id and tool.status in {"success", "partial"} and tool.as_of
+                  and tool.provider in {"tencent", "akshare", "baostock"}
+                  and tool.tool_name in {"kline", "a_share_index_kline", "quote"})
+    by_source = {tool.source_id: tool for tool in tools}
+    ambiguous_sources = {tool.source_id for tool in tools if sum(
+        other.source_id == tool.source_id for other in tools
+    ) != 1}
+    by_id = {fact.id: fact for fact in candidates}
+    if len(by_id) != len(candidates):
+        return reject("duplicate_fact_identity")
+
+    def raw_valid(fact: Fact) -> bool:
+        if fact.source_type != "tool" or fact.derived_from_ids or not fact.as_of:
+            return False
+        source_ids = {sid for sid in by_source if sid not in ambiguous_sources and all(
+            evidence.startswith(sid + ":") or evidence.startswith(sid + "#")
+            for evidence in fact.evidence_ids
+        )}
+        if len(source_ids) != 1:
+            return False
+        source = by_source[next(iter(source_ids))]
+        if fact.as_of != source.as_of:
+            return False
+        try:
+            fact_day = date.fromisoformat(fact.period)
+        except ValueError:
+            return False
+        if fact_day > window.end_date:
+            return False
+        if current_scope.mode == "whole_corpus":
+            return fact.entity_scope == "index" and fact.company_code in {
+                "sh000001", "sz399001", "sz399006", "sh000688",
+            } and fact.metric == "index_close" and fact.unit == "点"
+        return (fact.company_code == current_scope.companies[0].code
+                and fact.entity_scope in {"security", "company"} and fact.metric == "price")
+
+    valid_raw = {fact.id: fact for fact in candidates if raw_valid(fact)}
+    if detect_conflicts(tuple(valid_raw.values())):
+        return reject("conflicting_facts")
+    scoped = {fact.id: fact for fact in _scoped_facts(candidates, current_scope)}
+    selected: dict[str, Fact] = {}
+    for fact in valid_raw.values():
+        if window.start_date <= date.fromisoformat(fact.period) <= window.end_date:
+            selected[fact.id] = fact
+    for fact in candidates:
+        if not fact.derived_from_ids or fact.id not in scoped:
+            continue
+        try:
+            fact_day = date.fromisoformat(fact.period)
+        except ValueError:
+            continue
+        parents = [valid_raw.get(identifier) for identifier in fact.derived_from_ids]
+        if (not window.start_date <= fact_day <= window.end_date
+                or any(parent is None for parent in parents)):
+            continue
+        parent_sources = [frozenset(sid for sid in by_source if all(
+            evidence.startswith(sid + ":") or evidence.startswith(sid + "#")
+            for evidence in parent.evidence_ids
+        )) for parent in parents]
+        if not parent_sources or len(set(parent_sources)) != 1 or len(parent_sources[0]) != 1:
+            continue
+        # Parent baselines may precede a daily window only when both inputs
+        # belong to the same approved source and the derived lineage verifies.
+        for parent in parents:
+            selected[parent.id] = parent
+        selected[fact.id] = fact
+    used_ids = {sid for fact in selected.values() for sid in by_source if any(
+        evidence.startswith(sid + ":") or evidence.startswith(sid + "#")
+        for evidence in fact.evidence_ids
+    )}
+    selected_tools = tuple(tool for tool in tools if tool.source_id in used_ids)
+    return InheritedEvidence(previous.id, tuple(selected.values()), (), selected_tools,
+                             () if selected else ("no_eligible_facts",))
