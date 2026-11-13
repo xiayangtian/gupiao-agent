@@ -861,8 +861,14 @@ class RagQA:
                 for row in (source.payload if isinstance(source.payload, tuple) else ())
             )
             if not citable_web:
-                yield {"type": "done", "answer": "本轮没有可引用的新闻或公告事件证据，无法核验本次行情涨跌的原因，不能确认归因。价格序列不能单独证明原因。",
-                       "citations": [], "web_sources": [], "model": ""}
+                judgment = ""
+                if scope is not None and scope.mode == "whole_corpus":
+                    fallback = _market_indices_fallback(context) or ""
+                    if fallback.startswith("外部参考：所列指数"):
+                        judgment = fallback.split("。", 1)[0] + "。"
+                yield {"type": "done", "answer": judgment + "本轮没有可引用的新闻或公告事件证据，无法核验本次行情涨跌的原因，不能确认归因。价格序列不能单独证明原因。",
+                       "citations": [], "web_sources": [], "model": "",
+                       "market_claims": [], "market_draft_error": ""}
                 return
         market_mode = bool(market_analysis and not knowledge_mode and market_intent in _MARKET_ANSWER_INTENTS
                            and any(source.category == "market" for source in context.sources))

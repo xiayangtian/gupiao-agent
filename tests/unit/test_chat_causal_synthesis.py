@@ -65,6 +65,27 @@ def test_general_web_causal_no_event_evidence_never_calls_or_streams_model(sourc
     assert events[0]["web_sources"] == []
 
 
+def test_causal_missing_news_keeps_supported_index_judgment_without_model(recording_ai):
+    from webapp.chat_models import Fact, Scope
+
+    sources = []
+    for code, old, new in (("sh000001", 4000, 3960), ("sz399006", 2500, 2425),
+                           ("sh000688", 1000, 1010)):
+        facts = tuple(Fact("index_close", value, "点", day, "daily", "index", code,
+                           "tool", (f"{code}:{day}",), "reference", day,
+                           source_category="market")
+                      for day, value in (("2026-11-11", old), ("2026-11-12", new)))
+        sources.append(SourceResult(code, "tencent", "kline", "market", "success", facts=facts))
+    events = list(RagQA(object(), recording_ai).answer_from_context(
+        "今天A股指数显著下跌的原因是什么？", context=AnswerContext(sources=tuple(sources)),
+        scope=Scope.whole_corpus(), market_analysis=True,
+    ))
+    assert recording_ai.calls == 0
+    assert "分化" in events[-1]["answer"] and "创业板指" in events[-1]["answer"]
+    assert "不能确认归因" in events[-1]["answer"]
+    assert "政策" not in events[-1]["answer"]
+
+
 @pytest.mark.parametrize("question", [
     "今天A股指数显著上涨的原因是什么？",
     "创业板为何走强？",

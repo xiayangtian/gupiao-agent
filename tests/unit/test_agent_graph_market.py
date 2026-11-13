@@ -134,7 +134,10 @@ def test_market_recap_graph_preserves_no_event_attribution_gate(tmp_path, monkey
             })
             results.append(runtime.call(call, lambda i=index, s=symbol: SourceResult(
                 f"index-{i}", "tencent", "kline", "market", "success",
-                as_of="2026-10-28", payload=({"symbol": s, "date": "2026-10-28", "close": 3000 + i},),
+                as_of="2026-10-28", payload=(
+                    {"symbol": s, "date": "2026-10-27", "close": 3000},
+                    {"symbol": s, "date": "2026-10-28", "close": (2970, 2940, 2910, 3030)[i]},
+                ), coverage=SourceCoverage(data_window="2026-10-27至2026-10-28"),
                 request_context={"symbol": s},
             )))
         return tuple(results)
@@ -165,11 +168,16 @@ def test_market_recap_graph_preserves_no_event_attribution_gate(tmp_path, monkey
             chat_qa=qa, history=[], personal_background="", answer_depth="analytical",
             brief_requested=False,
         )
+        persisted = build_market_graph(checkpointer=store.checkpointer, services={}).get_state({
+            "configurable": {"thread_id": AgentGraphRuntime.thread_id_for_run("run-market-attribution-1")},
+        }).values
     finally:
         store.close()
 
+    assert persisted["verification_report"]["status"] == "passed"
     assert unsafe_ai.calls == 0
     assert "不能确认归因" in draft["answer"]
+    assert "分化" in draft["answer"] and "创业板指" in draft["answer"]
     assert "政策利好" not in draft["answer"]
 
 
