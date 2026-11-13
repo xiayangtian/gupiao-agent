@@ -3,9 +3,10 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from webapp.chat_facts import derive_index_change_pct
-from webapp.chat_followup_evidence import select_followup_evidence
+from webapp.chat_followup_evidence import select_followup_evidence, select_session_followup_evidence
 from webapp.chat_models import AnswerRun, Fact, Scope, SourcePolicy, ToolArtifact
 from webapp.chat_time import MarketWindow
+from webapp.evidence_identity import make_fact_id
 
 
 DAY = date(2026, 11, 12)
@@ -13,6 +14,14 @@ NOW = datetime(2026, 11, 12, 17, tzinfo=ZoneInfo("Asia/Shanghai"))
 WINDOW = MarketWindow("今日", "explicit", DAY, DAY, None)
 POLICY = SourcePolicy(local_pdf=False, historical_analysis=False, market_data=True, web=False)
 SCOPE = Scope.whole_corpus(source_policy=POLICY)
+
+
+def reidentify(fact):
+    return replace(fact, id=make_fact_id(
+        fact.metric, fact.value, fact.unit, fact.period, fact.period_kind, fact.entity_scope,
+        fact.company_code, fact.evidence_ids, source_category=fact.source_category,
+        derived_from_ids=fact.derived_from_ids, formula=fact.formula,
+    ))
 
 
 def previous_run():
@@ -71,7 +80,7 @@ def test_failed_source_and_missing_parent_cannot_support_derived_facts():
 
 def test_derived_comparison_with_different_source_id_is_not_inherited():
     prior = previous_run()
-    baseline = replace(prior.facts[0], evidence_ids=("source-2:sh000001:2026-11-11",), id="fact_baseline_other")
+    baseline = reidentify(replace(prior.facts[0], evidence_ids=("source-2:sh000001:2026-11-11",)))
     current = prior.facts[1]
     derived = derive_index_change_pct(current, baseline)
     extra = ToolArtifact("tencent", "kline", as_of="2026-11-12", status="success", source_id="source-2")
@@ -81,10 +90,29 @@ def test_derived_comparison_with_different_source_id_is_not_inherited():
     assert baseline.id not in {fact.id for fact in selected.facts}
 
 
+def test_session_selection_never_loads_a_run_from_another_session():
+    prior = previous_run()
+    messages = [{"role": "user", "content": "分析A股行情"},
+                {"role": "assistant", "content": prior.content, "run": prior.to_dict()}]
+    kwargs = dict(current_scope=SCOPE, requested_period=None, window=WINDOW,
+                  allowed_source_kinds=frozenset({"market_indices"}), now=NOW, refresh_current=False)
+    assert select_session_followup_evidence(messages, origin_run_id="prior", **kwargs).facts
+    assert not select_session_followup_evidence([], origin_run_id="prior", **kwargs).facts
+    assert not select_session_followup_evidence(messages, origin_run_id="other-session", **kwargs).facts
+    assert not select_session_followup_evidence(messages + [messages[-1]], origin_run_id="prior", **kwargs).facts
+
+
+def test_tampered_fact_identity_cannot_be_inherited():
+    prior = previous_run()
+    tampered = replace(prior.facts[1], value=1)
+    result = select(replace(prior, facts=(tampered,)))
+    assert not result.facts
+
+
 def test_conflicting_same_period_facts_are_not_inherited():
     prior = previous_run()
     original = prior.facts[1]
-    conflicting = replace(original, value=3950, id="fact_conflicting")
+    conflicting = reidentify(replace(original, value=3950))
     selected = select(replace(prior, facts=prior.facts + (conflicting,)))
     assert not selected.facts
     assert "conflicting_facts" in selected.rejected_reasons

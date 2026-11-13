@@ -7,12 +7,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from collections.abc import Mapping, Sequence
 
 from webapp.chat_facts import detect_conflicts
 from webapp.chat_models import AnswerRun, EvidenceArtifact, Fact, Scope, ToolArtifact
 from webapp.chat_request_resolution import _restore_window
 from webapp.chat_time import MarketWindow
 from webapp.chat_verifier import _scoped_facts
+from webapp.evidence_identity import make_fact_id
 
 
 @dataclass(frozen=True)
@@ -22,6 +24,32 @@ class InheritedEvidence:
     artifacts: tuple[EvidenceArtifact, ...]
     tool_artifacts: tuple[ToolArtifact, ...]
     rejected_reasons: tuple[str, ...]
+
+
+def select_session_followup_evidence(
+    messages: Sequence[Mapping[str, object]], *, origin_run_id: str,
+    current_scope: Scope, requested_period: str | None, window: MarketWindow | None,
+    allowed_source_kinds: frozenset[str], now: datetime, refresh_current: bool,
+) -> InheritedEvidence:
+    """Select a run exclusively from a caller-supplied, server-owned session snapshot."""
+    if (not isinstance(messages, Sequence) or isinstance(messages, (str, bytes))
+            or not isinstance(origin_run_id, str) or not origin_run_id):
+        return InheritedEvidence("", (), (), (), ("invalid_session_context",))
+    assistants = [item for item in messages if isinstance(item, Mapping)
+                  and item.get("role") == "assistant"][-4:]
+    matches = [item["run"] for item in assistants if isinstance(item.get("run"), Mapping)
+               and item["run"].get("id") == origin_run_id]
+    if len(matches) != 1:
+        return InheritedEvidence("", (), (), (), ("run_not_unique_in_session",))
+    try:
+        previous = AnswerRun.from_dict(matches[0])
+    except (TypeError, ValueError, KeyError):
+        return InheritedEvidence("", (), (), (), ("invalid_previous_run",))
+    return select_followup_evidence(
+        previous, current_scope=current_scope, requested_period=requested_period,
+        window=window, allowed_source_kinds=allowed_source_kinds, now=now,
+        refresh_current=refresh_current,
+    )
 
 
 def select_followup_evidence(
@@ -76,6 +104,13 @@ def select_followup_evidence(
         return reject("duplicate_fact_identity")
 
     def raw_valid(fact: Fact) -> bool:
+        expected_id = make_fact_id(
+            fact.metric, fact.value, fact.unit, fact.period, fact.period_kind, fact.entity_scope,
+            fact.company_code, fact.evidence_ids, source_category=fact.source_category,
+            derived_from_ids=fact.derived_from_ids, formula=fact.formula,
+        )
+        if fact.id != expected_id:
+            return False
         if fact.source_type != "tool" or fact.derived_from_ids or not fact.as_of:
             return False
         source_ids = {sid for sid in by_source if sid not in ambiguous_sources and all(
