@@ -497,6 +497,35 @@ def test_orphan_seven_days_defaults_to_a_share_market_recap():
     assert "默认范围：A股大盘" in result.effective_question
 
 
+def test_short_cause_followup_preserves_prior_market_and_window():
+    from webapp.chat_followups import PreviousTurnContext
+
+    previous = PreviousTurnContext(
+        question="分析A股今日行情", answer="指数分化", run_id="r-market", status="partial",
+        source_mode="market_recap", steps=("market_indices",), companies=(), facts=(), tools=(),
+        market_window={"kind": "explicit", "label": "今日", "start_date": "2026-10-09",
+                       "end_date": "2026-10-09", "trading_days": None, "timezone": "Asia/Shanghai"},
+    )
+    result = resolve_chat_request(
+        "分析下原因", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("unclear", needs_clarification=True, clarification_question="请说明对象。"),
+        previous_context=previous,
+    )
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_recap"
+    assert result.market_window.start_date.isoformat() == "2026-10-09"
+    assert result.window_origin == "inherited"
+    assert "A股" in result.effective_question
+    classified = resolve_chat_request(
+        "分析下原因", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "none", "", "attribution"),
+        previous_context=previous,
+    )
+    assert isinstance(classified, ResolvedRequest)
+    assert classified.route.intent == "market_recap"
+    assert classified.window_origin == "inherited"
+
+
 def test_completed_broad_market_context_allows_short_horizon_correction():
     from webapp.chat_followups import PreviousTurnContext
 

@@ -91,7 +91,7 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
     }
     grouped: dict[str, dict[str, list[Any]]] = {}
     for source in context.sources:
-        if source.category != "market":
+        if source.category != "market" or source.status not in {"success", "partial"}:
             continue
         for fact in source.facts:
             if (fact.metric == "index_close" and fact.period_kind in {"daily", "weekly", "monthly"}
@@ -99,6 +99,7 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
                 grouped.setdefault(fact.company_code, {}).setdefault(fact.period, []).append(fact)
     statements = []
     cadences = set()
+    comparisons: list[tuple[str, str, str, str, float]] = []
     for code, periods in grouped.items():
         if any(len({fact.value for fact in rows}) > 1 for rows in periods.values()):
             continue
@@ -113,6 +114,9 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
             statements.append(f"{name}在{item.period}的指数收盘点位为{_format_market_value(item.value)}点")
         else:
             first, last = rows[0], rows[-1]
+            if first.value > 0 and first.period_kind == last.period_kind:
+                comparisons.append((name, first.period, last.period, first.period_kind,
+                                    (last.value - first.value) / first.value))
             statements.append(
                 f"{name}在{first.period}的指数收盘点位为{_format_market_value(first.value)}点；"
                 f"{name}在{last.period}的指数收盘点位为{_format_market_value(last.value)}点"
@@ -120,8 +124,17 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
     if not statements:
         return None
     cadence_label = "/".join(sorted(cadences))
+    judgment = ""
+    if len(comparisons) >= 2 and len({item[1:4] for item in comparisons}) == 1:
+        weakest = min(comparisons, key=lambda item: item[4])
+        strongest = max(comparisons, key=lambda item: item[4])
+        if weakest[4] < 0 < strongest[4]:
+            judgment = (f"所列指数表现分化，{weakest[0]}相对最弱，"
+                        f"{strongest[0]}逆势上涨。")
+        elif weakest[4] != strongest[4]:
+            judgment = f"所列指数表现有差异，{weakest[0]}相对最弱，{strongest[0]}相对最强。"
     return (
-        "外部参考：" + "；".join(statements) + f"。采样粒度为{cadence_label}线。"
+        "外部参考：" + judgment + "；".join(statements) + f"。采样粒度为{cadence_label}线。"
         "指数点位比较不代表整体市场广度；未取得或覆盖不完整的市场指标不作推断。"
     )
 
@@ -869,12 +882,12 @@ class RagQA:
                   + ("本地必需报告证据缺失；如需补充，只可申请授权，不得回答具体公司事实；若未能补充，明确说明限制后可提供标注为一般知识的分析框架。" if context.required_missing else ""))
         if market_analysis and not knowledge_mode:
             system += (
-                "本轮由入口需求分析器判定为行情分析。只分析用户明确请求的行情窗口和对象；不要无请求地附加原因归因或中长期警示。"
+                "本轮由入口需求分析器判定为行情分析。只分析用户明确请求的行情窗口和对象；主动解释行情分化和走势的含义，不无请求地外推中长期趋势。"
                 "回答行情数字时必须使用本轮事实中存在的指标，并为数值附对应单位；每个数值都要在同一分句明确对应的指数/指标名称和比较口径；指数涨跌幅只使用事实提供的派生值，不能自行添加未取证字段。"
                 "实时行情/外部行情事实必须在回答中标注‘外部参考’，并说明实际数据覆盖；缺失指标保持不可用，不填零。"
-                "只有用户明确询问涨跌原因时才进行因果分析；价格序列不能单独证明原因，"
-                "只有本轮实际取得的新闻/公告证据才可用于归因；"
-                "未取得原因证据时明确说明无法核验，不猜测。"
+                "根据可用证据解释可能机制并区分事实与推断；价格序列不能单独证明原因，"
+                "具体事件归因必须以本轮实际取得的新闻或公告为依据，"
+                "不得将机制推测写成已核实的触发事件。缺少原因证据时明确缺口，但保留有依据的行情判断。"
             )
         if market_mode:
             window_start = getattr(market_window, "start_date", None)

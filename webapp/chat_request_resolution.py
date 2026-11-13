@@ -392,8 +392,17 @@ def resolve_chat_request(
     previous_company_followup = _is_previous_company_market_followup(
         text, analysis, previous_context,
     )
+    short_cause_followup = bool(
+        previous_market_route and previous_market_route.intent == "market_recap"
+        and previous_context and previous_context.market_window
+        and analysis.category in {"unclear", "market_analysis"}
+        and analysis.subject_kind in {"none", "broad_market"}
+        and not analysis.stock_code and not analysis.subject_name
+        and re.fullmatch(r"(?:请|帮我)?(?:分析|解释|说)(?:一下|下)?(?:其|这个|这次|背后的)?原因(?:呢|吗)?[？?。!！]*", text)
+    )
     contextual_window_update = bool(previous_market_route and (
         orphan_horizon or (generic_market and not explicit_overseas) or previous_company_followup
+        or short_cause_followup
     ))
     default_overseas = analysis.category == "unclear" and explicit_overseas
     contextual_market_update = bool(previous_market_route and explicit_overseas)
@@ -435,7 +444,7 @@ def resolve_chat_request(
     attribution = analysis.category == "market_analysis" and (
         analysis.task_kind in {"attribution", "event"} or QuestionRouter.is_market_attribution(text)
     )
-    if attribution and not implicit_market_attribution and not previous_company_followup:
+    if attribution and not implicit_market_attribution and not previous_company_followup and not short_cause_followup:
         # Keep explicit causes on the approved web-only path even if the model
         # labels them recap, or a previous market turn would otherwise win.
         # A short follow-up to a resolved equity retains its price-series scope.
@@ -500,7 +509,7 @@ def resolve_chat_request(
             company = previous_context.companies[0]
             subject = f"{company.get('name') or company.get('code')} ({company.get('code')})"
             descriptor = f"{subject} 行情走势"
-        if previous_company_followup and window is None:
+        if (previous_company_followup or short_cause_followup) and window is None:
             window = _restore_window(previous_context.market_window)
             if window is not None:
                 window_origin = "inherited"

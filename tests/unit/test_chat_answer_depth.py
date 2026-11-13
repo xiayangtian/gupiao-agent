@@ -62,6 +62,15 @@ def test_instruction_contracts_cover_depth_and_safety_without_private_reasoning(
         assert "unsupported" in instruction
 
 
+def test_analytical_contract_requires_decisive_supported_judgment():
+    instruction = answer_depth_instruction("analytical")
+    assert "先给明确主判断" in instruction
+    assert "风险提示不能替代判断" in instruction
+    assert "按证据支持程度排序" in instruction
+    assert "失效条件" in instruction
+    assert "不能编造" in instruction
+
+
 def test_explicit_local_only_requests_disable_proactive_web_search():
     assert search_is_explicitly_disabled("分析这份财报，不要联网搜索")
     assert search_is_explicitly_disabled("只基于我提供的材料分析")

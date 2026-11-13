@@ -76,6 +76,54 @@ def test_market_source_prompt_prefers_normalized_facts_over_duplicate_raw_payloa
     assert "raw-only" not in evidence[0]["text"]
 
 
+def test_index_fallback_gives_supported_relative_judgment_not_just_prices():
+    from financial_report_fetcher.rag.qa import market_evidence_fallback
+    from webapp.chat_models import Fact
+    from webapp.source_runtime import AnswerContext, SourceResult
+
+    samples = {"sh000001": (4000, 3960), "sz399001": (12000, 11760),
+               "sz399006": (2500, 2425), "sh000688": (1000, 1010)}
+    sources = []
+    for code, values in samples.items():
+        facts = tuple(Fact("index_close", value, "点", day, "daily", "index", code,
+                           "tool", (f"{code}:{day}",), "reference", day,
+                           source_category="market")
+                      for day, value in zip(("2026-11-11", "2026-11-12"), values))
+        sources.append(SourceResult(code, "tencent", "kline", "market", "success", facts=facts))
+    answer = market_evidence_fallback(AnswerContext(sources=tuple(sources)), Scope.whole_corpus())
+    assert "分化" in answer
+    assert "创业板指" in answer and "最弱" in answer
+    assert "科创50" in answer and "逆势" in answer
+    assert "全市场普跌" not in answer
+
+
+def test_index_fallback_does_not_compare_different_windows():
+    from financial_report_fetcher.rag.qa import market_evidence_fallback
+    from webapp.chat_models import Fact
+    from webapp.source_runtime import AnswerContext, SourceResult
+
+    sources = []
+    for code, first_day in (("sh000001", "2026-11-10"), ("sz399006", "2026-11-11")):
+        facts = tuple(Fact("index_close", value, "点", day, "daily", "index", code,
+                           "tool", (f"{code}:{day}",), "reference", day,
+                           source_category="market")
+                      for day, value in ((first_day, 100), ("2026-11-12", 90)))
+        sources.append(SourceResult(code, "tencent", "kline", "market", "success", facts=facts))
+    answer = market_evidence_fallback(AnswerContext(sources=tuple(sources)), Scope.whole_corpus())
+    assert "相对最弱" not in answer and "分化" not in answer
+
+
+def test_index_fallback_ignores_failed_source_facts():
+    from financial_report_fetcher.rag.qa import market_evidence_fallback
+    from webapp.chat_models import Fact
+    from webapp.source_runtime import AnswerContext, SourceResult
+
+    fact = Fact("index_close", 100, "点", "2026-11-12", "daily", "index", "sh000001",
+                "tool", ("bad:1",), "reference", "2026-11-12", source_category="market")
+    source = SourceResult("bad", "tencent", "kline", "market", "failed", facts=(fact,))
+    assert market_evidence_fallback(AnswerContext(sources=(source,)), Scope.whole_corpus()) is None
+
+
 def test_market_fallback_preserves_weekly_sampling_label():
     from financial_report_fetcher.rag.qa import market_evidence_fallback
     from webapp.chat_models import Fact
@@ -597,8 +645,9 @@ def test_market_answer_style_limits_horizon_and_avoids_unrequested_disclaimers()
             question, context=AnswerContext(), market_analysis=True,
         ))
         assert "只分析用户明确请求的行情窗口" in ai.last_system
-        assert "不要无请求地附加原因归因或中长期警示" in ai.last_system
-        assert "只有用户明确询问涨跌原因时" in ai.last_system
+        assert "主动解释行情分化和走势的含义" in ai.last_system
+        assert "不得将机制推测写成已核实的触发事件" in ai.last_system
+        assert "只有用户明确询问涨跌原因时" not in ai.last_system
         assert "必须使用本轮事实中存在的指标" in ai.last_system
         assert "必须在回答中标注‘外部参考’" in ai.last_system
 
