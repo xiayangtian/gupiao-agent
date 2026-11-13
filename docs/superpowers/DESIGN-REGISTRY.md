@@ -21,6 +21,8 @@
 | 核心可靠性 B1：会话保护 | 已实现 | — | [主记录](#core-reliability-b1) |
 | 可信报告元数据 D1 登记内核 | 已实现 | — | [主记录](#trusted-metadata-d1) |
 | 可信报告元数据 D2 受控本机确认 | 已实现 | — | [主记录](#trusted-metadata-d2) |
+| 股票分析判断能力 B：基本面与财报分析 | 待实现 | 可直接执行 | [主记录](#stock-analysis-b) |
+| 股票分析判断能力 A：行情与归因追问闭环 | 实施中 | — | [主记录](#stock-analysis-a) |
 | 可信报告元数据自动来源 | 待实现 | 先补计划 | [主记录](#trusted-metadata-source) |
 | 可信报告元数据 D3 版本索引与发布（总体） | 待实现 | 先补计划 | [主记录](#trusted-metadata-d3) |
 | 可信报告元数据 D3a schema 与发布权威 | 已实现 | — | [主记录](#trusted-metadata-d3a) |
@@ -48,6 +50,8 @@
 
 方案 | 设计文档 | 实施计划 | 实现状态 | 可执行性 | 实现证据 | 更新日期
 --- | --- | --- | --- | --- | --- | ---
+| <a id="stock-analysis-a"></a>股票分析判断能力 A：行情与归因追问闭环 | [设计](../stock-analysis-design.md) | [计划](plans/2026-11-12-stock-a.md) | 实施中 | — | TASK-20261112-005；首批代码 `db05760`，仅改善规则降级、分析提示和短追问窗口；历史证据承接及真实质量验收尚未完成，进度见 [记录](../stock-a-progress.md) | 2026-11-12 |
+| <a id="stock-analysis-b"></a>股票分析判断能力 B：基本面与财报分析 | [设计](../stock-analysis-design.md) | [计划](plans/2026-11-12-stock-b.md) | 待实现 | 可直接执行 | TASK-20261112-006；依赖 A 公共能力验收，未实施、未验证、未合入 | 2026-11-12 |
 | <a id="core-reliability-a"></a>核心可靠性 A：财报精确匹配与来源状态 | [设计](specs/2026-11-09-core-reliability.md) | [计划](plans/2026-11-09-report-exact-match.md) | 已实现 | — | TASK-20261109-004；代码 `f287771`、文档 `3d841f2` 已合入 main；合入后禁网聚焦 pytest 82 passed，compileall 通过；8000 健康 200（index_ready=false）。更宽 API 回归 25 项失败与基线一致 | 2026-11-09 |
 | <a id="core-reliability-b1"></a>核心可靠性 B1：会话保护 | [设计](specs/2026-11-09-core-reliability.md) | [计划](plans/2026-11-09-session-safety.md) | 已实现 | — | TASK-20261109-005；代码 `d957f77`、`b3ba687`，文档 `c7f773c` 已合入 main；合入后独立快照禁网 pytest 272 passed、26 项按名称排除（包括已复现的基线失败）；8000 健康 200（index_ready=false），未核验真实会话内容 | 2026-11-09 |
 | <a id="core-reliability-b2"></a>核心可靠性 B2：索引保护 | [设计](specs/2026-11-09-index-safety.md) | [计划](plans/2026-11-09-index-safety.md) | 已实现 | — | TASK-20261109-006；本地 main fast-forward 合并 `49df1ff`（功能 `0e8d6de`、`e9db005`）；合入后独立源码归档、禁网聚焦 RAG/摄取/补报/API：378 passed、209 deselected；四处 SIGKILL、并发读、容量和离线副本门禁通过；合成 10000 条/768 维、2 份报告单报告更新 16.32 秒，峰值 RSS 约 1.03 GB，非生产容量测试；`compileall`、`git diff --check` 通过。8000 重启至 PID 99553，health 200、`index_ready=false`；RAG `legacy_readonly`、`ready=false`、`writable=false`；真实索引未读取或迁移，须另行授权离线导入。未 push。 | 2026-11-09 |
