@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.evaluate_analysis_quality import evaluate_cases
+from scripts.evaluate_analysis_quality import _load_cases, evaluate_cases
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,6 +20,14 @@ def test_empty_samples_are_not_reported_as_perfect_accuracy_or_zero_latency():
     assert metrics.entity_scope_accuracy is None
     assert metrics.quick_latency_seconds is None
     assert metrics.completion_latency_seconds is None
+
+
+def test_real_pdf_presence_check_never_claims_that_reports_were_evaluated(monkeypatch, tmp_path):
+    monkeypatch.setenv("GOLDEN_REPORT_DIR", str(tmp_path))
+    (tmp_path / "industrial.pdf").write_bytes(b"not used for analysis")
+    _cases, real = _load_cases(MANIFEST)
+    assert real["found"] == 1
+    assert real["evaluation_status"] == "not_evaluated"
 
 
 def test_offline_cases_measure_accuracy_conflicts_filtering_and_latency():

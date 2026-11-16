@@ -79,7 +79,8 @@ def _load_cases(manifest_path: Path) -> tuple[list[dict[str, Any]], dict[str, An
     root = manifest_path.parents[2]
     fixture_cases = []
     real_root = os.environ.get("GOLDEN_REPORT_DIR")
-    real_reports = {"enabled": bool(real_root), "found": 0, "missing": []}
+    real_reports = {"enabled": bool(real_root), "found": 0, "missing": [],
+                    "evaluation_status": "not_evaluated"}
     for item in manifest.get("cases", []):
         fixture = item.get("fixture")
         if fixture:
