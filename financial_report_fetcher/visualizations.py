@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 from math import isfinite
+import re
 from typing import Any, Mapping, Sequence
 
 from .evidence.models import EntityScope, EvidenceRecord, SourceType
@@ -44,6 +45,41 @@ CARD_TITLES = {
 
 _VALID_DIRECTIONS = frozenset({"inflow", "outflow", "neutral"})
 CURRENT_PERIOD_CELL_FIELD = "current_period_pdf_cell"
+_CELL_LABELS = {
+    "revenue": ("营业收入",), "operating_cost": ("营业成本",),
+    "total_profit": ("利润总额",), "net_profit": ("净利润",),
+    "taxes_and_surcharges": ("税金及附加",), "selling_expense": ("销售费用",),
+    "administrative_expense": ("管理费用",), "research_and_development_expense": ("研发费用",),
+    "financial_expense": ("财务费用",), "total_assets": ("资产总计",),
+    "total_liabilities": ("负债合计",), "total_equity": ("所有者权益合计", "股东权益合计"),
+    "loans_and_advances": ("发放贷款及垫款净额",), "customer_deposits": ("客户存款",),
+    "operating_cash_flow": ("经营活动产生的现金流量净额",),
+    "investing_cash_flow": ("投资活动产生的现金流量净额",),
+    "financing_cash_flow": ("筹资活动产生的现金流量净额",),
+    "cash_and_equivalents_net_increase": ("现金及现金等价物净增加额",),
+}
+_CELL_UNITS = {"yuan": Decimal("0.00000001"), "万元": Decimal("0.0001"), "亿元": Decimal("1")}
+
+
+def _cell_supports_metric(record: EvidenceRecord, metric_id: str, value: float, label: str) -> bool:
+    """只接受明确科目、币种、单位与数值匹配的本期 PDF 单元格。"""
+    if record.value is None or not record.value.is_finite() or record.currency != "CNY":
+        return False
+    factor = _CELL_UNITS.get(record.unit)
+    if factor is None:
+        return False
+    row = (record.text or "").partition("数据行：")[2].strip()
+    label_text = re.sub(r"^(?:其中[：:]|[一二三四五六七八九十]+[、.])\s*", "", row)
+    aliases = _CELL_LABELS.get(metric_id, ())
+    matched = next((re.fullmatch(re.escape(alias) + r"\s+(-?\d[\d,，]*(?:\.\d+)?)", label_text)
+                    for alias in aliases if re.fullmatch(re.escape(alias) + r"\s+(-?\d[\d,，]*(?:\.\d+)?)", label_text)), None)
+    if matched is None:
+        return False
+    if label.strip() not in aliases:
+        return False
+    if Decimal(matched.group(1).replace(",", "").replace("，", "")) != record.value:
+        return False
+    return abs(record.value * factor - Decimal(str(value))) <= Decimal("0.005")
 
 
 @dataclass(frozen=True)
@@ -242,6 +278,11 @@ def _validated_rows(
         )
         if not evidence_ids:
             reasons.append(f"指标 {metric_id} 缺少可定位的 PDF 页码证据")
+            continue
+        evidence_ids = tuple(evidence_id for evidence_id in evidence_ids
+                             if _cell_supports_metric(allowed_pdf_evidence[evidence_id], metric_id, value, label))
+        if not evidence_ids:
+            reasons.append(f"指标 {metric_id} 与 PDF 单元格科目、单位或数值不匹配")
             continue
         seen_metrics.add(metric_id)
         rows.append(VisualizationRow(

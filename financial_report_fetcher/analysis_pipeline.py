@@ -391,7 +391,9 @@ class ProgressiveAnalysisPipeline:
                     fragment for fragment in line
                     if left_boundary < float(fragment.x) < right_boundary
                 ]
-                if not label_cells or not any(re.search(r"[\u4e00-\u9fffA-Za-z]", item.text) for item in label_cells):
+                if (not label_cells or not any(re.search(r"[\u4e00-\u9fffA-Za-z]", item.text) for item in label_cells)
+                        or len(current_cells) != 1
+                        or not _NUMERIC_CELL_PATTERN.fullmatch(current_cells[0].text.strip())):
                     continue
                 # 证据摘录只能由明确的标签列和本期列构成；上期/附注列的数值、
                 # 破折号或任何文本都不能进入模型上下文。
@@ -401,6 +403,10 @@ class ProgressiveAnalysisPipeline:
                     )
                 )
                 evidence_text = f"本期表头：{header.text}\n数据行：{line_text}"
+                unit_match = re.search(r"单位\s*[：:]\s*(亿元|万元|元)(?:\s|$)", page.text)
+                unit = {"元": "yuan", "万元": "万元", "亿元": "亿元"}.get(unit_match.group(1)) if unit_match else None
+                currency = "CNY" if re.search(r"币种\s*[：:]\s*人民币", page.text) else None
+                value = Decimal(current_cells[0].text.strip().replace(",", "").replace("，", "").replace("−", "-"))
                 digest = hashlib.sha256(
                     f"{extracted.pdf_hash}:{page.page_number}:{header.x}:{header.y}:{line_text}".encode("utf-8")
                 ).hexdigest()
@@ -409,9 +415,9 @@ class ProgressiveAnalysisPipeline:
                     report_id=extracted.report_id,
                     entity_scope=EntityScope.CONSOLIDATED,
                     fact_name=f"pdf_current_period_cell_{page.page_number}_{cell_index}",
-                    value=None,
-                    unit=None,
-                    currency=None,
+                    value=value,
+                    unit=unit,
+                    currency=currency,
                     period=period,
                     source_type=SourceType.PDF_TEXT,
                     source_locator=SourceLocator(

@@ -246,22 +246,23 @@ def test_topic_generator_returns_only_candidates_with_known_evidence():
 
 
 def test_structure_visualizer_uses_only_pdf_records_and_validates_evidence():
-    pdf_record = _record(
-        "pdf", source_type=SourceType.PDF_TEXT, page=12, text="现金流量表披露。"
-    )
+    pdf_record = replace(_record("pdf", source_type=SourceType.PDF_TEXT, page=12),
+                         value=Decimal("12"), unit="亿元", text="本期表头：本期\n数据行：经营活动产生的现金流量净额 12")
+    investing = replace(_record("pdf2", source_type=SourceType.PDF_TEXT, page=12),
+                        value=Decimal("-3"), unit="亿元", text="本期表头：本期\n数据行：投资活动产生的现金流量净额 -3")
     web_record = _record("web", source_type=SourceType.STRUCTURED, text="网页结构化数据。")
     ai = FakeAi({"cards": [{
         "id": "cash_flow_structure", "topic_id": "cash", "kind": "cash_flow",
         "rows": [
-            {"metric_id": "operating_cash_flow", "label": "经营活动现金流净额", "value": 12,
+            {"metric_id": "operating_cash_flow", "label": "经营活动产生的现金流量净额", "value": 12,
              "unit": "亿元", "direction": "inflow", "evidence_ids": [pdf_record.stable_id]},
-            {"metric_id": "investing_cash_flow", "label": "投资活动现金流净额", "value": -3,
-             "unit": "亿元", "direction": "outflow", "evidence_ids": [pdf_record.stable_id]},
+            {"metric_id": "investing_cash_flow", "label": "投资活动产生的现金流量净额", "value": -3,
+             "unit": "亿元", "direction": "outflow", "evidence_ids": [investing.stable_id]},
         ],
     }]})
 
     result = AiStructureVisualizer(ai).analyze(
-        [pdf_record, web_record], "2025-12-31", {"cash_flow_structure": "cash"}
+        [pdf_record, investing, web_record], "2025-12-31", {"cash_flow_structure": "cash"}
     )
 
     assert result.cards[0].status == "partial"
@@ -272,7 +273,9 @@ def test_structure_visualizer_uses_only_pdf_records_and_validates_evidence():
         "evidence_id": pdf_record.stable_id,
         "page": 12,
         "period": "2025-12-31",
-        "text": "现金流量表披露。",
+        "text": pdf_record.text,
+    }, {
+        "evidence_id": investing.stable_id, "page": 12, "period": "2025-12-31", "text": investing.text,
     }]
 
 

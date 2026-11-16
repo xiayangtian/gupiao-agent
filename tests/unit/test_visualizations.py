@@ -41,10 +41,23 @@ def pdf_record() -> EvidenceRecord:
     )
 
 
+_CASH_LABELS = {
+    "operating_cash_flow": "经营活动产生的现金流量净额",
+    "investing_cash_flow": "投资活动产生的现金流量净额",
+    "financing_cash_flow": "筹资活动产生的现金流量净额",
+}
+
+
+def _cash_record(base, metric_id, value):
+    return replace(base, value=Decimal(str(value)), unit="亿元", currency="CNY",
+                   text=f"本期表头：2026年6月30日\n数据行：{_CASH_LABELS[metric_id]} {value}",
+                   content_hash=f"{metric_id}-{value}")
+
+
 def _cash_row(metric_id, value, evidence_id, **overrides):
     row = {
         "metric_id": metric_id,
-        "label": metric_id,
+        "label": _CASH_LABELS.get(metric_id, metric_id),
         "value": value,
         "unit": "亿元",
         "direction": "inflow" if value > 0 else "outflow",
@@ -65,18 +78,21 @@ def _cash_payload(*rows):
 
 
 def _validate(payload, pdf_record):
+    records = pdf_record if isinstance(pdf_record, list) else [pdf_record]
     return validate_visualization_payload(
         payload,
         period="2026-06-30",
-        allowed_pdf_evidence={pdf_record.stable_id: pdf_record},
+        allowed_pdf_evidence={record.stable_id: record for record in records},
     )
 
 
 def test_validator_marks_two_current_period_consolidated_cashflow_rows_partial(pdf_record):
+    operating = _cash_record(pdf_record, "operating_cash_flow", 12.5)
+    investing = _cash_record(pdf_record, "investing_cash_flow", -8.0)
     bundle = _validate(_cash_payload(
-        _cash_row("operating_cash_flow", 12.5, pdf_record.stable_id),
-        _cash_row("investing_cash_flow", -8.0, pdf_record.stable_id),
-    ), pdf_record)
+        _cash_row("operating_cash_flow", 12.5, operating.stable_id),
+        _cash_row("investing_cash_flow", -8.0, investing.stable_id),
+    ), [operating, investing])
 
     card = bundle.cards[0]
     assert card.status == "partial"
@@ -86,13 +102,41 @@ def test_validator_marks_two_current_period_consolidated_cashflow_rows_partial(p
 
 
 def test_validator_marks_all_cashflow_core_rows_complete(pdf_record):
+    operating = _cash_record(pdf_record, "operating_cash_flow", 12.5)
+    investing = _cash_record(pdf_record, "investing_cash_flow", -8.0)
+    financing = _cash_record(pdf_record, "financing_cash_flow", 3.0)
     bundle = _validate(_cash_payload(
-        _cash_row("operating_cash_flow", 12.5, pdf_record.stable_id),
-        _cash_row("investing_cash_flow", -8.0, pdf_record.stable_id),
-        _cash_row("financing_cash_flow", 3.0, pdf_record.stable_id),
-    ), pdf_record)
+        _cash_row("operating_cash_flow", 12.5, operating.stable_id),
+        _cash_row("investing_cash_flow", -8.0, investing.stable_id),
+        _cash_row("financing_cash_flow", 3.0, financing.stable_id),
+    ), [operating, investing, financing])
 
     assert bundle.cards[0].status == "complete"
+
+
+def test_validator_rejects_metric_and_value_not_supported_by_pdf_cell(pdf_record):
+    pdf_record = _cash_record(pdf_record, "operating_cash_flow", 12.5)
+    bundle = _validate(_cash_payload(
+        _cash_row("operating_cash_flow", 999, pdf_record.stable_id),
+        _cash_row("investing_cash_flow", -8, pdf_record.stable_id),
+    ), pdf_record)
+    assert bundle.cards[0].status == "unavailable"
+    assert not bundle.cards[0].rows
+
+
+def test_validator_checks_unit_conversion_and_rejects_mismatched_display_label(pdf_record):
+    operating = replace(_cash_record(pdf_record, "operating_cash_flow", "1250000000"), unit="yuan")
+    investing = replace(_cash_record(pdf_record, "investing_cash_flow", "-800000000"), unit="yuan")
+    valid = _validate(_cash_payload(
+        _cash_row("operating_cash_flow", 12.5, operating.stable_id),
+        _cash_row("investing_cash_flow", -8, investing.stable_id),
+    ), [operating, investing])
+    assert valid.cards[0].status == "partial"
+    wrong = _validate(_cash_payload(
+        _cash_row("operating_cash_flow", 12.5, operating.stable_id, label="融资现金流"),
+        _cash_row("investing_cash_flow", -8, investing.stable_id),
+    ), [operating, investing])
+    assert wrong.cards[0].status == "unavailable"
 
 
 @pytest.mark.parametrize("row_overrides", [
@@ -113,11 +157,13 @@ def test_validator_rejects_invalid_rows_without_raising(pdf_record, row_override
 
 
 def test_validator_rejects_duplicate_metrics(pdf_record):
+    operating = _cash_record(pdf_record, "operating_cash_flow", 1.0)
+    investing = _cash_record(pdf_record, "investing_cash_flow", -3.0)
     bundle = _validate(_cash_payload(
-        _cash_row("operating_cash_flow", 1.0, pdf_record.stable_id),
-        _cash_row("operating_cash_flow", 2.0, pdf_record.stable_id),
-        _cash_row("investing_cash_flow", -3.0, pdf_record.stable_id),
-    ), pdf_record)
+        _cash_row("operating_cash_flow", 1.0, operating.stable_id),
+        _cash_row("operating_cash_flow", 2.0, operating.stable_id),
+        _cash_row("investing_cash_flow", -3.0, investing.stable_id),
+    ), [operating, investing])
 
     card = bundle.cards[0]
     assert card.status == "partial"
@@ -180,11 +226,14 @@ def test_validator_requires_two_core_rows_to_draw(pdf_record):
 
 
 def test_validator_serializes_and_restores_immutable_contract(pdf_record):
+    operating = _cash_record(pdf_record, "operating_cash_flow", 1.5)
+    investing = _cash_record(pdf_record, "investing_cash_flow", -2.5)
+    financing = _cash_record(pdf_record, "financing_cash_flow", Decimal("3.5"))
     bundle = _validate(_cash_payload(
-        _cash_row("operating_cash_flow", 1.5, pdf_record.stable_id),
-        _cash_row("investing_cash_flow", -2.5, pdf_record.stable_id),
-        _cash_row("financing_cash_flow", Decimal("3.5"), pdf_record.stable_id),
-    ), pdf_record)
+        _cash_row("operating_cash_flow", 1.5, operating.stable_id),
+        _cash_row("investing_cash_flow", -2.5, investing.stable_id),
+        _cash_row("financing_cash_flow", Decimal("3.5"), financing.stable_id),
+    ), [operating, investing, financing])
 
     restored = VisualizationBundle.from_dict(bundle.to_dict())
 
