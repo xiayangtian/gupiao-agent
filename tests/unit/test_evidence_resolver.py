@@ -107,3 +107,18 @@ def test_absolute_floor_handles_small_values():
     """小额数值使用 1 元绝对容差，大额数值使用相对容差。"""
     assert values_match(Decimal("1"), Decimal("2"), Decimal("0.001")) is True
     assert values_match(Decimal("1"), Decimal("2.01"), Decimal("0.001")) is False
+
+
+def test_absolute_floor_respects_financial_units():
+    """1 亿元与 2 亿元不应因 1 元容差而被误判一致。"""
+    first = replace(_record("1", provider="akshare"), unit="亿元")
+    second = replace(_record("2", provider="tushare"), unit="亿元")
+    result = EvidenceResolver().resolve([first, second])
+    assert len(result.conflicts) == 1
+    assert all(item.verification_state is VerificationState.CONFLICT for item in result.records)
+
+
+def test_unknown_units_do_not_get_a_one_unit_absolute_tolerance():
+    first = replace(_record("0.1", provider="akshare"), unit="%")
+    second = replace(_record("0.2", provider="tushare"), unit="%")
+    assert len(EvidenceResolver().resolve([first, second]).conflicts) == 1

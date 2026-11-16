@@ -14,6 +14,14 @@ FIXTURES = ROOT / "tests" / "fixtures" / "analysis"
 MANIFEST = ROOT / "tests" / "quality" / "golden_manifest.json"
 
 
+def test_empty_samples_are_not_reported_as_perfect_accuracy_or_zero_latency():
+    metrics = evaluate_cases([])
+    assert metrics.numeric_fact_accuracy is None
+    assert metrics.entity_scope_accuracy is None
+    assert metrics.quick_latency_seconds is None
+    assert metrics.completion_latency_seconds is None
+
+
 def test_offline_cases_measure_accuracy_conflicts_filtering_and_latency():
     cases = [
         json.loads((FIXTURES / name).read_text(encoding="utf-8"))

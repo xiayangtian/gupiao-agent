@@ -14,17 +14,17 @@ from typing import Any, Iterable
 
 @dataclass(frozen=True)
 class QualityMetrics:
-    numeric_fact_accuracy: float
-    entity_scope_accuracy: float
+    numeric_fact_accuracy: float | None
+    entity_scope_accuracy: float | None
     unsupported_deterministic_claims: int
     unresolved_conflicts_auto_selected: int
     filtered_low_evidence_topics: int
-    quick_latency_seconds: float
-    completion_latency_seconds: float
+    quick_latency_seconds: float | None
+    completion_latency_seconds: float | None
 
 
-def _ratio(matches: int, total: int) -> float:
-    return round(matches / total, 6) if total else 1.0
+def _ratio(matches: int, total: int) -> float | None:
+    return round(matches / total, 6) if total else None
 
 
 def evaluate_cases(cases: Iterable[dict[str, Any]]) -> QualityMetrics:
@@ -67,9 +67,9 @@ def evaluate_cases(cases: Iterable[dict[str, Any]]) -> QualityMetrics:
         unsupported_deterministic_claims=unsupported,
         unresolved_conflicts_auto_selected=auto_selected_conflicts,
         filtered_low_evidence_topics=filtered,
-        quick_latency_seconds=round(mean(quick_latencies), 6) if quick_latencies else 0.0,
+        quick_latency_seconds=round(mean(quick_latencies), 6) if quick_latencies else None,
         completion_latency_seconds=(
-            round(mean(completion_latencies), 6) if completion_latencies else 0.0
+            round(mean(completion_latencies), 6) if completion_latencies else None
         ),
     )
 

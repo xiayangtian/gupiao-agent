@@ -12,14 +12,25 @@ from .models import EntityScope, EvidenceRecord, VerificationState
 EvidenceKey = tuple[str, str, EntityScope, str | None, str | None]
 
 
-def values_match(a: Decimal, b: Decimal, relative_tolerance: Decimal) -> bool:
+def values_match(
+    a: Decimal, b: Decimal, relative_tolerance: Decimal,
+    absolute_tolerance: Decimal = Decimal("1"),
+) -> bool:
     """使用相对容差与 1 元绝对下限比较数值。"""
-    if relative_tolerance < 0:
-        raise ValueError("relative_tolerance 不能为负数")
+    if relative_tolerance < 0 or absolute_tolerance < 0:
+        raise ValueError("容差不能为负数")
     return abs(a - b) <= max(
         max(abs(a), abs(b)) * relative_tolerance,
-        Decimal("1"),
+        absolute_tolerance,
     )
+
+
+def _absolute_tolerance_for_unit(unit: str | None) -> Decimal:
+    """仅金额单位使用折算后的 1 元下限；未知口径不套用金额容差。"""
+    return {
+        "yuan": Decimal("1"), "元": Decimal("1"),
+        "万元": Decimal("0.0001"), "亿元": Decimal("0.00000001"),
+    }.get(unit, Decimal("0"))
 
 
 @dataclass(frozen=True)
@@ -95,7 +106,8 @@ class EvidenceResolver:
             mismatches = [
                 (left, right)
                 for left, right in cross_source_pairs
-                if not values_match(left.value, right.value, self.relative_tolerance)
+                if not values_match(left.value, right.value, self.relative_tolerance,
+                                    _absolute_tolerance_for_unit(key[3]))
             ]
 
             if mismatches:
