@@ -56,7 +56,7 @@
 方案 | 设计文档 | 实施计划 | 实现状态 | 可执行性 | 实现证据 | 更新日期
 --- | --- | --- | --- | --- | --- | ---
 | <a id="financial-upgrade-baseline"></a>财务分析升级 1：质量基线 | [总体设计](specs/2026-11-16-financial-analysis-upgrade.md) | [阶段计划](plans/2026-11-16-financial-quality-baseline.md) | 实施中 | — | `7d3d943`、`b0c54de` 支持独立标注比对及冲突处理；本地长江电力 2025 年报第 6 页人工核对四项：数值 4/4、直接 PDF 数值页码证据 0/4；不代表整体质量，真实模型评测和更多人工标注尚未完成 | 2026-11-16 |
-| <a id="financial-upgrade-facts"></a>财务分析升级 2：事实与计算 | [阶段设计](specs/2026-11-16-financial-facts.md) | 未创建 | 实施中 | — | `7d3d943` 修正单位容差；`b95a689` 修正每股收益单位和归母权益映射；统一事实、公式和血缘尚未完成 | 2026-11-16 |
+| <a id="financial-upgrade-facts"></a>财务分析升级 2：事实与计算 | [阶段设计](specs/2026-11-16-financial-facts.md) | 未创建 | 实施中 | — | `7d3d943` 修正单位容差；`b95a689` 修正每股收益单位和归母权益映射；`810e877` 隔离报告身份与调整状态；统一事实、公式和血缘尚未完成 | 2026-11-16 |
 | <a id="financial-upgrade-evidence"></a>财务分析升级 3：定向证据与 OCR | [阶段设计](specs/2026-11-16-financial-evidence.md) | 未创建 | 待实现 | 先补计划 | 依赖阶段 2 | 2026-11-16 |
 | <a id="financial-upgrade-judgment"></a>财务分析升级 4：经营与风险判断 | [阶段设计](specs/2026-11-16-financial-judgment.md) | 未创建 | 待实现 | 先补计划 | 与股票分析 B 协调，依赖 A 公共能力验收 | 2026-11-16 |
 | <a id="financial-upgrade-peers"></a>财务分析升级 5：同业与持续评估 | [阶段设计](specs/2026-11-16-financial-peers.md) | 未创建 | 待实现 | 先补计划 | 依赖可比事实及评测基线 | 2026-11-16 |
