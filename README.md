@@ -305,6 +305,8 @@ python3 scripts/evaluate_financial_artifact.py --gold /path/to/gold.json \
 
 标注格式为 `{"report_id":"报告ID","facts":[{"metric":"revenue","period":"2025-12-31","scope":"consolidated","unit":"yuan","value":"100","page":3}]}`；页码可省略。输出不能覆盖已有文件，包含匹配数、总数和输入文件哈希。结果衡量证据目录中是否存在匹配数据，不证明分析结论被证实，也不代表真实模型质量已通过评测。
 
+AKShare 新生成的基本/稀释每股收益使用 `yuan/share` 单位；仅有股东权益合计时不再当作归母权益。已有分析结果不会自动重算。
+
 ## 目录结构
 
 ```
