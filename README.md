@@ -307,6 +307,8 @@ python3 scripts/evaluate_financial_artifact.py --gold /path/to/gold.json \
 
 AKShare 新生成的基本/稀释每股收益使用 `yuan/share` 单位；仅有股东权益合计时不再当作归母权益。已有分析结果不会自动重算。
 
+新财报分析可在输入口径一致且证据可用时，以程序计算净利率及经营现金流/净利润比，并向模型提供计算及输入证据；结论仍需核对来源，不代表投资判断已被证实。
+
 ## 目录结构
 
 ```

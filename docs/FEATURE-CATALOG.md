@@ -100,7 +100,7 @@
 
 | 项目 | 定位信息 |
 | --- | --- |
-| 核心代码 | `financial_report_fetcher/analyzer.py`、`analysis_ai.py`、`analysis_pipeline.py`、`analysis_result.py`、`facts.py`、`financial_report_fetcher/evidence/models.py`、`financial_report_fetcher/evidence/resolver.py`、`financial_report_fetcher/evidence/ocr.py`、`financial_report_fetcher/evidence/structured.py` |
+| 核心代码 | `financial_report_fetcher/analyzer.py`、`analysis_ai.py`、`analysis_pipeline.py`、`analysis_result.py`、`facts.py`、`financial_calculations.py`、`financial_report_fetcher/evidence/models.py`、`financial_report_fetcher/evidence/resolver.py`、`financial_report_fetcher/evidence/ocr.py`、`financial_report_fetcher/evidence/structured.py` |
 | 前端 | `webapp/static/analysis_workflow.js`、`webapp/static/analysis_visualizations.js`、`webapp/static/app.js` |
 | 数据契约 | `Evidence`、`FinancialFact`、`ValidationSummary`；当前分析文档为 `schema_version=3`（含可视化时为 `4`），携带 `evidence_catalog` / `evidence_summary` 与 `facts` / `validation`；`schema_version=2` 仅为旧版 `AnalysisReport` 兼容路径，读取时归入 `LegacyAnalysisDocument` |
 | 关键不变量 | 数值事实须经过有限值、期间、单位和范围校验；证据冲突不得伪造单一确定结论；OCR 失败时保留已完成内容并标记降级 |
@@ -109,6 +109,7 @@
 
 **变更记录**
 
+- `21de1f8`：单报告快速与主题分析输入增加同来源、同报告、主体、期间、单位、币种及调整口径的净利率和经营现金流/净利润比，程序计算记录两个输入证据 ID；缺少可比数据、冲突、分母非正或计算溢出时不计算。同一 Tushare 报表类型才可组合。当前要求模型引用输入，但尚未形成完整的结论级公式核验；聚焦回归 93 passed、1 skipped。
 - `d903f1e`：财报主题和用户关注点可在文本页内选择命中位置附近的有界片段；超出页数上限时优先保留命中页，未命中保留原抽样。证据 ID 与单页边界不变，不保证语义检索召回；聚焦回归 66 passed、1 skipped。
 - `90e15c1`：OCR 补充证据冲突时，从最终报告移除依赖冲突证据的快速结论和主题，保留冲突状态并标 partial；不代表已完成 OCR 主题增量重分析。聚焦回归 53 passed、1 skipped。
 - `8512db2`：OCR 页面异常保留已有结果，记录失败页并将报告标为 partial；聚焦回归 52 passed、1 skipped。
