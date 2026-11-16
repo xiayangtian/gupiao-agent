@@ -53,4 +53,6 @@ def test_parent_profit_margin_is_separate_from_total_profit_margin():
     results = {row["metric"]: row for row in derive_financial_ratios([revenue, profit, parent])}
     assert results["net_profit_margin"]["value"] == "20"
     assert results["parent_net_profit_margin"]["value"] == "15"
+    assert results["net_profit_margin"]["label"] == "净利率（全部净利润）"
+    assert results["parent_net_profit_margin"]["label"] == "归母净利率"
     assert set(results["parent_net_profit_margin"]["evidence_ids"]) == {revenue.stable_id, parent.stable_id}

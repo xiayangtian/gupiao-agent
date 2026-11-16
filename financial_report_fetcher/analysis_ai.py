@@ -49,6 +49,7 @@ _RATIO_PATTERN = re.compile(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*([%％倍])")
 
 def _missing_calculation_inputs(text: str, evidence_ids: Sequence[str], calculations: Sequence[dict]) -> bool:
     """识别与本次计算一致的指标数值，要求引用全部输入。"""
+    matched: dict[tuple[str, str, str], list[dict]] = {}
     for calculation in calculations:
         labels = _CALCULATION_LABELS.get(calculation["metric"], ())
         if calculation["metric"] == "net_profit_margin":
@@ -63,9 +64,11 @@ def _missing_calculation_inputs(text: str, evidence_ids: Sequence[str], calculat
                 same = unit == calculation["unit"] and Decimal(match.group(1)) == Decimal(calculation["value"])
             except InvalidOperation:
                 same = False
-            if same and not set(calculation["evidence_ids"]).issubset(evidence_ids):
-                return True
-    return False
+            if same:
+                key = (calculation["metric"], calculation["value"], calculation["unit"])
+                matched.setdefault(key, []).append(calculation)
+    return any(not any(set(item["evidence_ids"]).issubset(evidence_ids) for item in candidates)
+               for candidates in matched.values())
 STRUCTURE_VISUALIZATION_PROMPT = (
     "你是财报结构数据抽取器。仅根据输入的 PDF 原文页证据输出 JSON；"
     "禁止计算、估算、补全或使用未输入证据。每行必须是本报告期合并口径的原始披露，"
@@ -326,6 +329,7 @@ class AiQuickAnalyzer:
                 "你是财报快速分析器。只基于给定证据输出 JSON；不得补全未披露数据。"
                 "格式为 conclusions 数组，每项包含 conclusion_id、claim、key_data、"
                 "significance、evidence_ids。使用程序计算值时必须引用该计算的全部 evidence_ids；"
+                "净利润与归母净利润及其比率必须区分，明确各自口径，不得混用。"
                 "优先用户关注方向，最多输出指定数量。"
             ),
             prompt={
@@ -453,6 +457,7 @@ class AiInsightAnalyzer:
             system=(
                 "你是财报深度分析器。只分析给定动态主题并引用证据 ID。"
                 "使用程序计算值时必须引用该计算的全部 evidence_ids。"
+                "净利润与归母净利润及其比率必须区分，明确各自口径，不得混用。"
                 "输出 findings 数组，每项包含 claim、significance、evidence_ids、"
                 "highlight_spans(最多2项)、risk_state；未披露内容不要输出。"
             ),

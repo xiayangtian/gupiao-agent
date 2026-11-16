@@ -221,6 +221,20 @@ def test_parent_margin_does_not_require_total_profit_evidence():
     assert [item.conclusion_id for item in result.conclusions] == ["parent"]
 
 
+def test_equal_ratios_from_two_providers_need_only_one_complete_lineage():
+    from financial_report_fetcher.evidence.models import SourceLocator
+
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    revenue2 = replace(_record("revenue2"), source_locator=SourceLocator(provider="other", record_id="r"))
+    profit2 = replace(_record("profit2"), fact_name="net_profit", value=Decimal("20"),
+                      source_locator=SourceLocator(provider="other", record_id="p"))
+    ai = FakeAi({"conclusions": [{"conclusion_id": "valid", "claim": "净利率为20%", "significance": "盈利水平",
+                                   "evidence_ids": [revenue.stable_id, profit.stable_id]}]})
+    result = AiQuickAnalyzer(ai).analyze([revenue, profit, revenue2, profit2], ())
+    assert [item.conclusion_id for item in result.conclusions] == ["valid"]
+
+
 def test_quick_analyzer_retries_empty_json_response_once():
     ai = SequenceAi(["", '{"conclusions": []}'])
 

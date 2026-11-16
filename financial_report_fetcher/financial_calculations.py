@@ -40,10 +40,10 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
     for key, metrics in sorted(groups.items(), key=lambda item: str(item[0])):
         revenue, profit, parent_profit, cash = (one(metrics[name]) for name in
                                                  ("revenue", "net_profit", "parent_net_profit", "operating_cash_flow"))
-        for name, numerator, denominator, multiplier, unit in (
-            ("net_profit_margin", profit, revenue, Decimal("100"), "%"),
-            ("parent_net_profit_margin", parent_profit, revenue, Decimal("100"), "%"),
-            ("operating_cash_to_profit", cash, profit, Decimal("1"), "倍"),
+        for name, label, numerator, denominator, multiplier, unit in (
+            ("net_profit_margin", "净利率（全部净利润）", profit, revenue, Decimal("100"), "%"),
+            ("parent_net_profit_margin", "归母净利率", parent_profit, revenue, Decimal("100"), "%"),
+            ("operating_cash_to_profit", "经营现金流/全部净利润", cash, profit, Decimal("1"), "倍"),
         ):
             if not numerator or not denominator or denominator.value <= 0:
                 continue
@@ -53,7 +53,7 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
                     value = (numerator.value / denominator.value * multiplier).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
             except DecimalException:
                 continue
-            results.append({"metric": name, "value": format(value, "f").rstrip("0").rstrip("."),
+            results.append({"metric": name, "label": label, "value": format(value, "f").rstrip("0").rstrip("."),
                             "unit": unit, "report_id": key[0], "period": key[1],
                             "entity_scope": key[2], "formula": f"{numerator.fact_name}/{denominator.fact_name}"
                             + ("*100" if multiplier == 100 else ""),
