@@ -482,8 +482,9 @@ class ProgressiveAnalysisPipeline:
         pages: Sequence[int],
         emit: EventEmitter,
         stop_event: Event,
-    ) -> list[EvidenceRecord]:
+    ) -> tuple[list[EvidenceRecord], list[AnalysisError]]:
         records: list[EvidenceRecord] = []
+        errors: list[AnalysisError] = []
         for page in pages:
             if stop_event.is_set():
                 break
@@ -493,12 +494,16 @@ class ProgressiveAnalysisPipeline:
                     request.pdf_path, request.report_id, [page]
                 ))
             except Exception as exc:
+                errors.append(AnalysisError(
+                    stage="ocr", item_id=str(page), code="OCR_PAGE_FAILED",
+                    message=str(exc), retryable=True,
+                ))
                 emit("extraction.page_completed", {
                     "phase": "ocr", "page": page, "status": "failed", "error": str(exc)
                 })
                 continue
             emit("extraction.page_completed", {"phase": "ocr", "page": page, "status": "completed"})
-        return records
+        return records, errors
 
     def _finish_cancelled(
         self, document: AnalysisDocument, request: AnalysisPipelineRequest, emit: EventEmitter
@@ -659,8 +664,9 @@ class ProgressiveAnalysisPipeline:
                         "visualizations": visualizations.to_dict(),
                     })
 
-        ocr_records, ocr_ms = ocr_future.result()
+        (ocr_records, ocr_errors), ocr_ms = ocr_future.result()
         document.performance["ocr_ms"] = ocr_ms
+        document.errors.extend(ocr_errors)
         if stop_event.is_set():
             document.performance["total_ms"] = round((perf_counter() - started_at) * 1000, 3)
             return self._finish_cancelled(document, request, emit)

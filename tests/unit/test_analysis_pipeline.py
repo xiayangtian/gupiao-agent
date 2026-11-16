@@ -556,6 +556,21 @@ def _request():
     )
 
 
+def test_ocr_page_failure_keeps_completed_sections_but_marks_report_partial(tmp_path):
+    class FailedOcr:
+        def enrich(self, pdf_path, report_id, pages):
+            raise RuntimeError("OCR unavailable")
+
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = FailedOcr()
+    events = []
+    result = pipeline.run(_request(), lambda kind, data: events.append((kind, data)), Event())
+    assert result.stage == "partial"
+    assert result.quick is not None
+    assert any(error.stage == "ocr" and error.item_id == "1" for error in result.errors)
+    assert events[-1][0] == "job.partial"
+
+
 def test_pipeline_persists_visualizations_and_emits_ready_event(tmp_path):
     visualizer = FakeStructureVisualizer()
     pipeline, _ = _pipeline(tmp_path, structure_visualizer=visualizer)
