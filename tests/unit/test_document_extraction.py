@@ -86,3 +86,16 @@ def test_document_extractor_uses_injected_visual_estimator(tmp_path):
 
     assert result.pages[0].visual_area_ratio == 0.9
     assert result.pages[0].needs_ocr is True
+
+
+def test_document_fragments_apply_page_transformation_matrix():
+    class TransformedPage:
+        def extract_text(self, visitor_text):
+            matrix = [1, 0, 0, -1, 10, 800]
+            visitor_text("表头", matrix, [1, 0, 0, 1, 100, 100], None, 12)
+            visitor_text("数据", matrix, [1, 0, 0, 1, 100, 120], None, 12)
+            return "表头\n数据"
+
+    text, fragments = DocumentExtractor._page_text_and_fragments(TransformedPage())
+    assert text == "表头\n数据"
+    assert [(item.x, item.y) for item in fragments] == [(110, 700), (110, 680)]

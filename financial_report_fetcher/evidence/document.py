@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -49,7 +50,7 @@ class DocumentExtraction:
     report_id: str
     pdf_hash: str
     pages: tuple[DocumentPage, ...]
-    parser_version: str = "pypdf-page-v1"
+    parser_version: str = "pypdf-page-v2"
 
     def __post_init__(self) -> None:
         if not self.report_id.strip():
@@ -135,7 +136,7 @@ def _sha256_file(path: str) -> str:
 class DocumentExtractor:
     """保留整份 PDF 的逐页原生文本，并标记需要视觉增强的页面。"""
 
-    parser_version = "pypdf-page-v1"
+    parser_version = "pypdf-page-v2"
 
     def __init__(
         self,
@@ -161,10 +162,18 @@ class DocumentExtractor:
     def _page_text_and_fragments(page: Any) -> tuple[str, tuple[DocumentTextFragment, ...]]:
         fragments: list[DocumentTextFragment] = []
 
-        def visitor(text: str, _cm: Any, tm: Any, _font: Any, _size: Any) -> None:
-            if not text or not text.strip() or not isinstance(tm, (list, tuple)) or len(tm) < 6:
+        def visitor(text: str, cm: Any, tm: Any, _font: Any, _size: Any) -> None:
+            if (not text or not text.strip() or not isinstance(tm, (list, tuple)) or len(tm) < 6
+                    or not isinstance(cm, (list, tuple)) or len(cm) < 6):
                 return
-            fragments.append(DocumentTextFragment(text.strip(), float(tm[4]), float(tm[5])))
+            try:
+                x, y = float(tm[4]), float(tm[5])
+                a, b, c, d, e, f = (float(value) for value in cm[:6])
+                page_x, page_y = a * x + c * y + e, b * x + d * y + f
+            except (TypeError, ValueError, OverflowError):
+                return
+            if math.isfinite(page_x) and math.isfinite(page_y):
+                fragments.append(DocumentTextFragment(text.strip(), page_x, page_y))
 
         try:
             text = page.extract_text(visitor_text=visitor) or ""

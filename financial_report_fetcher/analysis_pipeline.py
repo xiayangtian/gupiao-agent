@@ -46,6 +46,7 @@ EventEmitter = Callable[[str, dict[str, Any]], None]
 _PARENT_SHEET_PATTERN = re.compile(
     r"母公司\s*(资产负债表|利润表|现金流量表|所有者权益变动表)"
 )
+_CONSOLIDATED_SHEET_TITLE = re.compile(r"(?m)^\s*合并\s*(资产负债表|利润表|现金流量表)\s*$")
 _CURRENT_PERIOD_CELL_FIELD = "current_period_pdf_cell"
 _NUMERIC_CELL_PATTERN = re.compile(r"[-−]?\d[\d,，]*(?:\.\d+)?")
 _PERIOD_NUMBER_PATTERN = re.compile(r"\d+")
@@ -54,6 +55,7 @@ _MAX_HEADER_ROW_DISTANCE = 500
 # 只有这些明确的报表表头才可定义行名列。没有可识别的标签列时宁可不生成
 # 结构图证据，也不能把本期列左侧的上期/附注列误传给模型。
 _ROW_LABEL_HEADERS = frozenset({"项目", "项目名称", "科目"})
+_UNSAFE_PERIOD_HEADER = re.compile(r"增加|减少|变动|计入|转入|转出|摊销|折旧|减值|发生")
 
 _TOPIC_STRONG_KEYWORDS = {
     "profit_structure": ("营业收入", "营业成本", "净利润", "利润总额", "毛利"),
@@ -207,7 +209,8 @@ class ProgressiveAnalysisPipeline:
         unique: dict[str, EvidenceRecord] = {}
         for page in extracted.pages:
             text = page.text.strip()
-            if not text or _page_entity_scope(text) is not EntityScope.CONSOLIDATED:
+            if (not text or _page_entity_scope(text) is not EntityScope.CONSOLIDATED
+                    or not _CONSOLIDATED_SHEET_TITLE.search(text)):
                 continue
             for record in cls._current_period_cell_records(extracted, page, period):
                 unique.setdefault(record.stable_id, record)
@@ -229,8 +232,9 @@ class ProgressiveAnalysisPipeline:
         headers = [
             (fragment, sorted(line, key=lambda item: float(item.x)))
             for line in lines.values() for fragment in line
-            if "本期" in fragment.text
-            or (target and _normalized_period_digits(fragment.text) == target)
+            if not _UNSAFE_PERIOD_HEADER.search(fragment.text)
+            and (fragment.text.strip() in {"本期", "本期金额", "本期数", "期末余额", "期末数"}
+                 or (target and _normalized_period_digits(fragment.text) == target))
         ]
         if not headers:
             return []
@@ -311,7 +315,7 @@ class ProgressiveAnalysisPipeline:
                     fragment for fragment in line
                     if left_boundary < float(fragment.x) < right_boundary
                 ]
-                if not label_cells:
+                if not label_cells or not any(re.search(r"[\u4e00-\u9fffA-Za-z]", item.text) for item in label_cells):
                     continue
                 # 证据摘录只能由明确的标签列和本期列构成；上期/附注列的数值、
                 # 破折号或任何文本都不能进入模型上下文。

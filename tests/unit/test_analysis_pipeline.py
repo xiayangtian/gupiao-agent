@@ -385,6 +385,34 @@ def test_current_period_evidence_rejects_row_number_as_financial_label():
     assert not ProgressiveAnalysisPipeline.visualization_cell_records(extraction, "2025-12-31")
 
 
+def test_visualization_evidence_rejects_increase_column_and_numeric_label():
+    def extraction(header, label):
+        return DocumentExtraction(
+            report_id="600900:2025-12-31:annual", pdf_hash="a" * 64,
+            pages=(DocumentPage(1, "合并资产负债表", 6, 0, 0.5, 0.5, 0.9, False,
+                fragments=(DocumentTextFragment("项目", 80, 700),
+                           DocumentTextFragment(header, 300, 700),
+                           DocumentTextFragment("上期", 330, 700),
+                           DocumentTextFragment(label, 80, 680),
+                           DocumentTextFragment("100", 300, 680))),),
+        )
+    assert not ProgressiveAnalysisPipeline.visualization_cell_records(extraction("本期增加金额", "存货"), "2025-12-31")
+    assert not ProgressiveAnalysisPipeline.visualization_cell_records(extraction("本期", "123"), "2025-12-31")
+
+
+def test_visualization_evidence_rejects_unclassified_notes_table():
+    extraction = DocumentExtraction(
+        report_id="600900:2025-12-31:annual", pdf_hash="b" * 64,
+        pages=(DocumentPage(1, "附注：明细变动表", 6, 0, 0.5, 0.5, 0.9, False,
+            fragments=(DocumentTextFragment("项目", 80, 700),
+                       DocumentTextFragment("期末余额", 300, 700),
+                       DocumentTextFragment("上期", 330, 700),
+                       DocumentTextFragment("合计", 80, 680),
+                       DocumentTextFragment("100", 300, 680))),),
+    )
+    assert not ProgressiveAnalysisPipeline.visualization_cell_records(extraction, "2025-12-31")
+
+
 def test_pdf_records_without_positioned_current_period_header_do_not_create_visualization_evidence():
     extraction = DocumentExtraction(
         report_id="600900:2025-12-31:annual", pdf_hash="e" * 64,
