@@ -104,11 +104,12 @@
 | 前端 | `webapp/static/analysis_workflow.js`、`webapp/static/analysis_visualizations.js`、`webapp/static/app.js` |
 | 数据契约 | `Evidence`、`FinancialFact`、`ValidationSummary`；当前分析文档为 `schema_version=3`（含可视化时为 `4`），携带 `evidence_catalog` / `evidence_summary` 与 `facts` / `validation`；`schema_version=2` 仅为旧版 `AnalysisReport` 兼容路径，读取时归入 `LegacyAnalysisDocument` |
 | 关键不变量 | 数值事实须经过有限值、期间、单位和范围校验；证据冲突不得伪造单一确定结论；OCR 失败时保留已完成内容并标记降级 |
-| 验证 | `tests/unit/test_s8_repairs.py`、`tests/unit/test_analysis_pipeline.py`、`test_analysis_result.py`、`test_facts.py`、`test_evidence_models.py`、`test_evidence_resolver.py`、`test_ocr_enrichment.py`、`test_structured_data.py` |
+| 验证 | `tests/unit/test_s8_repairs.py`、`tests/unit/test_analysis_pipeline.py`、`test_analysis_result.py`、`test_facts.py`、`test_evidence_models.py`、`test_evidence_resolver.py`、`test_ocr_enrichment.py`、`test_structured_data.py`、`tests/quality/test_financial_artifact_evaluation.py` |
 | 设计与记录 | [动态证据化财报分析](superpowers/specs/2026-09-01-动态证据化财报分析-design.md)、[财务结构可视化](superpowers/specs/2026-09-10-财务结构可视化-design.md) |
 
 **变更记录**
 
+- `7d3d943`：来源比较的 1 元绝对容差按金额单位折算，百分比等未知单位不套用金额下限；新增独立标注与分析产物证据比对，空样本准确率及无耗时数据返回 null。页码匹配不等于完整论断支持；真实报告与人工质量复核尚未执行。
 - `5aa99f7`：AI 请求头或编码无效时改为固定错误提示，避免泄露密钥；其他错误处理保持原路径，分析事件与 SSE 保留安全提示。
 - 历史实现已在设计台账中确认；原始合并记录缺失，详见[动态证据化财报分析](superpowers/DESIGN-REGISTRY.md#dynamic-evidence-analysis)等台账条目。
 

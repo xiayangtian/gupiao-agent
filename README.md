@@ -293,9 +293,17 @@ python3 scripts/evaluate_analysis_quality.py \
   --output /tmp/analysis-quality.json
 ```
 
-如需核对本地真实年报，设置 `GOLDEN_REPORT_DIR` 指向 PDF 目录；未设置时真实报告测试会明确跳过，
-不影响确定性的离线集成测试。指标包含数值准确率、主体口径准确率、无证据确定性结论数、
-未解决冲突自动选择数、低证据主题过滤数，以及快速/完整阶段时延。
+该命令只统计预制 fixture；`GOLDEN_REPORT_DIR` 仅用于检查清单中的本地 PDF 是否存在，
+不运行真实报告分析。无样本的准确率与耗时为 `null`。
+
+可将已完成的 v3/v4 单报告分析 JSON 与独立人工标注 JSON 比较：
+
+```bash
+python3 scripts/evaluate_financial_artifact.py --gold /path/to/gold.json \
+  --document /path/to/analysis.json --output /tmp/financial-eval-new.json
+```
+
+标注格式为 `{"report_id":"报告ID","facts":[{"metric":"revenue","period":"2025-12-31","scope":"consolidated","unit":"yuan","value":"100","page":3}]}`；页码可省略。输出不能覆盖已有文件，包含匹配数、总数和输入文件哈希。结果衡量证据目录中是否存在匹配数据，不证明分析结论被证实，也不代表真实模型质量已通过评测。
 
 ## 目录结构
 
