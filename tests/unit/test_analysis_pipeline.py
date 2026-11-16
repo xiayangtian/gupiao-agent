@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from decimal import Decimal
 from threading import Event
 
@@ -569,6 +570,23 @@ def test_ocr_page_failure_keeps_completed_sections_but_marks_report_partial(tmp_
     assert result.quick is not None
     assert any(error.stage == "ocr" and error.item_id == "1" for error in result.errors)
     assert events[-1][0] == "job.partial"
+
+
+def test_ocr_conflict_removes_unsupported_quick_claim_and_marks_partial(tmp_path):
+    class ConflictOcr:
+        def enrich(self, pdf_path, report_id, pages):
+            return [replace(_record("ocr-1", source_type=SourceType.OCR_TEXT, page=pages[0]),
+                            value=Decimal("120"), source_locator=SourceLocator(provider="ocr", page=pages[0]))]
+
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = ConflictOcr()
+    events = []
+    result = pipeline.run(_request(), lambda kind, data: events.append((kind, data)), Event())
+    assert result.stage == "partial"
+    assert result.quick is not None and result.quick.conclusions == []
+    assert result.sections == []
+    assert any(error.code == "evidence_conflict" for error in result.errors)
+    assert events[-1][1]["analysis"]["quick"]["conclusions"] == []
 
 
 def test_pipeline_persists_visualizations_and_emits_ready_event(tmp_path):

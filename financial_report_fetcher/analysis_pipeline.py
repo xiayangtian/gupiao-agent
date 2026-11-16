@@ -675,8 +675,34 @@ class ProgressiveAnalysisPipeline:
             catalog_records = [*merged.records, *visualization_evidence]
             document.evidence_catalog = self._catalog(catalog_records)
             document.evidence_summary = self._summary(catalog_records)
+            conflict_ids = {
+                record.stable_id for record in merged.records
+                if record.verification_state is VerificationState.CONFLICT
+            }
+            if conflict_ids:
+                if document.quick is not None:
+                    document.quick.conclusions = [
+                        item for item in document.quick.conclusions
+                        if not conflict_ids.intersection(item.evidence_ids)
+                    ]
+                document.sections = [
+                    section for section in document.sections
+                    if not conflict_ids.intersection(
+                        next((candidate.evidence_ids for candidate in candidates
+                              if candidate.candidate_id == section.section_id), ())
+                    ) and not any(conflict_ids.intersection(finding.evidence_ids)
+                                  for finding in section.findings)
+                ]
+                document.observations = [
+                    item for item in document.observations
+                    if not conflict_ids.intersection(item.evidence_ids)
+                ]
+                document.errors.append(AnalysisError(
+                    "ocr", None, "evidence_conflict",
+                    "OCR 补充证据存在冲突，相关结论已移除，需重新核验。", True,
+                ))
             correct = getattr(self.quick_analyzer, "correct", None)
-            if callable(correct) and document.quick is not None:
+            if not conflict_ids and callable(correct) and document.quick is not None:
                 corrections = list(correct(document.quick, merged.records) or ())
                 for correction in corrections:
                     document.quick.corrections.append(correction)
