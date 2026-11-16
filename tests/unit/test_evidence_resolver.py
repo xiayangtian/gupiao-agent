@@ -63,6 +63,14 @@ def test_duplicate_records_from_one_provider_do_not_self_verify():
     assert any("独立来源" in warning for warning in result.warnings)
 
 
+def test_disagreeing_records_from_one_provider_remain_conflicted():
+    first = _record("100", provider="akshare")
+    second = replace(_record("120", provider="akshare"), content_hash="revised")
+    result = EvidenceResolver().resolve([first, second])
+    assert len(result.conflicts) == 1
+    assert all(record.verification_state is VerificationState.CONFLICT for record in result.records)
+
+
 def test_parent_and_consolidated_are_never_merged():
     """母公司与合并报表即使数值相同也必须属于不同组。"""
     result = EvidenceResolver().resolve([

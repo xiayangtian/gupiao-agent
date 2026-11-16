@@ -107,7 +107,8 @@ class EvidenceResolver:
             ]
             mismatches = [
                 (left, right)
-                for left, right in cross_source_pairs
+                for index, left in enumerate(numeric)
+                for right in numeric[index + 1:]
                 if not values_match(left.value, right.value, self.relative_tolerance,
                                     _absolute_tolerance_for_unit(key[3]))
             ]
@@ -120,7 +121,7 @@ class EvidenceResolver:
                 conflicts.append(EvidenceConflict(
                     key=key,
                     evidence_ids=tuple(record.stable_id for record in group),
-                    reason="独立来源数值超出允许容差，未自动选择任一值",
+                    reason="同口径证据数值超出允许容差，未自动选择任一值",
                 ))
             elif len(sources) >= 2 and cross_source_pairs and len(numeric) == len(group):
                 updated = tuple(
