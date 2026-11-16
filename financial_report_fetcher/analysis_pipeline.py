@@ -14,6 +14,7 @@ from time import perf_counter
 from typing import Any, Callable, Sequence
 
 from .analysis_config import AnalysisConfig
+from .evidence.document import DocumentTextFragment
 from .analysis_result import (
     AnalysisDocument,
     AnalysisError,
@@ -56,6 +57,45 @@ _MAX_HEADER_ROW_DISTANCE = 500
 # 结构图证据，也不能把本期列左侧的上期/附注列误传给模型。
 _ROW_LABEL_HEADERS = frozenset({"项目", "项目名称", "科目"})
 _UNSAFE_PERIOD_HEADER = re.compile(r"增加|减少|变动|计入|转入|转出|摊销|折旧|减值|发生")
+_STRICT_STATEMENT_LABELS = frozenset({
+    "货币资金", "营业收入", "营业总收入", "营业成本", "营业总成本", "营业利润", "利润总额", "净利润",
+    "资产总计", "负债合计", "所有者权益合计", "股东权益合计", "经营活动产生的现金流量净额",
+    "投资活动产生的现金流量净额", "筹资活动产生的现金流量净额",
+})
+_FULL_DATE_HEADER = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日")
+
+
+def _combine_split_date_headers(line: Sequence[Any]) -> list[Any]:
+    """只在明确的项目/附注/双日期表头中合并被拆分的日期片段。"""
+    ordered = sorted(line, key=lambda item: float(item.x))
+    if not {"项目", "附注"}.issubset({item.text.strip() for item in ordered}):
+        return ordered
+    combined: list[Any] = []
+    index = 0
+    while index < len(ordered):
+        first = ordered[index]
+        if re.fullmatch(r"\d{4}", first.text.strip()):
+            parts = [first.text.strip()]
+            end = index + 1
+            while end < len(ordered) and end - index <= 8:
+                item = ordered[end]
+                token = item.text.strip()
+                if not re.fullmatch(r"\d+|[年月日]", token) or float(item.x) - float(ordered[end - 1].x) > 35:
+                    break
+                parts.append(token)
+                end += 1
+                if token == "日":
+                    break
+            date_text = "".join(parts)
+            if _FULL_DATE_HEADER.fullmatch(date_text):
+                combined.append(DocumentTextFragment(date_text, float(first.x), float(first.y)))
+                index = end
+                continue
+        combined.append(first)
+        index += 1
+    if sum(bool(_FULL_DATE_HEADER.fullmatch(item.text.strip())) for item in combined) != 2:
+        return ordered
+    return combined
 
 _TOPIC_STRONG_KEYWORDS = {
     "profit_structure": ("营业收入", "营业成本", "净利润", "利润总额", "毛利"),
@@ -229,6 +269,7 @@ class ProgressiveAnalysisPipeline:
             if not isinstance(text, str) or not text.strip():
                 continue
             lines.setdefault(round(float(getattr(fragment, "y", 0.0)) / 2), []).append(fragment)
+        lines = {row: _combine_split_date_headers(line) for row, line in lines.items()}
         headers = [
             (fragment, sorted(line, key=lambda item: float(item.x)))
             for line in lines.values() for fragment in line
@@ -311,6 +352,22 @@ class ProgressiveAnalysisPipeline:
                     fragment for fragment in line
                     if label_left_boundary <= float(fragment.x) < label_right_boundary
                 ]
+                # 某些 PDF 的列标题居中、行名左对齐；只有双日期和附注列明确，
+                # 且该行存在唯一受控科目及上期数值时，才允许标题左侧的行名。
+                date_headers = [item for item in header_line if _FULL_DATE_HEADER.fullmatch(item.text.strip())]
+                if (not label_cells and len(date_headers) == 2 and date_headers[0] is header
+                        and _normalized_period_digits(date_headers[0].text) > _normalized_period_digits(date_headers[1].text)
+                        and re.search(r"单位\s*[：:]\s*元(?:\s|$)", page.text)
+                        and re.search(r"币种\s*[：:]\s*人民币", page.text)
+                        and any(item.text.strip() == "附注" for item in header_line)):
+                    named = [item for item in line if item.text.strip() in _STRICT_STATEMENT_LABELS
+                             and 0 <= float(item.x) < label_x]
+                    prior_x = float(date_headers[1].x)
+                    prior_values = [item for item in line if float(item.x) >= (header_x + prior_x) / 2
+                                    and _NUMERIC_CELL_PATTERN.fullmatch(item.text.strip())]
+                    current_values = [item for item in cells if _NUMERIC_CELL_PATTERN.fullmatch(item.text.strip())]
+                    if len(named) == 1 and len(prior_values) == 1 and len(current_values) == 1 and len(cells) == 1:
+                        label_cells = named
                 current_cells = [
                     fragment for fragment in line
                     if left_boundary < float(fragment.x) < right_boundary

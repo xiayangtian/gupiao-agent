@@ -413,6 +413,32 @@ def test_visualization_evidence_rejects_unclassified_notes_table():
     assert not ProgressiveAnalysisPipeline.visualization_cell_records(extraction, "2025-12-31")
 
 
+def test_split_date_header_recovers_named_current_period_cell():
+    extraction = DocumentExtraction(
+        report_id="600900:2025-12-31:annual", pdf_hash="c" * 64,
+        pages=(DocumentPage(1, "合并资产负债表\n单位：元 币种：人民币", 80, 0, 0.5, 0, 0.9, False,
+            fragments=(DocumentTextFragment("项目", 147, 700), DocumentTextFragment("附注", 249, 700),
+                       DocumentTextFragment("2025", 308, 700), DocumentTextFragment("年", 332, 700),
+                       DocumentTextFragment("12", 345, 700), DocumentTextFragment("月", 358, 700),
+                       DocumentTextFragment("31", 372, 700), DocumentTextFragment("日", 385, 700),
+                       DocumentTextFragment("2024", 432, 700), DocumentTextFragment("年", 456, 700),
+                       DocumentTextFragment("12", 469, 700), DocumentTextFragment("月", 482, 700),
+                       DocumentTextFragment("31", 495, 700), DocumentTextFragment("日", 509, 700),
+                       DocumentTextFragment("货币资金", 100, 680), DocumentTextFragment("七、1", 250, 680),
+                       DocumentTextFragment("4,585,856,068.06", 326, 680), DocumentTextFragment("6,572,724,404.32", 447, 680))),),
+    )
+    cells = ProgressiveAnalysisPipeline.visualization_cell_records(extraction, "2025-12-31")
+    assert len(cells) == 1
+    assert "货币资金" in cells[0].text and "4,585,856,068.06" in cells[0].text
+    assert "6,572,724,404.32" not in cells[0].text
+    wrong_period = replace(extraction, pages=(replace(extraction.pages[0], text="合并资产负债表\n单位：元 币种：人民币"),))
+    assert not ProgressiveAnalysisPipeline.visualization_cell_records(wrong_period, "2024-12-31")
+    missing_unit = replace(extraction, pages=(replace(extraction.pages[0], text="合并资产负债表"),))
+    assert not ProgressiveAnalysisPipeline.visualization_cell_records(missing_unit, "2025-12-31")
+    ambiguous_page = replace(extraction.pages[0], fragments=extraction.pages[0].fragments + (DocumentTextFragment("999", 340, 680),))
+    assert not ProgressiveAnalysisPipeline.visualization_cell_records(replace(extraction, pages=(ambiguous_page,)), "2025-12-31")
+
+
 def test_pdf_records_without_positioned_current_period_header_do_not_create_visualization_evidence():
     extraction = DocumentExtraction(
         report_id="600900:2025-12-31:annual", pdf_hash="e" * 64,
