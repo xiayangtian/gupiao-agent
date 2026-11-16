@@ -235,6 +235,31 @@ def test_equal_ratios_from_two_providers_need_only_one_complete_lineage():
     assert [item.conclusion_id for item in result.conclusions] == ["valid"]
 
 
+def test_wrong_explicit_profit_margin_is_removed_but_change_is_not_misread():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    ids = [revenue.stable_id, profit.stable_id]
+    ai = FakeAi({"conclusions": [
+        {"conclusion_id": "wrong", "claim": "净利率为21%", "significance": "盈利水平", "evidence_ids": ids},
+        {"conclusion_id": "change", "claim": "净利率同比下降1%", "significance": "盈利水平", "evidence_ids": ids},
+    ]})
+    result = AiQuickAnalyzer(ai).analyze([revenue, profit], ())
+    assert [item.conclusion_id for item in result.conclusions] == ["change"]
+
+
+def test_profit_margin_accepts_consistent_display_rounding_and_complete_lineage():
+    revenue = replace(_record("revenue"), value=Decimal("300"))
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("100"))
+    ai = FakeAi({"conclusions": [
+        {"conclusion_id": "valid", "claim": "净利率约33.3%", "significance": "盈利水平",
+         "evidence_ids": [revenue.stable_id, profit.stable_id]},
+        {"conclusion_id": "missing", "claim": "净利率约33.3%", "significance": "盈利水平",
+         "evidence_ids": [profit.stable_id]},
+    ]})
+    result = AiQuickAnalyzer(ai).analyze([revenue, profit], ())
+    assert [item.conclusion_id for item in result.conclusions] == ["valid"]
+
+
 def test_quick_analyzer_retries_empty_json_response_once():
     ai = SequenceAi(["", '{"conclusions": []}'])
 

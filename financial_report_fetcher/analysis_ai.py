@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Mapping, Sequence
 
 from .analysis_config import AnalysisConfig
@@ -47,16 +47,40 @@ _CALCULATION_LABELS = {
 _RATIO_PATTERN = re.compile(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*([%％倍])")
 
 
+def _has_calculation_label(text: str, metric: str) -> bool:
+    labels = _CALCULATION_LABELS.get(metric, ())
+    if metric == "net_profit_margin":
+        return any(re.search(r"(?<!归母)(?<!母公司)" + re.escape(label), text) for label in labels)
+    return any(label in text for label in labels)
+
+
+def _unsupported_single_ratio(text: str, evidence_ids: Sequence[str], calculations: Sequence[dict]) -> bool:
+    """仅核对单指标、单数值的直接比率陈述；变化率与复杂句保守跳过。"""
+    if any(word in text for word in ("同比", "环比", "增长", "下降", "提升", "下滑", "变化", "百分点")):
+        return False
+    ratios = list(_RATIO_PATTERN.finditer(text))
+    metrics = {item["metric"] for item in calculations if _has_calculation_label(text, item["metric"])}
+    if len(ratios) != 1 or len(metrics) != 1:
+        return False
+    match = ratios[0]
+    unit = "%" if match.group(2) == "％" else match.group(2)
+    candidates = [item for item in calculations if item["metric"] in metrics and item["unit"] == unit]
+    if not candidates:
+        return False
+    stated = Decimal(match.group(1))
+    quantum = Decimal(1).scaleb(stated.as_tuple().exponent)
+    try:
+        return not any(Decimal(item["value"]).quantize(quantum, rounding=ROUND_HALF_UP) == stated
+                       and set(item["evidence_ids"]).issubset(evidence_ids) for item in candidates)
+    except InvalidOperation:
+        return True
+
+
 def _missing_calculation_inputs(text: str, evidence_ids: Sequence[str], calculations: Sequence[dict]) -> bool:
     """识别与本次计算一致的指标数值，要求引用全部输入。"""
     matched: dict[tuple[str, str, str], list[dict]] = {}
     for calculation in calculations:
-        labels = _CALCULATION_LABELS.get(calculation["metric"], ())
-        if calculation["metric"] == "net_profit_margin":
-            has_label = any(re.search(r"(?<!归母)(?<!母公司)" + re.escape(label), text) for label in labels)
-        else:
-            has_label = any(label in text for label in labels)
-        if not has_label:
+        if not _has_calculation_label(text, calculation["metric"]):
             continue
         for match in _RATIO_PATTERN.finditer(text):
             unit = "%" if match.group(2) == "％" else match.group(2)
@@ -361,10 +385,9 @@ class AiQuickAnalyzer:
             claim = str(raw.get("claim", "")).strip()
             if not conclusion_id or not claim:
                 continue
-            if _missing_calculation_inputs(
-                " ".join((claim, str(raw.get("key_data", "")), str(raw.get("significance", "")))),
-                ids, calculations,
-            ):
+            statement = " ".join((claim, str(raw.get("key_data", "")), str(raw.get("significance", ""))))
+            if (_missing_calculation_inputs(statement, ids, calculations)
+                    or _unsupported_single_ratio(statement, ids, calculations)):
                 continue
             state = (
                 VerificationState.VERIFIED
@@ -485,7 +508,8 @@ class AiInsightAnalyzer:
             significance = str(raw.get("significance", "")).strip()
             if not ids or not claim or not significance:
                 continue
-            if _missing_calculation_inputs(f"{claim} {significance}", ids, calculations):
+            if (_missing_calculation_inputs(f"{claim} {significance}", ids, calculations)
+                    or _unsupported_single_ratio(f"{claim} {significance}", ids, calculations)):
                 continue
             verified_risk = (
                 raw.get("risk_state") == "verified_risk"
