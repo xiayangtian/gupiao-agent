@@ -82,3 +82,10 @@ def test_duplicate_conflicting_actual_values_do_not_produce_a_match():
     row = {"fact_name": "revenue", "period": "2025", "entity_scope": "consolidated", "unit": "元", "value": "100", "verification_state": "single_source"}
     document = {"report_id": "demo", "stage": "completed", "evidence_catalog": {"a": row, "b": {**row, "value": "120"}}}
     assert evaluate_document({"report_id": "demo", "facts": [fact]}, document)["facts"] == {"matched": 0, "total": 1}
+
+
+def test_conflict_marker_blocks_matching_single_source_for_same_fact():
+    fact = {"metric": "revenue", "period": "2025", "scope": "consolidated", "unit": "元", "value": "100"}
+    row = {"fact_name": "revenue", "period": "2025", "entity_scope": "consolidated", "unit": "元", "value": "100", "verification_state": "single_source"}
+    document = {"report_id": "demo", "stage": "completed", "evidence_catalog": {"a": row, "b": {**row, "verification_state": "conflict"}}}
+    assert evaluate_document({"report_id": "demo", "facts": [fact]}, document)["facts"] == {"matched": 0, "total": 1}

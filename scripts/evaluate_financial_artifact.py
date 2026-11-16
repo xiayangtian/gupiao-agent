@@ -50,8 +50,9 @@ def evaluate_document(gold: dict, document: dict) -> dict:
                       and row.get("unit") == fact["unit"]
                       and _number(row.get("value")) is not None]
         values = {_number(row["value"]) for row in comparable}
+        conflicted = any(row.get("verification_state") == "conflict" for row in comparable)
         matches = [row for row in comparable
-                   if len(values) == 1 and row.get("verification_state") in {"verified", "single_source"}
+                   if not conflicted and len(values) == 1 and row.get("verification_state") in {"verified", "single_source"}
                    and _number(row.get("value")) == number]
         fact_matches += bool(matches)
         if fact.get("page") is not None:
