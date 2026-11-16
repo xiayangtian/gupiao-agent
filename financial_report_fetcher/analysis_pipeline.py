@@ -63,9 +63,10 @@ _STRICT_STATEMENT_LABELS = frozenset({
     "投资活动产生的现金流量净额", "筹资活动产生的现金流量净额",
 })
 _FULL_DATE_HEADER = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日")
+_ANNUAL_HEADER = re.compile(r"(\d{4})年度")
 
 
-def _combine_split_date_headers(line: Sequence[Any]) -> list[Any]:
+def _combine_split_date_headers(line: Sequence[Any], annual_context: bool = False) -> list[Any]:
     """只在明确的项目/附注/双日期表头中合并被拆分的日期片段。"""
     ordered = sorted(line, key=lambda item: float(item.x))
     if not {"项目", "附注"}.issubset({item.text.strip() for item in ordered}):
@@ -75,6 +76,12 @@ def _combine_split_date_headers(line: Sequence[Any]) -> list[Any]:
     while index < len(ordered):
         first = ordered[index]
         if re.fullmatch(r"\d{4}", first.text.strip()):
+            if (annual_context and index + 1 < len(ordered)
+                    and ordered[index + 1].text.strip() == "年度"
+                    and float(ordered[index + 1].x) - float(first.x) <= 35):
+                combined.append(DocumentTextFragment(first.text.strip() + "年度", float(first.x), float(first.y)))
+                index += 2
+                continue
             parts = [first.text.strip()]
             end = index + 1
             while end < len(ordered) and end - index <= 8:
@@ -93,7 +100,8 @@ def _combine_split_date_headers(line: Sequence[Any]) -> list[Any]:
                 continue
         combined.append(first)
         index += 1
-    if sum(bool(_FULL_DATE_HEADER.fullmatch(item.text.strip())) for item in combined) != 2:
+    if sum(bool(_FULL_DATE_HEADER.fullmatch(item.text.strip())
+                or (annual_context and _ANNUAL_HEADER.fullmatch(item.text.strip()))) for item in combined) != 2:
         return ordered
     return combined
 
@@ -263,19 +271,29 @@ class ProgressiveAnalysisPipeline:
         if not fragments:
             return []
         target = _normalized_period_digits(period)
+        annual_context = bool(
+            target.endswith("1231") and len(target) == 8
+            and re.search(r"合并\s*(?:利润表|现金流量表)", page.text)
+            and re.search(re.escape(target[:4]) + r"\s*年\s*1\s*[-—–至]\s*12\s*月", page.text)
+        )
+
+        def header_period(text: str) -> str:
+            annual = _ANNUAL_HEADER.fullmatch(text.strip()) if annual_context else None
+            return annual.group(1) + "1231" if annual else _normalized_period_digits(text)
+
         lines: dict[int, list[Any]] = {}
         for fragment in fragments:
             text = getattr(fragment, "text", "")
             if not isinstance(text, str) or not text.strip():
                 continue
             lines.setdefault(round(float(getattr(fragment, "y", 0.0)) / 2), []).append(fragment)
-        lines = {row: _combine_split_date_headers(line) for row, line in lines.items()}
+        lines = {row: _combine_split_date_headers(line, annual_context) for row, line in lines.items()}
         headers = [
             (fragment, sorted(line, key=lambda item: float(item.x)))
             for line in lines.values() for fragment in line
             if not _UNSAFE_PERIOD_HEADER.search(fragment.text)
             and (fragment.text.strip() in {"本期", "本期金额", "本期数", "期末余额", "期末数"}
-                 or (target and _normalized_period_digits(fragment.text) == target))
+                 or (target and header_period(fragment.text) == target))
         ]
         if not headers:
             return []
@@ -354,13 +372,14 @@ class ProgressiveAnalysisPipeline:
                 ]
                 # 某些 PDF 的列标题居中、行名左对齐；只有双日期和附注列明确，
                 # 且该行存在唯一受控科目及上期数值时，才允许标题左侧的行名。
-                date_headers = [item for item in header_line if _FULL_DATE_HEADER.fullmatch(item.text.strip())]
+                date_headers = [item for item in header_line if _FULL_DATE_HEADER.fullmatch(item.text.strip())
+                                or (annual_context and _ANNUAL_HEADER.fullmatch(item.text.strip()))]
                 if (not label_cells and len(date_headers) == 2 and date_headers[0] is header
-                        and _normalized_period_digits(date_headers[0].text) > _normalized_period_digits(date_headers[1].text)
+                        and header_period(date_headers[0].text) > header_period(date_headers[1].text)
                         and re.search(r"单位\s*[：:]\s*元(?:\s|$)", page.text)
                         and re.search(r"币种\s*[：:]\s*人民币", page.text)
                         and any(item.text.strip() == "附注" for item in header_line)):
-                    named = [item for item in line if item.text.strip() in _STRICT_STATEMENT_LABELS
+                    named = [item for item in line if re.sub(r"^(?:其中[：:]|[一二三四五六七八九十]+[、.])\s*", "", item.text.strip()) in _STRICT_STATEMENT_LABELS
                              and 0 <= float(item.x) < label_x]
                     prior_x = float(date_headers[1].x)
                     prior_values = [item for item in line if float(item.x) >= (header_x + prior_x) / 2

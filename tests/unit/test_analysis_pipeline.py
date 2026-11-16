@@ -439,6 +439,21 @@ def test_split_date_header_recovers_named_current_period_cell():
     assert not ProgressiveAnalysisPipeline.visualization_cell_records(replace(extraction, pages=(ambiguous_page,)), "2025-12-31")
 
 
+def test_split_annual_header_requires_explicit_full_year_period():
+    page = DocumentPage(1, "合并利润表\n2025年1—12月\n单位：元 币种：人民币", 60, 0, 0.5, 0, 0.9, False,
+        fragments=(DocumentTextFragment("项目", 169, 700), DocumentTextFragment("附注", 287, 700),
+                   DocumentTextFragment("2025", 348, 700), DocumentTextFragment("年度", 372, 700),
+                   DocumentTextFragment("2024", 457, 700), DocumentTextFragment("年度", 481, 700),
+                   DocumentTextFragment("其中：营业收入", 89, 680),
+                   DocumentTextFragment("100", 332, 680), DocumentTextFragment("90", 446, 680)))
+    extraction = DocumentExtraction("600900:2025-12-31:annual", "d" * 64, (page,))
+    cells = ProgressiveAnalysisPipeline.visualization_cell_records(extraction, "2025-12-31")
+    assert len(cells) == 1 and "营业收入 100" in cells[0].text
+    assert "90" not in cells[0].text
+    half_year = replace(page, text="合并利润表\n2025年1—6月\n单位：元 币种：人民币")
+    assert not ProgressiveAnalysisPipeline.visualization_cell_records(replace(extraction, pages=(half_year,)), "2025-12-31")
+
+
 def test_pdf_records_without_positioned_current_period_header_do_not_create_visualization_evidence():
     extraction = DocumentExtraction(
         report_id="600900:2025-12-31:annual", pdf_hash="e" * 64,
