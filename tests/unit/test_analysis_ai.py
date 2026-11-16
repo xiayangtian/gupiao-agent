@@ -260,6 +260,19 @@ def test_profit_margin_accepts_consistent_display_rounding_and_complete_lineage(
     assert [item.conclusion_id for item in result.conclusions] == ["valid"]
 
 
+def test_margin_beside_parent_profit_requires_explicit_scope():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    parent = replace(_record("parent"), fact_name="parent_net_profit", value=Decimal("15"))
+    ids = [revenue.stable_id, profit.stable_id, parent.stable_id]
+    ai = FakeAi({"conclusions": [
+        {"conclusion_id": "ambiguous", "claim": "归母净利润15元，净利率20%", "significance": "盈利", "evidence_ids": ids},
+        {"conclusion_id": "clear", "claim": "归母净利润15元，净利率（全部净利润口径）20%", "significance": "盈利", "evidence_ids": ids},
+    ]})
+    result = AiQuickAnalyzer(ai).analyze([revenue, profit, parent], ())
+    assert [item.conclusion_id for item in result.conclusions] == ["clear"]
+
+
 def test_quick_analyzer_retries_empty_json_response_once():
     ai = SequenceAi(["", '{"conclusions": []}'])
 

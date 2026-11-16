@@ -59,6 +59,12 @@ def _unsupported_single_ratio(text: str, evidence_ids: Sequence[str], calculatio
     if any(word in text for word in ("同比", "环比", "增长", "下降", "提升", "下滑", "变化", "百分点")):
         return False
     ratios = list(_RATIO_PATTERN.finditer(text))
+    calculation_metrics = {item["metric"] for item in calculations}
+    if (len(ratios) == 1 and "归母净利润" in text
+            and _has_calculation_label(text, "net_profit_margin")
+            and not any(label in text for label in ("归母净利率", "归母净利润率", "全部净利润", "总净利润"))
+            and {"net_profit_margin", "parent_net_profit_margin"}.issubset(calculation_metrics)):
+        return True
     metrics = {item["metric"] for item in calculations if _has_calculation_label(text, item["metric"])}
     if len(ratios) != 1 or len(metrics) != 1:
         return False
