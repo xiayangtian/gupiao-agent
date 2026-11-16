@@ -41,6 +41,7 @@ STRUCTURED_TEXT_CHARS = 300
 MAX_PLANNER_CANDIDATES = 8
 _CALCULATION_LABELS = {
     "net_profit_margin": ("净利率", "净利润率"),
+    "parent_net_profit_margin": ("归母净利率", "归母净利润率"),
     "operating_cash_to_profit": ("现金流与净利润", "现金流/净利润", "现金流净利润比"),
 }
 _RATIO_PATTERN = re.compile(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*([%％倍])")
@@ -49,7 +50,12 @@ _RATIO_PATTERN = re.compile(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*([%％倍])")
 def _missing_calculation_inputs(text: str, evidence_ids: Sequence[str], calculations: Sequence[dict]) -> bool:
     """识别与本次计算一致的指标数值，要求引用全部输入。"""
     for calculation in calculations:
-        if not any(label in text for label in _CALCULATION_LABELS.get(calculation["metric"], ())):
+        labels = _CALCULATION_LABELS.get(calculation["metric"], ())
+        if calculation["metric"] == "net_profit_margin":
+            has_label = any(re.search(r"(?<!归母)(?<!母公司)" + re.escape(label), text) for label in labels)
+        else:
+            has_label = any(label in text for label in labels)
+        if not has_label:
             continue
         for match in _RATIO_PATTERN.finditer(text):
             unit = "%" if match.group(2) == "％" else match.group(2)

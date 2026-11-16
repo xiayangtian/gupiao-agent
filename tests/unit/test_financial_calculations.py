@@ -44,3 +44,13 @@ def test_different_providers_or_tushare_report_types_do_not_mix():
     revenue = replace(revenue, source_locator=SourceLocator(provider="tushare", record_id="income:600900.SH:20251231:1"))
     profit = replace(profit, source_locator=SourceLocator(provider="tushare", record_id="income:600900.SH:20251231:2"))
     assert derive_financial_ratios([revenue, profit]) == []
+
+
+def test_parent_profit_margin_is_separate_from_total_profit_margin():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    parent = replace(_record("parent"), fact_name="parent_net_profit", value=Decimal("15"))
+    results = {row["metric"]: row for row in derive_financial_ratios([revenue, profit, parent])}
+    assert results["net_profit_margin"]["value"] == "20"
+    assert results["parent_net_profit_margin"]["value"] == "15"
+    assert set(results["parent_net_profit_margin"]["evidence_ids"]) == {revenue.stable_id, parent.stable_id}

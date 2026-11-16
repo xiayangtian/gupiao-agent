@@ -10,7 +10,7 @@ from .evidence.models import EntityScope, EvidenceRecord, VerificationState
 def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
     """只计算同报告、同主体、同期间、同币种单位和调整状态的指标。"""
     groups: dict[tuple, dict[str, list[EvidenceRecord]]] = defaultdict(lambda: defaultdict(list))
-    allowed = {"revenue", "net_profit", "operating_cash_flow"}
+    allowed = {"revenue", "net_profit", "parent_net_profit", "operating_cash_flow"}
     for record in records:
         if (record.fact_name not in allowed or record.entity_scope is EntityScope.UNKNOWN
                 or not record.unit or not record.currency or record.value is None
@@ -38,9 +38,11 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
 
     results = []
     for key, metrics in sorted(groups.items(), key=lambda item: str(item[0])):
-        revenue, profit, cash = (one(metrics[name]) for name in ("revenue", "net_profit", "operating_cash_flow"))
+        revenue, profit, parent_profit, cash = (one(metrics[name]) for name in
+                                                 ("revenue", "net_profit", "parent_net_profit", "operating_cash_flow"))
         for name, numerator, denominator, multiplier, unit in (
             ("net_profit_margin", profit, revenue, Decimal("100"), "%"),
+            ("parent_net_profit_margin", parent_profit, revenue, Decimal("100"), "%"),
             ("operating_cash_to_profit", cash, profit, Decimal("1"), "倍"),
         ):
             if not numerator or not denominator or denominator.value <= 0:

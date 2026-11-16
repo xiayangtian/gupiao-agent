@@ -211,6 +211,16 @@ def test_topic_calculated_ratio_requires_both_input_evidence_ids():
     assert set(section.findings[0].evidence_ids) == {profit.stable_id, revenue.stable_id}
 
 
+def test_parent_margin_does_not_require_total_profit_evidence():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    parent = replace(_record("parent"), fact_name="parent_net_profit", value=Decimal("20"))
+    ai = FakeAi({"conclusions": [{"conclusion_id": "parent", "claim": "归母净利率为20%",
+                                   "significance": "盈利水平", "evidence_ids": [revenue.stable_id, parent.stable_id]}]})
+    result = AiQuickAnalyzer(ai).analyze([revenue, profit, parent], ())
+    assert [item.conclusion_id for item in result.conclusions] == ["parent"]
+
+
 def test_quick_analyzer_retries_empty_json_response_once():
     ai = SequenceAi(["", '{"conclusions": []}'])
 
