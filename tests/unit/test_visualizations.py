@@ -95,6 +95,7 @@ def test_validator_marks_two_current_period_consolidated_cashflow_rows_partial(p
     ), [operating, investing])
 
     card = bundle.cards[0]
+    assert bundle.to_dict()["validation_version"] == 2
     assert card.status == "partial"
     assert [row.metric_id for row in card.rows] == [
         "operating_cash_flow", "investing_cash_flow",

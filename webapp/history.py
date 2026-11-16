@@ -269,7 +269,19 @@ def get_analysis_detail(analysis_dir: str, filename: str) -> Optional[Dict[str, 
     filepath = os.path.join(analysis_dir, os.path.basename(filename))
     if not os.path.isfile(filepath):
         return None
-    return _read_analysis(filepath)
+    result = _read_analysis(filepath)
+    if result and isinstance(result.get("visualizations"), dict):
+        visuals = result["visualizations"]
+        if visuals.get("validation_version") != 2:
+            result["visualizations"] = {
+                **visuals,
+                "cards": [
+                    {**card, "status": "unavailable", "rows": [],
+                     "unavailable_reason": "历史图表未经数值核验，请重新分析。"}
+                    for card in visuals.get("cards", []) if isinstance(card, dict)
+                ],
+            }
+    return result
 
 
 def analyzed_periods_for_code(analysis_dir: str, code: str) -> set:

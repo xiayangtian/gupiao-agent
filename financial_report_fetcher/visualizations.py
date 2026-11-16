@@ -164,9 +164,11 @@ class VisualizationBundle:
 
     version: int
     cards: tuple[VisualizationCard, ...]
+    validation_version: int = 1
 
     def to_dict(self) -> dict[str, Any]:
-        return {"version": self.version, "cards": [card.to_dict() for card in self.cards]}
+        return {"version": self.version, "validation_version": self.validation_version,
+                "cards": [card.to_dict() for card in self.cards]}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "VisualizationBundle":
@@ -176,7 +178,11 @@ class VisualizationBundle:
         cards = data.get("cards", ())
         if not isinstance(cards, Sequence) or isinstance(cards, (str, bytes)):
             raise ValueError("visualizations.cards 必须是数组")
-        return cls(version=1, cards=tuple(VisualizationCard.from_dict(card) for card in cards))
+        validation_version = data.get("validation_version", 1)
+        if isinstance(validation_version, bool) or validation_version not in {1, 2}:
+            raise ValueError("不支持的图表核验版本")
+        return cls(version=1, cards=tuple(VisualizationCard.from_dict(card) for card in cards),
+                   validation_version=validation_version)
 
 
 def validate_visualization_payload(
@@ -188,7 +194,7 @@ def validate_visualization_payload(
     """丢弃不可定位或口径不安全的行，绝不让它们进入图表契约。"""
     raw_cards = payload.get("cards", ()) if isinstance(payload, Mapping) else ()
     if not isinstance(raw_cards, Sequence) or isinstance(raw_cards, (str, bytes)):
-        return VisualizationBundle(version=1, cards=())
+        return VisualizationBundle(version=1, cards=(), validation_version=2)
 
     cards: list[VisualizationCard] = []
     seen_card_ids: set[str] = set()
@@ -231,7 +237,7 @@ def validate_visualization_payload(
             unavailable_reason=unavailable_reason,
             rows=tuple(rows),
         ))
-    return VisualizationBundle(version=1, cards=tuple(cards))
+    return VisualizationBundle(version=1, cards=tuple(cards), validation_version=2)
 
 
 def _validated_rows(

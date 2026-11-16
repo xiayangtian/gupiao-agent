@@ -12,6 +12,32 @@ from webapp.history import (
 )
 
 
+def test_historical_unverified_chart_is_hidden_without_modifying_file(tmp_path):
+    from tests.unit.test_analysis_result import _v4_document
+
+    path = tmp_path / "example.json"
+    original = json.dumps(_v4_document(), ensure_ascii=False)
+    path.write_text(original, encoding="utf-8")
+    detail = get_analysis_detail(str(tmp_path), path.name)
+    card = detail["visualizations"]["cards"][0]
+    assert card["status"] == "unavailable"
+    assert card["rows"] == []
+    assert "重新分析" in card["unavailable_reason"]
+    assert path.read_text(encoding="utf-8") == original
+
+
+def test_verified_chart_is_still_visible_in_history(tmp_path):
+    from tests.unit.test_analysis_result import _v4_document
+
+    payload = _v4_document()
+    payload["visualizations"]["validation_version"] = 2
+    path = tmp_path / "verified.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    detail = get_analysis_detail(str(tmp_path), path.name)
+    assert detail["visualizations"]["cards"][0]["status"] == "partial"
+    assert len(detail["visualizations"]["cards"][0]["rows"]) == 2
+
+
 def _write_analysis(
     analysis_dir, fname, period=None, code="600900", year=2025, source_file=None
 ):
