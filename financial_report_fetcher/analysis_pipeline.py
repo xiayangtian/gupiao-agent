@@ -62,6 +62,11 @@ _STRICT_STATEMENT_LABELS = frozenset({
     "资产总计", "负债合计", "所有者权益合计", "股东权益合计", "经营活动产生的现金流量净额",
     "投资活动产生的现金流量净额", "筹资活动产生的现金流量净额",
 })
+_CONTINUED_STATEMENT_LABELS = {
+    "资产负债表": frozenset({"货币资金", "资产总计", "负债合计", "所有者权益合计", "股东权益合计"}),
+    "利润表": frozenset({"营业收入", "营业总收入", "营业成本", "营业总成本", "营业利润", "利润总额", "净利润"}),
+    "现金流量表": frozenset({"经营活动产生的现金流量净额", "投资活动产生的现金流量净额", "筹资活动产生的现金流量净额"}),
+}
 _FULL_DATE_HEADER = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日")
 _ANNUAL_HEADER = re.compile(r"(\d{4})年度")
 
@@ -255,14 +260,106 @@ class ProgressiveAnalysisPipeline:
         文本采样，因此与页面级证据分开产出。
         """
         unique: dict[str, EvidenceRecord] = {}
+        previous = None
         for page in extracted.pages:
             text = page.text.strip()
+            if previous is not None and page.page_number == previous.page_number + 1:
+                for record in cls._continued_statement_cells(extracted, previous, page, period):
+                    unique.setdefault(record.stable_id, record)
+            previous = page
             if (not text or _page_entity_scope(text) is not EntityScope.CONSOLIDATED
                     or not _CONSOLIDATED_SHEET_TITLE.search(text)):
                 continue
             for record in cls._current_period_cell_records(extracted, page, period):
                 unique.setdefault(record.stable_id, record)
         return list(unique.values())
+
+    @staticmethod
+    def _continued_statement_cells(extracted, previous, page, period: str) -> list[EvidenceRecord]:
+        """仅继承相邻上一页末尾尚未结束的明确合并报表表头。"""
+        titles = list(_CONSOLIDATED_SHEET_TITLE.finditer(previous.text))
+        if len(titles) != 1:
+            return []
+        statement = previous.text[titles[0].start():]
+        if (re.search(r"公司负责人|母公司\s*(?:资产负债表|利润表|现金流量表)", statement)
+                or re.search(r"公司负责人|(?m:^\s*(?:(?:合并|母公司)\s*)?(?:资产负债表|利润表|现金流量表|财务报表附注)\s*$)", page.text)
+                or not re.search(r"单位\s*[：:]\s*元(?:\s|$)", statement)
+                or not re.search(r"币种\s*[：:]\s*人民币", statement)):
+            return []
+        target = _normalized_period_digits(period)
+        annual = bool(len(target) == 8 and target.endswith("1231")
+                      and re.search(r"合并\s*(?:利润表|现金流量表)", statement)
+                      and re.search(re.escape(target[:4]) + r"\s*年\s*1\s*[-—–至]\s*12\s*月", statement))
+        def grouped(fragments):
+            lines = {}
+            for fragment in sorted(fragments, key=lambda item: float(item.y), reverse=True):
+                y = float(fragment.y)
+                row = next((key for key in lines if abs(key - y) <= 1), None)
+                lines.setdefault(y if row is None else row, []).append(fragment)
+            return lines
+        headers = []
+        for line in grouped(previous.fragments).values():
+            line = _combine_split_date_headers(line, annual)
+            if not {"项目", "附注"}.issubset({f.text.strip() for f in line}):
+                continue
+            dates = [f for f in line if _FULL_DATE_HEADER.fullmatch(f.text.strip()) or (annual and _ANNUAL_HEADER.fullmatch(f.text.strip()))]
+            if len(dates) != 2:
+                continue
+            def digits(f):
+                match = _ANNUAL_HEADER.fullmatch(f.text.strip()) if annual else None
+                return match.group(1) + "1231" if match else _normalized_period_digits(f.text)
+            if digits(dates[0]) == target and digits(dates[1]) < target:
+                headers.append((line, dates))
+        if len(headers) != 1:
+            return []
+        header, dates = headers[0]
+        compact_statement = re.sub(r"\s+", "", statement)
+        if any(re.sub(r"\s+", "", item.text) not in compact_statement for item in dates):
+            return []
+        label_x = next(float(f.x) for f in header if f.text.strip() == "项目")
+        note_x = next(float(f.x) for f in header if f.text.strip() == "附注")
+        current_x, prior_x = (float(f.x) for f in dates)
+        if not label_x < note_x < current_x < prior_x:
+            return []
+        boundary = (current_x + prior_x) / 2
+        # 标题坐标并非数值左边界，仍需在上一页看到实际双列数据作为锚点。
+        anchor = False
+        for row, line in grouped(previous.fragments).items():
+            if row >= float(dates[0].y):
+                continue
+            numbers = [f for f in line if _NUMERIC_CELL_PATTERN.fullmatch(f.text.strip())]
+            left = [f for f in numbers if (note_x + current_x) / 2 < float(f.x) < boundary and abs(float(f.x) - current_x) <= 30]
+            right = [f for f in numbers if float(f.x) > boundary and abs(float(f.x) - prior_x) <= 30]
+            if len(left) == len(right) == 1:
+                anchor = True
+                break
+        if not anchor:
+            return []
+        allowed_labels = _CONTINUED_STATEMENT_LABELS[titles[0].group(1)]
+        records = []
+        for row, line in grouped(page.fragments).items():
+            labels = [f for f in line if 0 <= float(f.x) < (label_x + note_x) / 2
+                      and re.sub(r"^(?:其中[：:]|[一二三四五六七八九十]+[、.])\s*", "", f.text.strip()) in allowed_labels]
+            current = [f for f in line if (note_x + current_x) / 2 < float(f.x) < boundary]
+            prior = [f for f in line if float(f.x) > boundary]
+            if (len(labels) != 1 or len(current) != 1 or len(prior) != 1
+                    or not all(_NUMERIC_CELL_PATTERN.fullmatch(f.text.strip()) for f in (current[0], prior[0]))
+                    or abs(float(current[0].x) - current_x) > 30 or abs(float(prior[0].x) - prior_x) > 30):
+                continue
+            line_text = f"{labels[0].text} {current[0].text}"
+            digest = hashlib.sha256(f"{extracted.pdf_hash}:{previous.page_number}:{dates[0].text}:{dates[1].text}:{page.page_number}:{row}:{line_text}".encode()).hexdigest()
+            index = len(records) + 1
+            records.append(EvidenceRecord(report_id=extracted.report_id, entity_scope=EntityScope.CONSOLIDATED,
+                fact_name=f"pdf_current_period_cell_{page.page_number}_{index}",
+                value=Decimal(current[0].text.strip().replace(",", "").replace("，", "").replace("−", "-")),
+                unit="yuan", currency="CNY", period=period, source_type=SourceType.PDF_TEXT,
+                source_locator=SourceLocator(provider="pdf", page=page.page_number, section=f"表头第{previous.page_number}页",
+                    bbox=(float(current[0].x), float(current[0].y), float(current[0].x) + 1, float(current[0].y) + 1),
+                    record_id=f"continued-current-period-cell-{page.page_number}-{index}"),
+                extraction_confidence=min(previous.quality_score, page.quality_score), verification_state=VerificationState.UNKNOWN_SCOPE,
+                content_hash=digest, parser_version=f"{extracted.parser_version}-continued-cell-v1",
+                text=f"本期表头（第{previous.page_number}页）：{dates[0].text}\n数据行：{line_text}", raw_field_name=_CURRENT_PERIOD_CELL_FIELD))
+        return records
 
     @staticmethod
     def _current_period_cell_records(extracted, page, period: str) -> list[EvidenceRecord]:

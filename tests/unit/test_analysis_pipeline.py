@@ -454,6 +454,32 @@ def test_split_annual_header_requires_explicit_full_year_period():
     assert not ProgressiveAnalysisPipeline.visualization_cell_records(replace(extraction, pages=(half_year,)), "2025-12-31")
 
 
+def test_continued_statement_uses_only_immediately_preceding_unfinished_table():
+    header = DocumentPage(1, "合并现金流量表\n2025年1—12月\n单位：元 币种：人民币\n项目 附注 2025年度 2024年度", 60, 0, 0.5, 0, 0.9, False,
+        fragments=(DocumentTextFragment("项目", 170, 700), DocumentTextFragment("附注", 289, 700),
+                   DocumentTextFragment("2025年度", 353, 700), DocumentTextFragment("2024年度", 461, 700),
+                   DocumentTextFragment("销售现金", 100, 680), DocumentTextFragment("100", 338, 680),
+                   DocumentTextFragment("90", 446, 680)))
+    continuation = DocumentPage(2, "经营活动产生的现金流量净额 80 70", 30, 0, 0.5, 0, 0.9, False,
+        fragments=(DocumentTextFragment("经营活动产生的现金流量净额", 120, 600),
+                   DocumentTextFragment("80", 338, 600.2), DocumentTextFragment("70", 446, 600.2)))
+    extraction = DocumentExtraction("600900:2025-12-31:annual", "e" * 64, (header, continuation))
+    cells = ProgressiveAnalysisPipeline.visualization_cell_records(extraction, "2025-12-31")
+    continued = [cell for cell in cells if cell.source_locator.page == 2]
+    assert len(continued) == 1 and continued[0].value == 80
+    assert continued[0].source_locator.section == "表头第1页"
+    assert "第1页" in continued[0].text and "70" not in continued[0].text
+    for changed in (
+        replace(continuation, text=continuation.text + "\n母公司现金流量表"),
+        replace(continuation, page_number=3),
+        replace(continuation, fragments=(continuation.fragments[0], DocumentTextFragment("80", 385, 600), continuation.fragments[2])),
+        replace(continuation, fragments=continuation.fragments + (DocumentTextFragment("81", 340, 600),)),
+    ):
+        assert not [c for c in ProgressiveAnalysisPipeline.visualization_cell_records(replace(extraction, pages=(header, changed)), "2025-12-31") if c.source_locator.page == changed.page_number]
+    ended = replace(header, text=header.text + "\n公司负责人：某某")
+    assert not [c for c in ProgressiveAnalysisPipeline.visualization_cell_records(replace(extraction, pages=(ended, continuation)), "2025-12-31") if c.source_locator.page == 2]
+
+
 def test_pdf_records_without_positioned_current_period_header_do_not_create_visualization_evidence():
     extraction = DocumentExtraction(
         report_id="600900:2025-12-31:annual", pdf_hash="e" * 64,
