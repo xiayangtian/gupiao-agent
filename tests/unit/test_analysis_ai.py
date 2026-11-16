@@ -187,6 +187,30 @@ def test_quick_analyzer_receives_computed_ratio_with_input_lineage():
     assert set(calculations[0]["evidence_ids"]) == {revenue.stable_id, profit.stable_id}
 
 
+def test_quick_calculated_ratio_requires_both_input_evidence_ids():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    ai = FakeAi({"conclusions": [
+        {"conclusion_id": "incomplete", "claim": "净利率为 20.0%", "key_data": "", "significance": "利润水平", "evidence_ids": [profit.stable_id]},
+        {"conclusion_id": "supported", "claim": "净利率为 20%", "key_data": "", "significance": "利润水平", "evidence_ids": [profit.stable_id, revenue.stable_id]},
+    ]})
+    result = AiQuickAnalyzer(ai).analyze([revenue, profit], interests=())
+    assert [item.conclusion_id for item in result.conclusions] == ["supported"]
+
+
+def test_topic_calculated_ratio_requires_both_input_evidence_ids():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    candidate = InsightCandidate("margin", "盈利质量", "摘要", (), (revenue.stable_id, profit.stable_id), 18, 12)
+    ai = FakeAi({"findings": [
+        {"claim": "净利率为 20%", "significance": "盈利水平", "evidence_ids": [profit.stable_id]},
+        {"claim": "净利率为 20%", "significance": "盈利水平", "evidence_ids": [profit.stable_id, revenue.stable_id]},
+    ]})
+    section = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate, [revenue, profit], ())
+    assert len(section.findings) == 1
+    assert set(section.findings[0].evidence_ids) == {profit.stable_id, revenue.stable_id}
+
+
 def test_quick_analyzer_retries_empty_json_response_once():
     ai = SequenceAi(["", '{"conclusions": []}'])
 

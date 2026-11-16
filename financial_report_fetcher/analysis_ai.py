@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 
 from .analysis_config import AnalysisConfig
@@ -38,6 +39,27 @@ TEXT_EVIDENCE_LIMIT = 40
 TEXT_EVIDENCE_CHARS = 240
 STRUCTURED_TEXT_CHARS = 300
 MAX_PLANNER_CANDIDATES = 8
+_CALCULATION_LABELS = {
+    "net_profit_margin": ("净利率", "净利润率"),
+    "operating_cash_to_profit": ("现金流与净利润", "现金流/净利润", "现金流净利润比"),
+}
+_RATIO_PATTERN = re.compile(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*([%％倍])")
+
+
+def _missing_calculation_inputs(text: str, evidence_ids: Sequence[str], calculations: Sequence[dict]) -> bool:
+    """识别与本次计算一致的指标数值，要求引用全部输入。"""
+    for calculation in calculations:
+        if not any(label in text for label in _CALCULATION_LABELS.get(calculation["metric"], ())):
+            continue
+        for match in _RATIO_PATTERN.finditer(text):
+            unit = "%" if match.group(2) == "％" else match.group(2)
+            try:
+                same = unit == calculation["unit"] and Decimal(match.group(1)) == Decimal(calculation["value"])
+            except InvalidOperation:
+                same = False
+            if same and not set(calculation["evidence_ids"]).issubset(evidence_ids):
+                return True
+    return False
 STRUCTURE_VISUALIZATION_PROMPT = (
     "你是财报结构数据抽取器。仅根据输入的 PDF 原文页证据输出 JSON；"
     "禁止计算、估算、补全或使用未输入证据。每行必须是本报告期合并口径的原始披露，"
@@ -291,6 +313,7 @@ class AiQuickAnalyzer:
     def analyze(
         self, records: Sequence[EvidenceRecord], interests: Sequence[str]
     ) -> QuickResult:
+        calculations = derive_financial_ratios(records)
         data = _ask_json(
             self.ai_client,
             system=(
@@ -303,7 +326,7 @@ class AiQuickAnalyzer:
                 "interests": list(interests),
                 "max_conclusions": self.max_conclusions,
                 "evidence": _evidence_payload(records, interests),
-                "calculations": derive_financial_ratios(records),
+                "calculations": calculations,
             },
             max_tokens=1800,
         )
@@ -327,6 +350,11 @@ class AiQuickAnalyzer:
             conclusion_id = str(raw.get("conclusion_id", "")).strip()
             claim = str(raw.get("claim", "")).strip()
             if not conclusion_id or not claim:
+                continue
+            if _missing_calculation_inputs(
+                " ".join((claim, str(raw.get("key_data", "")), str(raw.get("significance", "")))),
+                ids, calculations,
+            ):
                 continue
             state = (
                 VerificationState.VERIFIED
@@ -413,6 +441,7 @@ class AiInsightAnalyzer:
     ) -> InsightSection:
         evidence = {record.stable_id: record for record in records}
         cited_records = [evidence[item] for item in candidate.evidence_ids if item in evidence]
+        calculations = derive_financial_ratios(cited_records)
         data = _ask_json(
             self.ai_client,
             system=(
@@ -429,7 +458,7 @@ class AiInsightAnalyzer:
                 },
                 "interests": list(interests),
                 "evidence": _evidence_payload(cited_records, (candidate.title, *interests)),
-                "calculations": derive_financial_ratios(cited_records),
+                "calculations": calculations,
             },
             max_tokens=2600,
         )
@@ -444,6 +473,8 @@ class AiInsightAnalyzer:
             claim = str(raw.get("claim", "")).strip()
             significance = str(raw.get("significance", "")).strip()
             if not ids or not claim or not significance:
+                continue
+            if _missing_calculation_inputs(f"{claim} {significance}", ids, calculations):
                 continue
             verified_risk = (
                 raw.get("risk_state") == "verified_risk"
