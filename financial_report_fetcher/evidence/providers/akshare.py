@@ -46,7 +46,7 @@ STATEMENT_FIELDS: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], ...
             ("total_liabilities", ("负债合计",)),
             ("parent_equity", (
                 "归属于母公司股东的权益", "归属于母公司股东权益合计",
-                "归属于母公司所有者权益合计", "股东权益合计",
+                "归属于母公司所有者权益合计",
             )),
             ("minority_interest", ("少数股东权益",)),
             ("share_capital", ("股本", "实收资本")),
@@ -153,7 +153,7 @@ def _content_hash(statement: str, row: Mapping[str, Any]) -> str:
 
 class AkshareProvider:
     name = "akshare"
-    parser_version = "akshare-sina-v1"
+    parser_version = "akshare-sina-v2"
 
     def __init__(self, client=None):
         self._client = client
@@ -202,7 +202,7 @@ class AkshareProvider:
                         entity_scope=scope,
                         fact_name=fact_name,
                         value=_decimal(row.get(raw_name)),
-                        unit="yuan",
+                        unit="yuan/share" if fact_name in {"basic_eps", "diluted_eps"} else "yuan",
                         currency=str(row.get("币种") or "CNY"),
                         period=normalized_period,
                         source_type=SourceType.STRUCTURED,

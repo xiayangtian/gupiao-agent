@@ -184,6 +184,20 @@ def test_akshare_maps_bank_and_manufacturing_statement_columns():
     interest = next(r for r in records if r.fact_name == "net_interest_income")
     assert interest.raw_field_name == "净利息收入"
     assert interest.source_locator.section == "利润表"
+    eps = next(r for r in records if r.fact_name == "basic_eps")
+    assert eps.unit == "yuan/share"
+    assert eps.currency == "CNY"
+
+
+def test_total_equity_is_not_mislabeled_as_parent_equity():
+    client = FakeAkshare({
+        "利润表": [],
+        "资产负债表": [{"报告日": "20251231", "股东权益合计": 100,
+                      "类型": "合并期末", "币种": "CNY"}],
+        "现金流量表": [],
+    })
+    records = AkshareProvider(client=client).fetch("601288", "2025-12-31", "601288:2025-12-31:annual")
+    assert not any(r.fact_name == "parent_equity" for r in records)
 
 
 def test_akshare_maps_manufacturing_only_columns_when_present():
