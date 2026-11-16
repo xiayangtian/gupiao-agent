@@ -98,7 +98,22 @@ def _parse_json(text: str) -> dict[str, Any]:
     return data
 
 
-def _evidence_payload(records: Sequence[EvidenceRecord]) -> list[dict[str, Any]]:
+def _evidence_payload(
+    records: Sequence[EvidenceRecord], terms: Sequence[str] = (),
+) -> list[dict[str, Any]]:
+    """按当前关注点选择同页片段，保留固定输入预算和原始证据身份。"""
+    search_terms = tuple(term.strip() for term in terms if isinstance(term, str) and len(term.strip()) >= 2)
+
+    def excerpt(record: EvidenceRecord) -> str:
+        content = record.text or ""
+        if record.source_type is SourceType.STRUCTURED:
+            return content[:STRUCTURED_TEXT_CHARS]
+        position = next((content.find(term) for term in search_terms if term in content), -1)
+        if position < 0:
+            return content[:TEXT_EVIDENCE_CHARS]
+        start = max(0, position - TEXT_EVIDENCE_CHARS // 3)
+        return content[start:start + TEXT_EVIDENCE_CHARS]
+
     selected: list[EvidenceRecord] = []
     text_records: list[EvidenceRecord] = []
     for record in records:
@@ -107,7 +122,7 @@ def _evidence_payload(records: Sequence[EvidenceRecord]) -> list[dict[str, Any]]
         else:
             text_records.append(record)
     if text_records:
-        # 含报表关键字的页优先，其余按页码升序；超限时等距抽样保持代表性与可控规模。
+        # 关注点命中的页优先保留；其余按页码抽样，保持输入规模可控。
         text_records.sort(key=lambda record: (
             0 if _TEXT_KEYWORD_PATTERN.search(record.text or "") else 1,
             _page_order(record),
@@ -115,10 +130,14 @@ def _evidence_payload(records: Sequence[EvidenceRecord]) -> list[dict[str, Any]]
         if len(text_records) <= TEXT_EVIDENCE_LIMIT:
             selected.extend(text_records)
         else:
-            step = len(text_records) / TEXT_EVIDENCE_LIMIT
-            picked = {
-                text_records[int(index * step)] for index in range(TEXT_EVIDENCE_LIMIT)
-            }
+            relevant = [record for record in text_records
+                        if any(term in (record.text or "") for term in search_terms)]
+            picked = set(relevant[:TEXT_EVIDENCE_LIMIT])
+            remaining = [record for record in text_records if record not in picked]
+            slots = TEXT_EVIDENCE_LIMIT - len(picked)
+            if slots:
+                step = len(remaining) / slots
+                picked.update(remaining[int(index * step)] for index in range(slots))
             selected.extend(sorted(picked, key=_page_order))
 
     return [
@@ -132,11 +151,7 @@ def _evidence_payload(records: Sequence[EvidenceRecord]) -> list[dict[str, Any]]
             "entity_scope": record.entity_scope.value,
             "verification_state": record.verification_state.value,
             "source_type": record.source_type.value,
-            "text": (record.text or "")[: (
-                STRUCTURED_TEXT_CHARS
-                if record.source_type is SourceType.STRUCTURED
-                else TEXT_EVIDENCE_CHARS
-            )],
+            "text": excerpt(record),
         }
         for record in selected
     ]
@@ -285,7 +300,7 @@ class AiQuickAnalyzer:
             prompt={
                 "interests": list(interests),
                 "max_conclusions": self.max_conclusions,
-                "evidence": _evidence_payload(records),
+                "evidence": _evidence_payload(records, interests),
             },
             max_tokens=1800,
         )
@@ -351,7 +366,7 @@ class AiTopicGenerator:
             prompt={
                 "interests": list(interests),
                 "max_candidates": MAX_PLANNER_CANDIDATES,
-                "evidence": _evidence_payload(list(evidence.values())),
+                "evidence": _evidence_payload(list(evidence.values()), interests),
             },
             max_tokens=3000,
         )
@@ -409,7 +424,7 @@ class AiInsightAnalyzer:
                     "summary": candidate.summary,
                 },
                 "interests": list(interests),
-                "evidence": _evidence_payload(cited_records),
+                "evidence": _evidence_payload(cited_records, (candidate.title, *interests)),
             },
             max_tokens=2600,
         )

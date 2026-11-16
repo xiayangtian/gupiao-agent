@@ -102,6 +102,22 @@ def test_evidence_payload_keeps_structured_and_samples_oversized_text_records():
     assert any(item["text"].startswith("资产负债表：") for item in text_items)
 
 
+def test_evidence_payload_keeps_requested_relevant_text_beyond_page_prefix():
+    record = _record("p1", source_type=SourceType.PDF_TEXT, page=1,
+                     text="目录" * 200 + "经营现金流同比增长至 100 元" + "正文" * 200)
+    payload = _evidence_payload([record], terms=("经营现金流",))
+    assert "经营现金流同比增长至 100 元" in payload[0]["text"]
+    assert len(payload[0]["text"]) <= 240
+    assert payload[0]["evidence_id"] == record.stable_id
+
+
+def test_evidence_sampling_retains_page_matching_requested_term():
+    records = [_record(f"p{i}", source_type=SourceType.PDF_TEXT, page=i + 1,
+                       text="一般文字" if i != 79 else "信用减值损失大幅变化") for i in range(80)]
+    payload = _evidence_payload(records, terms=("信用减值",))
+    assert records[79].stable_id in {item["evidence_id"] for item in payload}
+
+
 def test_parse_json_recovers_truncated_output_prefix():
     """解析对截断与尾随文字有回退；完全无法恢复时仍抛出解析错误。"""
     assert _parse_json('{"a": 1, "b": "完整"}') == {"a": 1, "b": "完整"}
