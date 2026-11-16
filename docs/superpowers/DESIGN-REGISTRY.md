@@ -17,7 +17,6 @@
 
 方案 | 状态 | 可执行性 | 方案入口
 --- | --- | --- | ---
-| 财务分析升级 3：定向证据与 OCR | 待实现 | 先补计划 | [主记录](#financial-upgrade-evidence) |
 | 财务分析升级 4：经营与风险判断 | 待实现 | 先补计划 | [主记录](#financial-upgrade-judgment) |
 | 财务分析升级 5：同业与持续评估 | 待实现 | 先补计划 | [主记录](#financial-upgrade-peers) |
 | 核心可靠性 A：财报精确匹配与来源状态 | 已实现 | — | [主记录](#core-reliability-a) |
@@ -40,6 +39,7 @@
 | 跨领域复合分析质量评测（阶段 E） | 待实现 | 可直接执行 | [主记录](#investment-market-analysis-eval) |
 | 财务分析升级 1：质量基线 | 实施中 | — | [主记录](#financial-upgrade-baseline) |
 | 财务分析升级 2：事实与计算 | 实施中 | — | [主记录](#financial-upgrade-facts) |
+| 财务分析升级 3：定向证据与 OCR | 实施中 | — | [主记录](#financial-upgrade-evidence) |
 | 股票分析判断能力 A：行情与归因追问闭环 | 实施中 | — | [主记录](#stock-analysis-a) |
 | 手动 RAG 空库与本地 Qwen3 Embedding | 已实现 | — | [主记录](#rag-manual-qwen3) |
 | 网页 Agent → LangGraph 迁移（阶段 D：研究与授权恢复） | 实施中 | — | [主记录](#chat-agent-langgraph-stage-d) |
@@ -56,8 +56,8 @@
 方案 | 设计文档 | 实施计划 | 实现状态 | 可执行性 | 实现证据 | 更新日期
 --- | --- | --- | --- | --- | --- | ---
 | <a id="financial-upgrade-baseline"></a>财务分析升级 1：质量基线 | [总体设计](specs/2026-11-16-financial-analysis-upgrade.md) | [阶段计划](plans/2026-11-16-financial-quality-baseline.md) | 实施中 | — | `7d3d943`、`b0c54de` 支持独立标注比对及冲突处理；本地长江电力 2025 年报第 6 页人工核对四项：数值 4/4、直接 PDF 数值页码证据 0/4；不代表整体质量，真实模型评测和更多人工标注尚未完成 | 2026-11-16 |
-| <a id="financial-upgrade-facts"></a>财务分析升级 2：事实与计算 | [阶段设计](specs/2026-11-16-financial-facts.md) | 未创建 | 实施中 | — | `7d3d943` 修正单位容差；`b95a689` 修正每股收益单位和归母权益映射；`810e877` 隔离报告身份与调整状态；统一事实、公式和血缘尚未完成 | 2026-11-16 |
-| <a id="financial-upgrade-evidence"></a>财务分析升级 3：定向证据与 OCR | [阶段设计](specs/2026-11-16-financial-evidence.md) | 未创建 | 待实现 | 先补计划 | 依赖阶段 2 | 2026-11-16 |
+| <a id="financial-upgrade-facts"></a>财务分析升级 2：事实与计算 | [阶段设计](specs/2026-11-16-financial-facts.md) | 未创建 | 实施中 | — | `7d3d943` 修正单位容差；`b95a689` 修正每股收益单位和归母权益映射；`810e877` 隔离报告身份与调整状态；`b319ca7` 核验 Tushare 返回公司身份；统一事实、公式和血缘尚未完成 | 2026-11-16 |
+| <a id="financial-upgrade-evidence"></a>财务分析升级 3：定向证据与 OCR | [阶段设计](specs/2026-11-16-financial-evidence.md) | 未创建 | 实施中 | — | `8512db2` 修复 OCR 单页失败被误标 completed；定向检索和主题增量更新尚未实施 | 2026-11-16 |
 | <a id="financial-upgrade-judgment"></a>财务分析升级 4：经营与风险判断 | [阶段设计](specs/2026-11-16-financial-judgment.md) | 未创建 | 待实现 | 先补计划 | 与股票分析 B 协调，依赖 A 公共能力验收 | 2026-11-16 |
 | <a id="financial-upgrade-peers"></a>财务分析升级 5：同业与持续评估 | [阶段设计](specs/2026-11-16-financial-peers.md) | 未创建 | 待实现 | 先补计划 | 依赖可比事实及评测基线 | 2026-11-16 |
 | <a id="stock-analysis-a"></a>股票分析判断能力 A：行情与归因追问闭环 | [设计](../stock-analysis-design.md) | [计划](plans/2026-11-12-stock-a.md) | 实施中 | — | TASK-20261112-005；增量代码 `db05760`、`fd315e0` 改善判断、降级及短追问窗口；历史证据选择器 `5ad2996`、`94234e4` 仅内部组件，未接入实际问答；真实质量验收尚未完成，进度见 [记录](../stock-a-progress.md) | 2026-11-12 |
