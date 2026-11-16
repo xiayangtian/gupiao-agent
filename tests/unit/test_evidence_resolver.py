@@ -122,3 +122,19 @@ def test_unknown_units_do_not_get_a_one_unit_absolute_tolerance():
     first = replace(_record("0.1", provider="akshare"), unit="%")
     second = replace(_record("0.2", provider="tushare"), unit="%")
     assert len(EvidenceResolver().resolve([first, second]).conflicts) == 1
+
+
+def test_different_reports_never_cross_verify_even_if_values_match():
+    first = _record("100", provider="akshare")
+    other = replace(_record("100", provider="tushare"), report_id="600519:2025-12-31:annual")
+    result = EvidenceResolver().resolve([first, other])
+    assert len(result.groups) == 2
+    assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
+
+
+def test_adjusted_and_original_values_never_cross_verify():
+    first = replace(_record("100", provider="akshare"), adjustment_state="adjusted")
+    other = replace(_record("100", provider="tushare"), adjustment_state="original")
+    result = EvidenceResolver().resolve([first, other])
+    assert len(result.groups) == 2
+    assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)

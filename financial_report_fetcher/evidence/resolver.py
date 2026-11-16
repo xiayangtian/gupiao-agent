@@ -9,7 +9,7 @@ from typing import Mapping, Sequence
 from .models import EntityScope, EvidenceRecord, VerificationState
 
 
-EvidenceKey = tuple[str, str, EntityScope, str | None, str | None]
+EvidenceKey = tuple[str, str, EntityScope, str | None, str | None, str, str | None]
 
 
 def values_match(
@@ -55,6 +55,8 @@ def _key(record: EvidenceRecord) -> EvidenceKey:
         record.entity_scope,
         record.unit,
         record.currency,
+        record.report_id,
+        record.adjustment_state,
     )
 
 
