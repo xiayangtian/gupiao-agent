@@ -9,6 +9,7 @@ from typing import Any, Mapping, Sequence
 from .analysis_config import AnalysisConfig
 from .analysis_pipeline import ProgressiveAnalysisPipeline
 from .analysis_result import QuickConclusion, QuickResult
+from .financial_calculations import derive_financial_ratios
 from .visualizations import (
     CARD_SPECS,
     CURRENT_PERIOD_CELL_FIELD,
@@ -295,12 +296,14 @@ class AiQuickAnalyzer:
             system=(
                 "你是财报快速分析器。只基于给定证据输出 JSON；不得补全未披露数据。"
                 "格式为 conclusions 数组，每项包含 conclusion_id、claim、key_data、"
-                "significance、evidence_ids。优先用户关注方向，最多输出指定数量。"
+                "significance、evidence_ids。使用程序计算值时必须引用该计算的全部 evidence_ids；"
+                "优先用户关注方向，最多输出指定数量。"
             ),
             prompt={
                 "interests": list(interests),
                 "max_conclusions": self.max_conclusions,
                 "evidence": _evidence_payload(records, interests),
+                "calculations": derive_financial_ratios(records),
             },
             max_tokens=1800,
         )
@@ -414,6 +417,7 @@ class AiInsightAnalyzer:
             self.ai_client,
             system=(
                 "你是财报深度分析器。只分析给定动态主题并引用证据 ID。"
+                "使用程序计算值时必须引用该计算的全部 evidence_ids。"
                 "输出 findings 数组，每项包含 claim、significance、evidence_ids、"
                 "highlight_spans(最多2项)、risk_state；未披露内容不要输出。"
             ),
@@ -425,6 +429,7 @@ class AiInsightAnalyzer:
                 },
                 "interests": list(interests),
                 "evidence": _evidence_payload(cited_records, (candidate.title, *interests)),
+                "calculations": derive_financial_ratios(cited_records),
             },
             max_tokens=2600,
         )

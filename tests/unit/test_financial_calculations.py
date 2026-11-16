@@ -1,0 +1,46 @@
+from dataclasses import replace
+from decimal import Decimal
+
+from financial_report_fetcher.financial_calculations import derive_financial_ratios
+from financial_report_fetcher.evidence.models import SourceLocator
+from tests.unit.test_analysis_pipeline import _record
+
+
+def test_ratios_use_comparable_facts_and_keep_exact_evidence_ids():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    cash = replace(_record("cash"), fact_name="operating_cash_flow", value=Decimal("30"))
+    results = {item["metric"]: item for item in derive_financial_ratios([revenue, profit, cash])}
+    assert results["net_profit_margin"]["value"] == "20"
+    assert set(results["net_profit_margin"]["evidence_ids"]) == {revenue.stable_id, profit.stable_id}
+    assert results["operating_cash_to_profit"]["value"] == "1.5"
+
+
+def test_incompatible_scope_period_and_conflicting_values_never_calculate():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    assert not derive_financial_ratios([revenue, replace(profit, period="2024-12-31")])
+    assert not derive_financial_ratios([revenue, replace(profit, unit="亿元")])
+    assert not derive_financial_ratios([revenue, profit, replace(profit, content_hash="other", value=Decimal("30"))])
+
+
+def test_zero_revenue_and_loss_denominator_are_not_turned_into_ratios():
+    revenue = replace(_record("revenue"), value=Decimal("0"))
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("-20"))
+    cash = replace(_record("cash"), fact_name="operating_cash_flow", value=Decimal("30"))
+    assert not derive_financial_ratios([revenue, profit, cash])
+
+
+def test_extreme_values_do_not_crash_analysis():
+    revenue = replace(_record("revenue"), value=Decimal("1E-100"))
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("1E+100"))
+    assert derive_financial_ratios([revenue, profit]) == []
+
+
+def test_different_providers_or_tushare_report_types_do_not_mix():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    assert derive_financial_ratios([revenue, replace(profit, source_locator=SourceLocator(provider="other"))]) == []
+    revenue = replace(revenue, source_locator=SourceLocator(provider="tushare", record_id="income:600900.SH:20251231:1"))
+    profit = replace(profit, source_locator=SourceLocator(provider="tushare", record_id="income:600900.SH:20251231:2"))
+    assert derive_financial_ratios([revenue, profit]) == []

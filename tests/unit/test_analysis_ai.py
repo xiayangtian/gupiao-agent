@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -174,6 +175,16 @@ def test_quick_analyzer_drops_unknown_and_conflicting_evidence_claims():
     assert result.conclusions[0].verification_state is VerificationState.VERIFIED
     assert ai.last_kwargs["thinking"] == {"type": "disabled"}
     assert "json_object" in ai.last_prompt
+
+
+def test_quick_analyzer_receives_computed_ratio_with_input_lineage():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    ai = FakeAi({"conclusions": []})
+    AiQuickAnalyzer(ai).analyze([revenue, profit], interests=())
+    calculations = json.loads(ai.last_prompt)["calculations"]
+    assert calculations[0]["metric"] == "net_profit_margin"
+    assert set(calculations[0]["evidence_ids"]) == {revenue.stable_id, profit.stable_id}
 
 
 def test_quick_analyzer_retries_empty_json_response_once():
