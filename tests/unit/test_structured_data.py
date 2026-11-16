@@ -317,6 +317,17 @@ def test_tushare_api_error_is_visible_to_gateway():
         TushareProvider(token="secret", session=session).fetch("600900", "2025-12-31", "r1")
 
 
+def test_tushare_does_not_attach_other_company_rows_to_requested_report():
+    fields = ["ts_code", "end_date", "report_type", "ann_date", "total_revenue"]
+    session = FakeSession([
+        _tushare_payload(fields, ["600519.SH", "20251231", "1", "20260320", 1000]),
+        {"code": 0, "data": {"fields": [], "items": []}},
+        {"code": 0, "data": {"fields": [], "items": []}},
+    ])
+    records = TushareProvider(token="secret", session=session).fetch("600900", "2025-12-31", "r1")
+    assert records == []
+
+
 def test_gateway_builder_skips_tushare_without_token(monkeypatch):
     """未配置 Token 时不应注册一个必然失败的 Tushare 提供方。"""
     monkeypatch.delenv("TUSHARE_TOKEN", raising=False)

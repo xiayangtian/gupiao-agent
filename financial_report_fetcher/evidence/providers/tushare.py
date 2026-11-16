@@ -97,7 +97,7 @@ def _content_hash(endpoint: str, row: Mapping[str, Any]) -> str:
 
 class TushareProvider:
     name = "tushare"
-    parser_version = "tushare-http-v1"
+    parser_version = "tushare-http-v2"
     base_url = "https://api.tushare.pro"
 
     def __init__(self, token: str, session=None, timeout: float = 30.0):
@@ -150,6 +150,8 @@ class TushareProvider:
                 params,
             )
             for row in rows:
+                if str(row.get("ts_code") or "").strip().upper() != params["ts_code"]:
+                    continue
                 if _period_digits(str(row.get("end_date") or "")) != period_digits:
                     continue
                 report_type = row.get("report_type")
