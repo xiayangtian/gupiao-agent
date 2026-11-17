@@ -39,6 +39,16 @@ TEXT_EVIDENCE_LIMIT = 40
 TEXT_EVIDENCE_CHARS = 240
 STRUCTURED_TEXT_CHARS = 300
 MAX_PLANNER_CANDIDATES = 8
+# 前端传递的是关注方向 ID，PDF 正文通常使用中文；仅用于检索，不固定分析主题。
+_INTEREST_SEARCH_TERMS = {
+    "financial_overview": ("财务", "资产"),
+    "cash_flow": ("现金流",),
+    "risks": ("风险", "减值"),
+    "earnings_quality": ("盈利", "利润"),
+    "business": ("经营", "业务"),
+    "governance": ("治理", "关联交易"),
+    "industry_position": ("行业", "竞争"),
+}
 _CALCULATION_LABELS = {
     "net_profit_margin": ("净利率", "净利润率"),
     "parent_net_profit_margin": ("归母净利率", "归母净利润率"),
@@ -164,7 +174,11 @@ def _evidence_payload(
     records: Sequence[EvidenceRecord], terms: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """按当前关注点选择同页片段，保留固定输入预算和原始证据身份。"""
-    search_terms = tuple(term.strip() for term in terms if isinstance(term, str) and len(term.strip()) >= 2)
+    search_terms = tuple(
+        keyword
+        for term in terms if isinstance(term, str) and len(term.strip()) >= 2
+        for keyword in _INTEREST_SEARCH_TERMS.get(term.strip(), (term.strip(),))
+    )
 
     def excerpt(record: EvidenceRecord) -> str:
         content = record.text or ""

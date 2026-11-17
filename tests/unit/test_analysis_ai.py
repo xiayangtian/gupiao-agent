@@ -128,6 +128,20 @@ def test_evidence_sampling_retains_page_matching_requested_term():
     assert records[79].stable_id in {item["evidence_id"] for item in payload}
 
 
+def test_evidence_sampling_resolves_selected_interest_id_to_report_language():
+    records = [_record(f"p{i}", source_type=SourceType.PDF_TEXT, page=i + 1,
+                       text="一般文字" if i != 79 else "经营活动产生的现金流净额增长") for i in range(80)]
+    payload = _evidence_payload(records, terms=("cash_flow",))
+    assert records[79].stable_id in {item["evidence_id"] for item in payload}
+
+
+def test_evidence_sampling_matches_common_financial_synonym():
+    records = [_record(f"p{i}", source_type=SourceType.PDF_TEXT, page=i + 1,
+                       text="一般文字" if i != 79 else "归属于母公司所有者的净利润") for i in range(80)]
+    payload = _evidence_payload(records, terms=("earnings_quality",))
+    assert records[79].stable_id in {item["evidence_id"] for item in payload}
+
+
 def test_evidence_sampling_represents_multiple_interests_before_filling_budget():
     records = [_record(f"p{i}", source_type=SourceType.PDF_TEXT, page=i + 1,
                        text="经营现金流" if i < 60 else "信用减值情况") for i in range(80)]
