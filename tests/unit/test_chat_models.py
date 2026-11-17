@@ -61,6 +61,29 @@ def test_answer_run_round_trip_keeps_pdf_and_tool_artifacts():
     assert AnswerRun.from_dict(run.to_dict()) == run
 
 
+def test_answer_run_round_trips_supported_assessment_and_inherited_runs():
+    from financial_report_fetcher.analysis_judgment import parse_assessment
+    assessment = parse_assessment({
+        "version": 1, "main_judgment": "市场分化", "support_ids": ["e1"],
+        "primary_explanation": "", "alternatives": [], "counterevidence": [],
+        "watch_conditions": [], "limitations": [], "confidence": "low", "confidence_reason": "覆盖有限",
+    }, allowed_support_ids=frozenset({"e1"}))
+    source = ToolArtifact(provider="market", tool_name="index", as_of="2026-11-17", status="success", source_id="e1")
+    run = AnswerRun(content="市场分化", status="partial", tool_artifacts=(source,),
+                    analysis_assessment=assessment, inherited_from_run_ids=("run-1",))
+    assert AnswerRun.from_dict(run.to_dict()) == run
+    tampered = run.to_dict()
+    tampered["tool_artifacts"] = []
+    with pytest.raises(ValueError, match="support"):
+        AnswerRun.from_dict(tampered)
+    with pytest.raises(ValueError, match="support"):
+        AnswerRun(content="市场分化", status="partial", analysis_assessment=assessment)
+    with pytest.raises(ValueError, match="inherited"):
+        AnswerRun(content="回答", status="partial", inherited_from_run_ids=("a", "b", "c", "d", "e"))
+    with pytest.raises(ValueError):
+        AnswerRun(content="回答", status="partial", inherited_from_run_ids=({},))
+
+
 def test_legacy_chat_message_is_readable_but_marks_evidence_unavailable():
     message = ChatMessage.from_dict({"role": "assistant", "content": "旧回答"})
     assert message.run is not None

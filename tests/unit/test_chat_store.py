@@ -194,6 +194,27 @@ def test_append_turn_persists_stopped_run_and_artifacts_across_reload(tmp_path):
     assert reloaded["messages"][1]["run"]["artifacts"][0]["page"] == 40
 
 
+def test_assessment_and_provenance_survive_chat_store_reload(tmp_path):
+    from financial_report_fetcher.analysis_judgment import parse_assessment
+    from webapp.chat_models import ToolArtifact
+
+    assessment = parse_assessment({
+        "version": 1, "main_judgment": "市场分化", "support_ids": ["e1"],
+        "primary_explanation": "", "alternatives": [], "counterevidence": [], "watch_conditions": [],
+        "limitations": [], "confidence": "low", "confidence_reason": "来源有限",
+    }, allowed_support_ids=frozenset({"e1"}))
+    source = ToolArtifact(provider="market", tool_name="index", as_of="2026-11-17", status="success", source_id="e1")
+    run = AnswerRun(content="市场分化", status="partial", tool_artifacts=(source,),
+                    analysis_assessment=assessment, inherited_from_run_ids=("previous",))
+    path = tmp_path / "sessions.json"
+    store = ChatStore(str(path))
+    sid = store.create_session()["id"]
+    store.append_turn(sid, question="行情如何", run=run)
+    restored = ChatStore(str(path)).get_session(sid)["messages"][1]["run"]
+    assert restored["analysis_assessment"]["support_ids"] == ["e1"]
+    assert restored["inherited_from_run_ids"] == ["previous"]
+
+
 def test_new_messages_persist_shanghai_timestamps_while_legacy_messages_stay_untimed(tmp_path):
     path = tmp_path / "timestamps.json"
     store = ChatStore(str(path))

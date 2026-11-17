@@ -14,8 +14,9 @@ from numbers import Real
 from typing import Any, ClassVar, Literal, Mapping, Sequence
 from urllib.parse import urlparse
 
+from financial_report_fetcher.analysis_judgment import AnalysisAssessment
 from webapp.chat_analysis_coverage import AnalysisCoverage
-from webapp.evidence_identity import make_fact_id
+from webapp.evidence_identity import artifact_evidence_ids, make_fact_id
 
 ScopeMode = Literal["company_only", "company_industry", "whole_corpus"]
 AnswerStatus = Literal["completed", "partial", "stopped", "failed", "waiting_consent"]
@@ -890,6 +891,8 @@ class AnswerRun:
     knowledge_basis: str = ""
     # Safe structural metadata only; provenance is checked by the runtime.
     analysis_coverage: AnalysisCoverage | None = None
+    analysis_assessment: AnalysisAssessment | None = None
+    inherited_from_run_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _string(self.content, "content", required=False)
@@ -949,6 +952,23 @@ class AnswerRun:
             raise ValueError("plan_status must be a string")
         if self.analysis_coverage is not None and not isinstance(self.analysis_coverage, AnalysisCoverage):
             raise ValueError("analysis_coverage must be an AnalysisCoverage or null")
+        if (not isinstance(self.inherited_from_run_ids, tuple) or len(self.inherited_from_run_ids) > 4
+                or any(not isinstance(item, str) or not item.strip() or len(item) > 256 for item in self.inherited_from_run_ids)
+                or len(set(self.inherited_from_run_ids)) != len(self.inherited_from_run_ids)):
+            raise ValueError("inherited_from_run_ids must contain at most four unique IDs")
+        for run_id in self.inherited_from_run_ids:
+            _string(run_id, "inherited_from_run_id")
+        if self.analysis_assessment is not None:
+            if not isinstance(self.analysis_assessment, AnalysisAssessment):
+                raise ValueError("analysis_assessment must be an AnalysisAssessment or null")
+            usable = {fact.id for fact in self.facts if fact.id and fact.verification in {"verified", "reference"}}
+            usable.update(source.source_id for source in self.tool_artifacts
+                          if source.source_id and source.status in {"success", "partial"})
+            for artifact in self.artifacts:
+                if artifact.availability == "available":
+                    usable.update(artifact_evidence_ids(artifact))
+            if not set(self.analysis_assessment.support_ids).issubset(usable):
+                raise ValueError("analysis_assessment support IDs must refer to usable run evidence")
         if self.status == "completed" and self.analysis_coverage is not None and not self.analysis_coverage.complete:
             # Missing required tasks cannot be reported as a complete answer,
             # including when restoring persisted runs. Preserve usable content.
@@ -957,6 +977,8 @@ class AnswerRun:
             raise ValueError("knowledge_basis is unsupported")
         if self.knowledge_basis and (self.facts or self.artifacts or self.tool_artifacts):
             raise ValueError("knowledge_basis must not claim retrieved sources")
+        if self.knowledge_basis and (self.inherited_from_run_ids or self.analysis_assessment):
+            raise ValueError("knowledge_basis must not claim inherited evidence or an evidence-based assessment")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -986,6 +1008,8 @@ class AnswerRun:
             "plan_status": self.plan_status,
             "knowledge_basis": self.knowledge_basis,
             "analysis_coverage": self.analysis_coverage.to_dict() if self.analysis_coverage is not None else None,
+            "analysis_assessment": self.analysis_assessment.to_dict() if self.analysis_assessment is not None else None,
+            "inherited_from_run_ids": list(self.inherited_from_run_ids),
         }
 
     @classmethod
@@ -1031,6 +1055,8 @@ class AnswerRun:
             plan_status=_string(data.get("plan_status", ""), "plan_status", required=False),
             knowledge_basis=_string(data.get("knowledge_basis", ""), "knowledge_basis", required=False),
             analysis_coverage=AnalysisCoverage.from_dict(data["analysis_coverage"]) if data.get("analysis_coverage") is not None else None,
+            analysis_assessment=AnalysisAssessment.from_dict(data["analysis_assessment"]) if data.get("analysis_assessment") is not None else None,
+            inherited_from_run_ids=_strings(data.get("inherited_from_run_ids", []), "inherited_from_run_ids"),
         )
 
 
