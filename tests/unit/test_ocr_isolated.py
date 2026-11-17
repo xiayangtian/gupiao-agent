@@ -96,3 +96,24 @@ for line in sys.stdin:
     assert not thread.is_alive()
     assert len(outcomes) == 1 and isinstance(outcomes[0], OcrCancelled)
     assert backend.process_id is None
+
+
+def test_queued_page_can_cancel_without_waiting_for_another_request(tmp_path):
+    backend = IsolatedPaddleBackend(sys.executable, cache_dir=tmp_path / "cache", timeout=30)
+    stop = threading.Event()
+    outcomes = []
+    backend._lock.acquire()
+    try:
+        def run():
+            try:
+                backend.extract_page_cancellable("sample.pdf", 1, stop)
+            except Exception as exc:
+                outcomes.append(exc)
+        thread = threading.Thread(target=run)
+        thread.start()
+        stop.set()
+        thread.join(2)
+        assert not thread.is_alive()
+        assert len(outcomes) == 1 and isinstance(outcomes[0], OcrCancelled)
+    finally:
+        backend._lock.release()

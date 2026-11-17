@@ -15,6 +15,7 @@ import threading
 import tempfile
 import time
 from dataclasses import dataclass
+from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol, Sequence
@@ -112,12 +113,25 @@ class IsolatedPaddleBackend:
     def extract_page(self, pdf_path: str, page_number: int) -> list[OcrBlock]:
         return self.extract_page_cancellable(pdf_path, page_number, None)
 
+    @contextmanager
+    def _request_lock(self, stop_event):
+        if stop_event is None:
+            self._lock.acquire()
+        else:
+            while not self._lock.acquire(timeout=0.2):
+                if stop_event.is_set():
+                    raise OcrCancelled("OCR 页面识别已停止")
+        try:
+            yield
+        finally:
+            self._lock.release()
+
     def extract_page_cancellable(self, pdf_path: str, page_number: int, stop_event) -> list[OcrBlock]:
         if not isinstance(pdf_path, str) or not pdf_path or len(pdf_path) > 4096:
             raise ValueError("OCR PDF 路径无效")
         if isinstance(page_number, bool) or not isinstance(page_number, int) or page_number < 1:
             raise ValueError("OCR 页码必须从 1 开始")
-        with self._lock:
+        with self._request_lock(stop_event):
             if stop_event is not None and stop_event.is_set():
                 raise OcrCancelled("OCR 页面识别已停止")
             self._start()
