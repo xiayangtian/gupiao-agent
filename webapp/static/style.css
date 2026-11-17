@@ -1472,6 +1472,16 @@ input, select, button { font-family: inherit; font-size: inherit; }
 
 .analysis-evidence-page:hover { border-color: var(--accent); background: #dbeafe; }
 
+.analysis-evidence-source {
+  display: inline-block;
+  margin: 2px 4px 2px 0;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted, #f1f5f9);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .analysis-evidence-page:focus-visible {
   outline: 3px solid rgb(59 130 246 / 30%);
   outline-offset: 2px;

@@ -398,13 +398,30 @@
   }
 
   function renderEvidenceCitationLinks(ids, catalog) {
-    return (ids || []).map(function (id) {
+    return Array.from(new Set((ids || []).map(function (id) {
       var record = (catalog || {})[id] || {};
       var locator = record.source_locator || {};
       var page = Number(locator.page);
       if (record.source_type === 'pdf_text' && Number.isInteger(page) && page > 0) {
         return '<button type="button" class="analysis-evidence-page" data-evidence-page="'
           + page + '">PDF 第 ' + page + ' 页</button>';
+      }
+      if (record.source_type === 'structured') {
+        var names = { tushare: 'Tushare', akshare: 'AKShare' };
+        var provider = Object.prototype.hasOwnProperty.call(names, locator.provider)
+          ? names[locator.provider] : '结构化数据';
+        var section = String(locator.section || '');
+        var basis = '期间待核';
+        if (section === 'balancesheet' || section === '资产负债表') {
+          basis = '时点数据';
+        } else if (locator.provider === 'tushare' && (section === 'income' || section === 'cashflow')) {
+          var parts = String(locator.record_id || '').split(':');
+          if (parts.length === 4 && parts[0] === section && parts[2] === String(record.period || '').replace(/-/g, '')) {
+            if (['2', '3', '7', '8'].indexOf(parts[3]) >= 0) basis = '单季度';
+            else if (['1', '4', '6', '9'].indexOf(parts[3]) >= 0) basis = '报告期';
+          }
+        }
+        return '<span class="analysis-evidence-source">' + escapeMarkup(provider + ' · ' + basis) + '</span>';
       }
       var url = record.url || locator.url || '';
       if ((record.source_type === 'web' || record.source_type === 'web_search')
@@ -413,7 +430,7 @@
           + '" target="_blank" rel="noopener noreferrer">网页证据</a>';
       }
       return '';
-    }).filter(Boolean).join('');
+    }).filter(Boolean))).join('');
   }
 
   function readableSupplement(value) {

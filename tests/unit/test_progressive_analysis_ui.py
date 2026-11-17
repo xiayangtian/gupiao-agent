@@ -86,6 +86,24 @@ def test_partial_analysis_explains_ocr_pages_without_exposing_raw_errors():
     assert "部分完成" not in result["done"]
 
 
+def test_structured_evidence_is_visible_with_source_and_period_basis():
+    result = _run_node(
+        f"""
+        const workflow = require({json.dumps(str(WORKFLOW_JS))});
+        const html = workflow.renderProgressiveAnalysis({{
+          stage:'completed', quick: {{conclusions: [{{claim:'单季度收入100元', evidence_ids:['e1','e2']}}]}},
+          evidence_catalog: {{
+            e1: {{source_type:'structured', period:'2025-12-31', source_locator:{{provider:'tushare',section:'income',record_id:'income:600900.SH:20251231:2'}}}},
+            e2: {{source_type:'structured', period:'2025-12-31', source_locator:{{provider:'akshare'}}}}
+          }}, sections:[]
+        }});
+        console.log(JSON.stringify({{html}}));
+        """
+    )
+    assert "Tushare" in result["html"] and "单季度" in result["html"]
+    assert "AKShare" in result["html"] and "期间待核" in result["html"]
+
+
 def test_analysis_picker_uses_interest_language_for_first_and_repeat_runs():
     markup = INDEX.read_text(encoding="utf-8")
     assert "选择关注方向" in markup
