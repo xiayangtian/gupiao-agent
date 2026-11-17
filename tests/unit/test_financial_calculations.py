@@ -48,9 +48,11 @@ def test_different_providers_or_tushare_report_types_do_not_mix():
 
 def test_single_quarter_ratio_exposes_its_period_basis():
     revenue = replace(_record("revenue"), source_locator=SourceLocator(
-        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"),
+        period_basis="single_quarter", period_start="2025-10-01")
     profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"),
-                     source_locator=SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+                     source_locator=SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2"),
+                     period_basis="single_quarter", period_start="2025-10-01")
     assert derive_financial_ratios([revenue, profit])[0]["period_basis"] == "single_quarter"
 
 
@@ -67,6 +69,28 @@ def test_ratio_rejects_period_metadata_in_conflict_with_source_type():
     profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"),
                      source_locator=source, period_basis="reported_period")
     assert not derive_financial_ratios([revenue, profit])
+
+
+def test_unknown_duration_allows_same_income_row_but_not_cross_statement_ratio():
+    income = SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:1")
+    cashflow = SourceLocator(provider="tushare", section="cashflow", record_id="cashflow:600900.SH:20251231:1")
+    revenue = replace(_record("revenue"), source_locator=income, content_hash="same-income-row", period_basis="reported_period")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"), source_locator=income,
+                     content_hash="same-income-row", period_basis="reported_period")
+    cash = replace(_record("cash"), fact_name="operating_cash_flow", value=Decimal("30"), source_locator=cashflow,
+                   content_hash="different-cashflow-row", period_basis="reported_period")
+    results = derive_financial_ratios([revenue, profit, cash])
+    assert [item["metric"] for item in results] == ["net_profit_margin"]
+
+
+def test_known_equal_period_starts_allow_cross_statement_ratio():
+    income = SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2")
+    cashflow = SourceLocator(provider="tushare", section="cashflow", record_id="cashflow:600900.SH:20251231:2")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"), source_locator=income,
+                     period_basis="single_quarter", period_start="2025-10-01")
+    cash = replace(_record("cash"), fact_name="operating_cash_flow", value=Decimal("30"), source_locator=cashflow,
+                   period_basis="single_quarter", period_start="2025-10-01")
+    assert [item["metric"] for item in derive_financial_ratios([profit, cash])] == ["operating_cash_to_profit"]
 
 
 def test_parent_profit_margin_is_separate_from_total_profit_margin():
