@@ -704,6 +704,18 @@ def test_empty_ocr_page_is_reported_as_incomplete(tmp_path):
     assert result.sections
 
 
+def test_disqualified_generated_section_is_not_shown_as_observation(tmp_path):
+    class DisqualifiedAnalyzer(FakeInsightAnalyzer):
+        def analyze(self, candidate, records, interests):
+            section = super().analyze(candidate, records, interests)
+            return replace(section, score=replace(section.score, disqualifiers=("重大冲突",)))
+
+    pipeline, _ = _pipeline(tmp_path, insight_analyzer=DisqualifiedAnalyzer())
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert not result.sections
+    assert not result.observations
+
+
 def test_ocr_conflict_removes_unsupported_quick_claim_and_marks_partial(tmp_path):
     class ConflictOcr:
         def enrich(self, pdf_path, report_id, pages):

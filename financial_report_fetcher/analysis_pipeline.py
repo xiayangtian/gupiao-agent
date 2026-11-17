@@ -812,10 +812,15 @@ class ProgressiveAnalysisPipeline:
                 ))
                 continue
             if not section.is_detailed_eligible:
-                document.observations.append(candidate)
+                if section.score.disqualifiers:
+                    reason = "；".join(section.score.disqualifiers)
+                    document.filtered_topics.append(FilteredTopic(candidate.candidate_id, candidate.title, reason))
+                else:
+                    reason = "有效披露不足 3 条"
+                    document.observations.append(candidate)
                 emit("theme.filtered", {
                     "candidate_id": candidate.candidate_id,
-                    "reason": "有效披露不足 3 条",
+                    "reason": reason,
                 })
                 continue
             document.sections.append(section)

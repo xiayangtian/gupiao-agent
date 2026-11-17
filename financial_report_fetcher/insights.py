@@ -177,6 +177,8 @@ class InsightScorer:
             disqualifiers.append("主体范围未知")
         if len(scopes - {EntityScope.UNKNOWN}) > 1:
             disqualifiers.append("主体范围混用")
+        if len({record.report_id for record in records}) > 1:
+            disqualifiers.append("报告身份混用")
         if any(record.verification_state is VerificationState.CONFLICT for record in records):
             disqualifiers.append("重大冲突")
 
@@ -220,7 +222,9 @@ def filter_and_rank(
     observations: list[InsightCandidate] = []
     filtered: list[InsightCandidate] = []
     for candidate, score in ordered:
-        if score.total >= detail_threshold and not score.disqualifiers and len(details) < limit:
+        if score.disqualifiers:
+            filtered.append(candidate)
+        elif score.total >= detail_threshold and len(details) < limit:
             details.append(candidate)
         elif score.total >= observation_threshold:
             observations.append(candidate)

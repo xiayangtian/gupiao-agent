@@ -81,8 +81,8 @@ def test_score_bands_route_topics_and_disqualifier_prevents_detail():
     )
 
     assert [item.candidate_id for item in ranked.details] == ["detail"]
-    assert [item.candidate_id for item in ranked.observations] == ["unsafe", "observe"]
-    assert [item.candidate_id for item in ranked.filtered] == ["hidden"]
+    assert [item.candidate_id for item in ranked.observations] == ["observe"]
+    assert [item.candidate_id for item in ranked.filtered] == ["unsafe", "hidden"]
 
 
 def test_ranking_is_stable_by_total_materiality_and_candidate_id():
@@ -118,6 +118,13 @@ def test_scorer_uses_evidence_and_marks_conflict_and_mixed_scope():
     assert score.interest_relevance == 10
     assert "重大冲突" in score.disqualifiers
     assert "主体范围混用" in score.disqualifiers
+
+
+def test_scorer_rejects_evidence_from_different_reports():
+    candidate = replace(_candidate("topic"), evidence_ids=("e1", "e2"))
+    evidence = {"e1": _evidence("e1"), "e2": replace(_evidence("e2"), report_id="r2")}
+    score = InsightScorer().score(candidate, evidence)
+    assert "报告身份混用" in score.disqualifiers
 
 
 def test_planner_rejects_unknown_evidence_ids_and_has_no_fixed_topics():
