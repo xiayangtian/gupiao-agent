@@ -347,6 +347,41 @@ def test_quick_conclusion_does_not_combine_known_and_unknown_numeric_period_basi
     assert not AiQuickAnalyzer(ai).analyze([single, unknown], ()).conclusions
 
 
+def test_single_quarter_evidence_requires_explicit_quarter_in_quick_conclusion():
+    single = replace(_record("single"), source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    ai = FakeAi({"conclusions": [
+        {"conclusion_id": "annual", "claim": "2025年收入100元", "evidence_ids": [single.stable_id]},
+        {"conclusion_id": "vague", "claim": "收入100元", "evidence_ids": [single.stable_id]},
+        {"conclusion_id": "contradictory", "claim": "第四季度及全年收入100元", "evidence_ids": [single.stable_id]},
+        {"conclusion_id": "wrong_quarter", "claim": "2025年第三季度收入100元", "evidence_ids": [single.stable_id]},
+        {"conclusion_id": "wrong_year", "claim": "2024年第四季度收入100元", "evidence_ids": [single.stable_id]},
+        {"conclusion_id": "quarter", "claim": "2025年第四季度收入100元", "evidence_ids": [single.stable_id]},
+    ]})
+    assert [item.conclusion_id for item in AiQuickAnalyzer(ai).analyze([single], ()).conclusions] == ["quarter"]
+
+
+def test_single_quarter_evidence_requires_quarter_in_deep_finding():
+    single = replace(_record("single"), source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    candidate = InsightCandidate("q", "经营", "摘要", (), (single.stable_id,), 18, 12)
+    ai = FakeAi({"findings": [
+        {"claim": "2025年收入100元", "significance": "收入规模", "evidence_ids": [single.stable_id]},
+        {"claim": "2025年第四季度收入100元", "significance": "收入规模", "evidence_ids": [single.stable_id]},
+    ]})
+    section = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate, [single], ())
+    assert [finding.claim for finding in section.findings] == ["2025年第四季度收入100元"]
+
+
+def test_single_quarter_does_not_leak_annual_claim_in_topic_summary():
+    single = replace(_record("single"), source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    candidate = InsightCandidate("q", "2025年全年经营表现", "2025年全年收入100元", (), (single.stable_id,), 18, 12)
+    section = AiInsightAnalyzer(FakeAi({"findings": []}), InsightScorer()).analyze(candidate, [single], ())
+    assert section.summary == ""
+    assert "全年" not in section.title
+
+
 def test_quick_analyzer_retries_empty_json_response_once():
     ai = SequenceAi(["", '{"conclusions": []}'])
 

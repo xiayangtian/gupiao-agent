@@ -21,7 +21,8 @@ from .visualizations import (
 from .evidence.document import DocumentExtractor
 from .evidence.models import EntityScope, EvidenceRecord, SourceType, VerificationState
 from .evidence.ocr import PaddleStructureEngine
-from .evidence.resolver import EvidenceResolver, has_incompatible_period_bases, period_basis_for_record
+from .evidence.resolver import (EvidenceResolver, has_incompatible_period_bases,
+                                period_basis_for_record, single_quarter_statement_unmarked)
 from .evidence.structured import build_structured_gateway
 from .insights import (
     InsightCandidate,
@@ -389,7 +390,8 @@ class AiQuickAnalyzer:
                 "格式为 conclusions 数组，每项包含 conclusion_id、claim、key_data、"
                 "significance、evidence_ids。使用程序计算值时必须引用该计算的全部 evidence_ids；"
                 "净利润与归母净利润及其比率必须区分，明确各自口径，不得混用。"
-                "单季度与报告期数据不得混同，period_basis 为 unknown 时不得推断累计或单季口径。"
+                "单季度与报告期数据不得混同，引用单季度数值时必须写明季度；"
+                "period_basis 为 unknown 时不得推断累计或单季口径。"
                 "优先用户关注方向，最多输出指定数量。"
             ),
             prompt={
@@ -428,7 +430,8 @@ class AiQuickAnalyzer:
             if not conclusion_id or not claim:
                 continue
             statement = " ".join((claim, str(raw.get("key_data", "")), str(raw.get("significance", ""))))
-            if (_missing_calculation_inputs(statement, ids, calculations)
+            if (single_quarter_statement_unmarked(statement, cited)
+                    or _missing_calculation_inputs(statement, ids, calculations)
                     or _unsupported_single_ratio(statement, ids, calculations)):
                 continue
             state = (
@@ -523,7 +526,8 @@ class AiInsightAnalyzer:
                 "你是财报深度分析器。只分析给定动态主题并引用证据 ID。"
                 "使用程序计算值时必须引用该计算的全部 evidence_ids。"
                 "净利润与归母净利润及其比率必须区分，明确各自口径，不得混用。"
-                "单季度与报告期数据不得混同，period_basis 为 unknown 时不得推断累计或单季口径。"
+                "单季度与报告期数据不得混同，引用单季度数值时必须写明季度；"
+                "period_basis 为 unknown 时不得推断累计或单季口径。"
                 "输出 findings 数组，每项包含 claim、significance、evidence_ids、"
                 "highlight_spans(最多2项)、risk_state；未披露内容不要输出。"
             ),
@@ -551,7 +555,8 @@ class AiInsightAnalyzer:
             significance = str(raw.get("significance", "")).strip()
             if not ids or not claim or not significance:
                 continue
-            if (_missing_calculation_inputs(f"{claim} {significance}", ids, calculations)
+            if (single_quarter_statement_unmarked(f"{claim} {significance}", [evidence[item] for item in ids])
+                    or _missing_calculation_inputs(f"{claim} {significance}", ids, calculations)
                     or _unsupported_single_ratio(f"{claim} {significance}", ids, calculations)):
                 continue
             verified_risk = (
@@ -570,8 +575,10 @@ class AiInsightAnalyzer:
             ))
         return InsightSection(
             section_id=candidate.candidate_id,
-            title=candidate.title,
-            summary=candidate.summary,
+            title="主题分析" if (re.search(r"\d|全年|年度|年报", candidate.title)
+                                 and single_quarter_statement_unmarked(candidate.title, cited_records)) else candidate.title,
+            summary="" if (re.search(r"\d|全年|年度|年报", candidate.summary)
+                            and single_quarter_statement_unmarked(candidate.summary, cited_records)) else candidate.summary,
             findings=tuple(findings),
             score=self.scorer.score(candidate, evidence, interests),
             verification_state=_section_state(cited_records),

@@ -143,6 +143,14 @@ def test_scorer_rejects_mixed_single_quarter_and_report_period():
     assert "期间口径混用" in score.disqualifiers
 
 
+def test_scorer_rejects_unmarked_single_quarter_candidate_summary():
+    candidate = replace(_candidate("topic"), summary="2025年全年收入100元")
+    single = replace(_evidence("e1"), period="2025-12-31", source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    score = InsightScorer().score(candidate, {"e1": single})
+    assert "单季度表述不明确" in score.disqualifiers
+
+
 def test_planner_rejects_unknown_evidence_ids_and_has_no_fixed_topics():
     planner = InsightPlanner(lambda records, interests: [
         {

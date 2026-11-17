@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import re
 from typing import Any, Callable, Mapping, Sequence
 
 from .analysis_interests import canonical_interest
 from .evidence.models import EntityScope, EvidenceRecord, VerificationState
-from .evidence.resolver import has_incompatible_period_bases
+from .evidence.resolver import has_incompatible_period_bases, single_quarter_statement_unmarked
 
 
 def _bounded(value: int, upper: int) -> int:
@@ -183,6 +184,10 @@ class InsightScorer:
             disqualifiers.append("报告身份混用")
         if has_incompatible_period_bases(records):
             disqualifiers.append("期间口径混用")
+        if any(re.search(r"\d|全年|年度|年报", text)
+               and single_quarter_statement_unmarked(text, records)
+               for text in (candidate.title, candidate.summary)):
+            disqualifiers.append("单季度表述不明确")
         if any(record.verification_state is VerificationState.CONFLICT for record in records):
             disqualifiers.append("重大冲突")
 

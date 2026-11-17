@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from decimal import Decimal
+import re
 from typing import Mapping, Sequence
 
 from .models import EntityScope, EvidenceRecord, VerificationState
@@ -77,6 +78,27 @@ def has_incompatible_period_bases(records: Sequence[EvidenceRecord]) -> bool:
             continue
         by_period.setdefault(record.period, set()).add(basis)
     return any(len(bases) > 1 for bases in by_period.values())
+
+
+def single_quarter_statement_unmarked(text: str, records: Sequence[EvidenceRecord]) -> bool:
+    single = [record for record in records if period_basis_for_record(record) == "single_quarter"]
+    if not single:
+        return False
+    if (not re.search(r"单季|本季度|第?[一二三四1-4]季度|Q[1-4](?![A-Za-z0-9])", text, re.IGNORECASE)
+            or re.search(r"全年|全年度|年度累计", text)):
+        return True
+    periods = [re.fullmatch(r"(\d{4})-(03|06|09|12)-\d{2}", record.period) for record in single]
+    if any(match is None for match in periods):
+        return True
+    years = {match.group(1) for match in periods}
+    quarters = {str(int(match.group(2)) // 3) for match in periods}
+    mentioned_years = set(re.findall(r"(\d{4})年", text))
+    mentioned_years.update(re.findall(r"(\d{4})\s*Q[1-4]", text, re.IGNORECASE))
+    numbers = re.findall(r"第?([一二三四1-4])季度|Q([1-4])(?![A-Za-z0-9])", text, re.IGNORECASE)
+    chinese = {"一": "1", "二": "2", "三": "3", "四": "4"}
+    mentioned_quarters = {chinese.get(left, left) if left else right for left, right in numbers}
+    return bool((mentioned_years and not mentioned_years <= years)
+                or (mentioned_quarters and not mentioned_quarters <= quarters))
 
 
 def _key(record: EvidenceRecord) -> EvidenceKey:
