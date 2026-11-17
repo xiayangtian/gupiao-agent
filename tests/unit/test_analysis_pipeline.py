@@ -166,6 +166,22 @@ def test_pdf_records_assign_entity_scope_from_statement_page_title():
     ]
 
 
+def test_pdf_page_with_both_statement_scopes_is_not_assigned_to_one():
+    extraction = DocumentExtraction("report", "a" * 64, (
+        DocumentPage(1, "合并现金流量表\n现金流量净额 100\n母公司现金流量表\n现金流量净额 50", 40, 0, .5, .5, .9, False),
+    ))
+    records = ProgressiveAnalysisPipeline.pdf_records(extraction, "2025-12-31")
+    assert records[0].entity_scope is EntityScope.UNKNOWN
+    assert EvidenceResolver().resolve(records).records[0].verification_state is VerificationState.UNKNOWN_SCOPE
+
+
+def test_pdf_page_containing_prior_statement_end_and_parent_start_has_unknown_scope():
+    extraction = DocumentExtraction("report", "a" * 64, (
+        DocumentPage(1, "经营活动现金流量净额 100\n公司负责人：某某\n母公司现金流量表\n现金流量净额 50", 40, 0, .5, .5, .9, False),
+    ))
+    assert ProgressiveAnalysisPipeline.pdf_records(extraction, "2025-12-31")[0].entity_scope is EntityScope.UNKNOWN
+
+
 def _positioned_current_period_extraction(pdf_hash: str) -> DocumentExtraction:
     return DocumentExtraction(
         report_id="600900:2025-12-31:annual",

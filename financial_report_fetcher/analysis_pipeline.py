@@ -124,7 +124,10 @@ _TOPIC_KEYWORDS = {
 
 def _page_entity_scope(text: str) -> EntityScope:
     """从页面标题推断财报页主体：母公司报表页归母公司，其余归合并。"""
-    if _PARENT_SHEET_PATTERN.search(text):
+    parent = _PARENT_SHEET_PATTERN.search(text)
+    if parent and (_CONSOLIDATED_SHEET_TITLE.search(text) or "公司负责人" in text[:parent.start()]):
+        return EntityScope.UNKNOWN
+    if parent:
         return EntityScope.PARENT
     return EntityScope.CONSOLIDATED
 
