@@ -170,11 +170,23 @@ def _evidence_payload(
         content = record.text or ""
         if record.source_type is SourceType.STRUCTURED:
             return content[:STRUCTURED_TEXT_CHARS]
-        position = next((content.find(term) for term in search_terms if term in content), -1)
-        if position < 0:
+        positions: list[int] = []
+        for term in search_terms:
+            position = content.find(term)
+            if position >= 0 and all(abs(position - existing) >= 80 for existing in positions):
+                positions.append(position)
+            if len(positions) == 3:
+                break
+        if not positions:
             return content[:TEXT_EVIDENCE_CHARS]
-        start = max(0, position - TEXT_EVIDENCE_CHARS // 3)
-        return content[start:start + TEXT_EVIDENCE_CHARS]
+        positions.sort()
+        separator = " … "
+        width = (TEXT_EVIDENCE_CHARS - len(separator) * (len(positions) - 1)) // len(positions)
+        excerpts = []
+        for position in positions:
+            start = max(0, position - width // 3)
+            excerpts.append(content[start:start + width])
+        return separator.join(excerpts)
 
     selected: list[EvidenceRecord] = []
     text_records: list[EvidenceRecord] = []
@@ -194,7 +206,18 @@ def _evidence_payload(
         else:
             relevant = [record for record in text_records
                         if any(term in (record.text or "") for term in search_terms)]
-            picked = set(relevant[:TEXT_EVIDENCE_LIMIT])
+            # 多个关注点先各保留一个命中页，避免前一个高频词占满预算。
+            picked = set()
+            for term in dict.fromkeys(search_terms):
+                match = next((record for record in relevant if term in (record.text or "")), None)
+                if match is not None:
+                    picked.add(match)
+                if len(picked) == TEXT_EVIDENCE_LIMIT:
+                    break
+            for record in relevant:
+                if len(picked) == TEXT_EVIDENCE_LIMIT:
+                    break
+                picked.add(record)
             remaining = [record for record in text_records if record not in picked]
             slots = TEXT_EVIDENCE_LIMIT - len(picked)
             if slots:

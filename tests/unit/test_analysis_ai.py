@@ -112,11 +112,29 @@ def test_evidence_payload_keeps_requested_relevant_text_beyond_page_prefix():
     assert payload[0]["evidence_id"] == record.stable_id
 
 
+def test_evidence_excerpt_preserves_distant_distinct_interest_contexts():
+    record = _record("p1", source_type=SourceType.PDF_TEXT, page=1,
+                     text="开头" * 200 + "经营现金流为 100 元。" + "正文" * 300 + "信用减值损失为 20 元。")
+    payload = _evidence_payload([record], terms=("经营现金流", "信用减值"))
+    assert "经营现金流为 100 元" in payload[0]["text"]
+    assert "信用减值损失为 20 元" in payload[0]["text"]
+    assert len(payload[0]["text"]) <= 240
+
+
 def test_evidence_sampling_retains_page_matching_requested_term():
     records = [_record(f"p{i}", source_type=SourceType.PDF_TEXT, page=i + 1,
                        text="一般文字" if i != 79 else "信用减值损失大幅变化") for i in range(80)]
     payload = _evidence_payload(records, terms=("信用减值",))
     assert records[79].stable_id in {item["evidence_id"] for item in payload}
+
+
+def test_evidence_sampling_represents_multiple_interests_before_filling_budget():
+    records = [_record(f"p{i}", source_type=SourceType.PDF_TEXT, page=i + 1,
+                       text="经营现金流" if i < 60 else "信用减值情况") for i in range(80)]
+    selected = {item["evidence_id"] for item in _evidence_payload(records, terms=("经营现金流", "信用减值"))}
+    assert len(selected) == TEXT_EVIDENCE_LIMIT
+    assert records[0].stable_id in selected
+    assert records[60].stable_id in selected
 
 
 def test_parse_json_recovers_truncated_output_prefix():
