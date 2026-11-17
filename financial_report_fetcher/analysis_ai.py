@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Mapping, Sequence
 
 from .analysis_config import AnalysisConfig
+from .analysis_interests import INTEREST_SEARCH_TERMS, canonical_interest
 from .analysis_pipeline import ProgressiveAnalysisPipeline
 from .analysis_result import QuickConclusion, QuickResult
 from .financial_calculations import derive_financial_ratios
@@ -39,16 +40,6 @@ TEXT_EVIDENCE_LIMIT = 40
 TEXT_EVIDENCE_CHARS = 240
 STRUCTURED_TEXT_CHARS = 300
 MAX_PLANNER_CANDIDATES = 8
-# 前端传递的是关注方向 ID，PDF 正文通常使用中文；仅用于检索，不固定分析主题。
-_INTEREST_SEARCH_TERMS = {
-    "financial_overview": ("财务", "资产"),
-    "cash_flow": ("现金流",),
-    "risks": ("风险", "减值"),
-    "earnings_quality": ("盈利", "利润"),
-    "business": ("经营", "业务"),
-    "governance": ("治理", "关联交易"),
-    "industry_position": ("行业", "竞争"),
-}
 _CALCULATION_LABELS = {
     "net_profit_margin": ("净利率", "净利润率"),
     "parent_net_profit_margin": ("归母净利率", "归母净利润率"),
@@ -177,7 +168,7 @@ def _evidence_payload(
     search_terms = tuple(
         keyword
         for term in terms if isinstance(term, str) and len(term.strip()) >= 2
-        for keyword in _INTEREST_SEARCH_TERMS.get(term.strip(), (term.strip(),))
+        for keyword in INTEREST_SEARCH_TERMS.get(canonical_interest(term), (term.strip(),))
     )
 
     def excerpt(record: EvidenceRecord) -> str:

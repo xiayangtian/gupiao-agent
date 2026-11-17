@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Mapping, Sequence
 
+from .analysis_interests import canonical_interest
 from .evidence.models import EntityScope, EvidenceRecord, VerificationState
 
 
@@ -191,8 +192,9 @@ class InsightScorer:
             reliability = 8
         else:
             reliability = 0
-        normalized_interests = {item.strip() for item in interests if item.strip()}
-        relevance = 10 if normalized_interests.intersection(candidate.interest_tags) else 0
+        normalized_interests = {canonical_interest(item) for item in interests if item.strip()}
+        tags = {canonical_interest(item) for item in candidate.interest_tags if item.strip()}
+        relevance = 10 if normalized_interests.intersection(tags) else 0
         return InsightScore(
             evidence_sufficiency=min(len({item for item in candidate.evidence_ids if item in evidence}) * 10, 30),
             source_reliability=reliability,

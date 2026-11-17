@@ -140,6 +140,8 @@ def test_evidence_sampling_matches_common_financial_synonym():
                        text="一般文字" if i != 79 else "归属于母公司所有者的净利润") for i in range(80)]
     payload = _evidence_payload(records, terms=("earnings_quality",))
     assert records[79].stable_id in {item["evidence_id"] for item in payload}
+    chinese_payload = _evidence_payload(records, terms=("盈利质量",))
+    assert records[79].stable_id in {item["evidence_id"] for item in chinese_payload}
 
 
 def test_evidence_sampling_represents_multiple_interests_before_filling_budget():

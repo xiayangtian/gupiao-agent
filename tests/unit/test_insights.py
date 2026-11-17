@@ -127,6 +127,12 @@ def test_scorer_rejects_evidence_from_different_reports():
     assert "报告身份混用" in score.disqualifiers
 
 
+def test_interest_score_matches_user_ids_with_model_chinese_tags():
+    candidate = replace(_candidate("topic"), interest_tags=("现金流",))
+    score = InsightScorer().score(candidate, {"e1": _evidence("e1")}, interests=("cash_flow",))
+    assert score.interest_relevance == 10
+
+
 def test_planner_rejects_unknown_evidence_ids_and_has_no_fixed_topics():
     planner = InsightPlanner(lambda records, interests: [
         {
