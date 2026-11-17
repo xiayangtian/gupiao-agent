@@ -5,8 +5,15 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import gc
+import os
 import re
+import select
+import signal
+import subprocess
+import threading
 import tempfile
+import time
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -23,6 +30,147 @@ from .models import (
 
 class OcrUnavailable(RuntimeError):
     """本地 OCR 依赖不可用。"""
+
+
+class OcrCancelled(RuntimeError):
+    """用户停止了当前 OCR 页面。"""
+
+
+class IsolatedPaddleBackend:
+    """用持久本机子进程隔离 OCR 依赖；协议只传 PDF 路径和页码。"""
+
+    _MAX_RESPONSE = 2 * 1024 * 1024
+
+    def __init__(self, python_path, *, worker_path=None, cache_dir=None, timeout=300):
+        if timeout <= 0:
+            raise ValueError("OCR 超时必须大于零")
+        self._python = str(python_path)
+        self._worker_path = Path(worker_path) if worker_path is not None else None
+        self._root = Path(__file__).resolve().parents[2]
+        self._cache_dir = Path(cache_dir) if cache_dir is not None else self._root / ".venv-ocr" / "cache"
+        self._timeout = float(timeout)
+        self._process = None
+        self._buffer = b""
+        self._lock = threading.RLock()
+
+    @property
+    def process_id(self):
+        process = self._process
+        return process.pid if process is not None and process.poll() is None else None
+
+    def _start(self):
+        if self.process_id is not None:
+            return
+        self._close_unlocked()
+        self._cache_dir.mkdir(parents=True, exist_ok=True)
+        env = {
+            "PATH": os.defpath, "LANG": "C.UTF-8", "PYTHONUNBUFFERED": "1",
+            "PADDLE_PDX_CACHE_HOME": str(self._cache_dir), "PADDLE_PDX_MODEL_SOURCE": "BOS",
+            "PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK": "True", "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HOME": str(self._cache_dir / "huggingface"), "MODELSCOPE_CACHE": str(self._cache_dir / "modelscope"),
+            "OMP_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "2",
+        }
+        if os.environ.get("TMPDIR"):
+            env["TMPDIR"] = os.environ["TMPDIR"]
+        command = ([self._python, "-u", str(self._worker_path)] if self._worker_path else
+                   [self._python, "-u", "-m", "financial_report_fetcher.evidence.ocr_worker"])
+        try:
+            self._process = subprocess.Popen(command, cwd=str(self._root), env=env,
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=subprocess.DEVNULL, close_fds=True,
+                                             start_new_session=True)
+        except OSError as exc:
+            raise OcrUnavailable("独立 OCR 环境无法启动") from exc
+
+    def _response(self, stop_event=None):
+        deadline = time.monotonic() + self._timeout
+        process = self._process
+        while b"\n" not in self._buffer:
+            if stop_event is not None and stop_event.is_set():
+                raise OcrCancelled("OCR 页面识别已停止")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("OCR 页面识别超时")
+            ready, _, _ = select.select([process.stdout], [], [], min(remaining, 0.2) if stop_event is not None else remaining)
+            if not ready:
+                continue
+            chunk = os.read(process.stdout.fileno(), min(65536, self._MAX_RESPONSE + 1 - len(self._buffer)))
+            if not chunk:
+                raise RuntimeError("独立 OCR 进程意外退出")
+            self._buffer += chunk
+            if len(self._buffer) > self._MAX_RESPONSE:
+                raise RuntimeError("OCR 响应超过大小限制")
+        line, self._buffer = self._buffer.split(b"\n", 1)
+        try:
+            payload = json.loads(line)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("OCR 返回数据格式无效") from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError("OCR 返回数据格式无效")
+        return payload
+
+    def extract_page(self, pdf_path: str, page_number: int) -> list[OcrBlock]:
+        return self.extract_page_cancellable(pdf_path, page_number, None)
+
+    def extract_page_cancellable(self, pdf_path: str, page_number: int, stop_event) -> list[OcrBlock]:
+        if not isinstance(pdf_path, str) or not pdf_path or len(pdf_path) > 4096:
+            raise ValueError("OCR PDF 路径无效")
+        if isinstance(page_number, bool) or not isinstance(page_number, int) or page_number < 1:
+            raise ValueError("OCR 页码必须从 1 开始")
+        with self._lock:
+            if stop_event is not None and stop_event.is_set():
+                raise OcrCancelled("OCR 页面识别已停止")
+            self._start()
+            try:
+                request = json.dumps({"pdf_path": pdf_path, "page": page_number}, ensure_ascii=False).encode("utf-8") + b"\n"
+                self._process.stdin.write(request)
+                self._process.stdin.flush()
+                response = self._response(stop_event)
+                if stop_event is not None and stop_event.is_set():
+                    raise OcrCancelled("OCR 页面识别已停止")
+                if response.get("ok") is not True:
+                    message = str(response.get("message") or "OCR 页面识别失败")[:300]
+                    if response.get("kind") == "unavailable":
+                        raise OcrUnavailable(message)
+                    raise RuntimeError(message)
+                raw = response.get("blocks")
+                if not isinstance(raw, list) or len(raw) > 10000:
+                    raise RuntimeError("OCR 返回块数量无效")
+                blocks = [OcrBlock(**item) for item in raw]
+                if any(block.page_number != page_number for block in blocks):
+                    raise RuntimeError("OCR 返回页码不一致")
+                return blocks
+            except OcrUnavailable:
+                raise
+            except Exception:
+                self._close_unlocked()
+                raise
+
+    def _close_unlocked(self):
+        process, self._process = self._process, None
+        self._buffer = b""
+        if process is None:
+            return
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=3)
+        for stream in (process.stdin, process.stdout):
+            if stream:
+                stream.close()
+
+    def close(self):
+        with self._lock:
+            self._close_unlocked()
 
 
 @dataclass(frozen=True)
@@ -156,24 +304,52 @@ def normalize_paddle_result(payload: Mapping[str, Any], page_number: int) -> lis
 class PaddleStructureBackend:
     """懒加载 PP-StructureV3，并用单页临时 PDF 保证定向处理。"""
 
-    def __init__(self, pipeline=None):
+    def __init__(self, pipeline=None, pipeline_factory=None):
         self._pipeline = pipeline
+        self._pipeline_factory = pipeline_factory
+        self._custom_pipeline = pipeline is not None and pipeline_factory is None
+        self._chart_enabled = False
+        self._chart_failed = False
+
+    def _create_pipeline(self, chart: bool):
+        if self._pipeline_factory is not None:
+            return self._pipeline_factory(chart)
+        try:
+            module = importlib.import_module("paddleocr")
+        except (ImportError, ModuleNotFoundError) as exc:
+            raise OcrUnavailable(
+                "本地 OCR 未安装，请执行 pip install -r requirements-ocr.txt"
+            ) from exc
+        return module.PPStructureV3(
+            use_table_recognition=True,
+            use_chart_recognition=chart,
+            use_formula_recognition=False,
+        )
 
     @property
     def pipeline(self):
         if self._pipeline is None:
-            try:
-                module = importlib.import_module("paddleocr")
-            except (ImportError, ModuleNotFoundError) as exc:
-                raise OcrUnavailable(
-                    "本地 OCR 未安装，请执行 pip install -r requirements-ocr.txt"
-                ) from exc
-            self._pipeline = module.PPStructureV3(
-                use_table_recognition=True,
-                use_chart_recognition=True,
-                use_formula_recognition=False,
-            )
+            self._pipeline = self._create_pipeline(False)
         return self._pipeline
+
+    @staticmethod
+    def _predict(pipeline, path: Path, page_number: int) -> tuple[list[OcrBlock], bool]:
+        blocks = []
+        chart_detected = False
+        for result in pipeline.predict(str(path)):
+            payload = result.json if hasattr(result, "json") else result
+            if callable(payload):
+                payload = payload()
+            if not isinstance(payload, Mapping):
+                raise RuntimeError("PP-StructureV3 返回了非对象结果")
+            raw = payload.get("res") if isinstance(payload.get("res"), Mapping) else payload
+            layout = raw.get("layout_det_res") or {}
+            chart_detected |= any(isinstance(item, Mapping) and str(item.get("label", "")).lower() == "chart"
+                                  for item in layout.get("boxes", ()))
+            chart_detected |= any(isinstance(item, Mapping) and str(item.get("block_label", "")).lower() == "chart"
+                                  for item in raw.get("parsing_res_list", ()))
+            blocks.extend(normalize_paddle_result(payload, page_number))
+        return blocks, chart_detected
 
     def extract_page(self, pdf_path: str, page_number: int) -> list[OcrBlock]:
         pipeline = self.pipeline
@@ -188,16 +364,36 @@ class PaddleStructureBackend:
             writer.add_page(reader.pages[page_number - 1])
             with page_path.open("wb") as handle:
                 writer.write(handle)
-            output = pipeline.predict(str(page_path))
-            blocks: list[OcrBlock] = []
-            for result in output:
-                payload = result.json if hasattr(result, "json") else result
-                if callable(payload):
-                    payload = payload()
-                if not isinstance(payload, Mapping):
-                    raise RuntimeError("PP-StructureV3 返回了非对象结果")
-                blocks.extend(normalize_paddle_result(payload, page_number))
+            blocks, has_chart = self._predict(pipeline, page_path, page_number)
+            if has_chart and not self._chart_enabled and not self._custom_pipeline:
+                if not self._chart_failed:
+                    try:
+                        self._pipeline = None
+                        del pipeline
+                        gc.collect()
+                        chart_pipeline = self._create_pipeline(True)
+                        chart_blocks, _ = self._predict(chart_pipeline, page_path, page_number)
+                        if not any(block.label == "chart" and block.text.strip() for block in chart_blocks):
+                            raise RuntimeError("未获得图表解析结果")
+                        self._pipeline = chart_pipeline
+                        self._chart_enabled = True
+                        return chart_blocks
+                    except Exception:
+                        self._chart_failed = True
+                        self._pipeline = None
+                blocks.append(OcrBlock(page_number, "chart_unavailable", "图表解析未完成", 0.0, None, "chart-unavailable"))
+            elif has_chart and self._chart_enabled and not any(block.label == "chart" and block.text.strip() for block in blocks):
+                blocks.append(OcrBlock(page_number, "chart_unavailable", "图表解析未完成", 0.0, None, "chart-unavailable"))
             return blocks
+
+
+def select_ocr_backend(project_root: Path | None = None) -> OcrBackend:
+    """优先项目独立环境；未配置时保持原有可选进程内后端。"""
+    root = Path(project_root) if project_root is not None else Path(__file__).resolve().parents[2]
+    python_path = root / ".venv-ocr" / "bin" / "python"
+    if os.name == "posix" and python_path.is_file() and os.access(python_path, os.X_OK):
+        return IsolatedPaddleBackend(python_path, cache_dir=root / ".venv-ocr" / "cache")
+    return PaddleStructureBackend()
 
 
 def _numeric_value(text: str) -> tuple[Decimal | None, str | None]:
@@ -244,7 +440,7 @@ class PaddleStructureEngine:
     def __init__(self, backend: OcrBackend | None = None, min_confidence: float = 0.80):
         if not 0.0 <= min_confidence <= 1.0:
             raise ValueError("min_confidence 必须在 0 到 1 之间")
-        self._backend = backend or PaddleStructureBackend()
+        self._backend = backend if backend is not None else select_ocr_backend()
         self._min_confidence = min_confidence
 
     def enrich(
@@ -252,6 +448,11 @@ class PaddleStructureEngine:
         pdf_path: str,
         report_id: str,
         pages: Sequence[int],
+    ) -> list[EvidenceRecord]:
+        return self.enrich_cancellable(pdf_path, report_id, pages, None)
+
+    def enrich_cancellable(
+        self, pdf_path: str, report_id: str, pages: Sequence[int], stop_event,
     ) -> list[EvidenceRecord]:
         selected_pages: list[int] = []
         for raw_page in pages:
@@ -263,7 +464,10 @@ class PaddleStructureEngine:
 
         records: list[EvidenceRecord] = []
         for page_number in selected_pages:
-            for block in self._backend.extract_page(pdf_path, page_number):
+            cancellable = getattr(self._backend, "extract_page_cancellable", None)
+            blocks = (cancellable(pdf_path, page_number, stop_event) if callable(cancellable) and stop_event is not None
+                      else self._backend.extract_page(pdf_path, page_number))
+            for block in blocks:
                 if block.page_number != page_number:
                     raise ValueError(f"OCR 返回页码 {block.page_number} 与请求页码 {page_number} 不一致")
                 source_type = _source_type(block.label)
@@ -299,3 +503,8 @@ class PaddleStructureEngine:
                     text=block.text,
                 ))
         return records
+
+    def close(self):
+        close = getattr(self._backend, "close", None)
+        if callable(close):
+            close()

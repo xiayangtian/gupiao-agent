@@ -214,6 +214,7 @@ stock_index = StockIndex(datasource)
 ai_client = AIClient()
 analyzer = ReportAnalyzer(ai_client)
 progressive_pipeline = None
+_progressive_pipeline_lock = threading.Lock()
 downloader = ReportDownloader()
 task_manager: Optional[TaskManager] = None
 investment_news_service: Optional[InvestmentNewsService] = None
@@ -2021,9 +2022,22 @@ def analysis_dimensions() -> Dict[str, Any]:
 
 def _get_progressive_pipeline():
     global progressive_pipeline
-    if progressive_pipeline is None:
-        progressive_pipeline = build_progressive_pipeline(ai_client, ANALYSIS_DIR)
-    return progressive_pipeline
+    with _progressive_pipeline_lock:
+        if progressive_pipeline is None:
+            progressive_pipeline = build_progressive_pipeline(ai_client, ANALYSIS_DIR)
+        return progressive_pipeline
+
+
+def _shutdown_progressive_pipeline():
+    global progressive_pipeline
+    with _progressive_pipeline_lock:
+        pipeline, progressive_pipeline = progressive_pipeline, None
+    close = getattr(pipeline, "close", None)
+    if callable(close):
+        close()
+
+
+app.router.add_event_handler("shutdown", _shutdown_progressive_pipeline)
 
 def _analysis_progress_value(event: Dict[str, Any]) -> float:
     """把分析器阶段事件映射到供前端轮询的 0~1 总进度。"""

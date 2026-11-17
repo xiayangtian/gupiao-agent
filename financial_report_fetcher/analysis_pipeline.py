@@ -16,7 +16,7 @@ from typing import Any, Callable, Sequence
 from .analysis_config import AnalysisConfig
 from .analysis_interests import INTEREST_SEARCH_TERMS, canonical_interest
 from .evidence.document import DocumentTextFragment
-from .evidence.ocr import OcrUnavailable
+from .evidence.ocr import OcrCancelled, OcrUnavailable
 from .evidence.resolver import period_basis_for_record
 from .analysis_result import (
     AnalysisDocument,
@@ -218,6 +218,14 @@ class ProgressiveAnalysisPipeline:
         self.ocr_executor = ThreadPoolExecutor(
             max_workers=self.config.ocr_workers, thread_name_prefix="analysis-ocr"
         )
+
+    def close(self):
+        """服务关闭时释放 OCR 子进程与分析线程。"""
+        close = getattr(self.ocr_engine, "close", None)
+        if callable(close):
+            close()
+        for executor in (self.quick_executor, self.deep_executor, self.ocr_executor):
+            executor.shutdown(wait=True, cancel_futures=True)
 
     def _paths(self, request: AnalysisPipelineRequest) -> tuple[Path, Path]:
         safe_id = analysis_output_stem(request.analysis_id)
@@ -681,7 +689,13 @@ class ProgressiveAnalysisPipeline:
                 break
             emit("extraction.page_started", {"phase": "ocr", "page": page})
             try:
-                page_records = self.ocr_engine.enrich(request.pdf_path, request.report_id, [page])
+                cancellable = getattr(self.ocr_engine, "enrich_cancellable", None)
+                page_records = (cancellable(request.pdf_path, request.report_id, [page], stop_event)
+                                if callable(cancellable) else self.ocr_engine.enrich(request.pdf_path, request.report_id, [page]))
+            except OcrCancelled:
+                if stop_event.is_set():
+                    break
+                raise
             except Exception as exc:
                 code = "OCR_UNAVAILABLE" if isinstance(exc, OcrUnavailable) else "OCR_PAGE_FAILED"
                 errors.append(AnalysisError(
@@ -692,7 +706,14 @@ class ProgressiveAnalysisPipeline:
                     "phase": "ocr", "page": page, "status": "failed", "error": str(exc)
                 })
                 continue
-            if not page_records:
+            chart_failed = any(record.source_locator.section == "chart_unavailable" for record in page_records)
+            if chart_failed:
+                page_records = [record for record in page_records if record.source_locator.section != "chart_unavailable"]
+                errors.append(AnalysisError(
+                    stage="ocr", item_id=str(page), code="OCR_CHART_FAILED",
+                    message="检测到图表，但图表解析未完成。", retryable=True,
+                ))
+            if not page_records and not chart_failed:
                 errors.append(AnalysisError(
                     stage="ocr", item_id=str(page), code="OCR_NO_CONTENT",
                     message="未识别到页面内容，该页需要人工核验。", retryable=True,
@@ -702,7 +723,8 @@ class ProgressiveAnalysisPipeline:
                 })
                 continue
             records.extend(page_records)
-            emit("extraction.page_completed", {"phase": "ocr", "page": page, "status": "completed"})
+            emit("extraction.page_completed", {"phase": "ocr", "page": page,
+                                                "status": "partial" if chart_failed else "completed"})
         return records, errors
 
     def _finish_cancelled(

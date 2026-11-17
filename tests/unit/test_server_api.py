@@ -28,6 +28,14 @@ from financial_report_fetcher.report_identity import build_report_filename, buil
 PDF_EVIDENCE_ID = "601288:2026-06-30:semi_annual#p40"
 
 
+def test_shutdown_closes_progressive_pipeline(monkeypatch):
+    pipeline = MagicMock()
+    monkeypatch.setattr(server, "progressive_pipeline", pipeline)
+    server._shutdown_progressive_pipeline()
+    pipeline.close.assert_called_once_with()
+    assert server.progressive_pipeline is None
+
+
 def test_startup_removes_only_legacy_research_memory_sidecar(tmp_path, monkeypatch):
     memory = tmp_path / "research_memory.json"
     workspace = tmp_path / "research_workspace.json"

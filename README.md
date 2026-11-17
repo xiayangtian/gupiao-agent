@@ -129,9 +129,12 @@ python3 -m financial_report_fetcher analyze --all --dir reports --output reports
   Tushare；Token 不写入 `config.yaml`。任一提供方失败不会中止分析。
 - PDF 原生文本始终是基础来源。结构化数据不可用时自动只用 PDF；PDF 某页文本过少、疑似表格
   或图表时才进入 OCR 队列，OCR 不阻塞快速结论。
-- 本地 OCR 为可选依赖：`pip install -r requirements-ocr.txt`。PaddleOCR 模型由其运行时下载并缓存；
-  没有安装 OCR 时对应页面会记录失败，已完成的快速结论和其他主题仍会保留。也可设置
-  `analysis.ocr_enabled: false` 完全关闭 OCR。
+- 本地 OCR 为可选依赖。macOS/Linux 推荐在项目目录创建独立环境：
+  `python3 -m venv .venv-ocr`，然后执行 `.venv-ocr/bin/pip install -r requirements-ocr-runtime.txt`。
+  分析时自动使用该环境，避免改变主服务依赖；未创建独立环境时仍可按原方式在主环境安装
+  `requirements-ocr.txt`。PaddleOCR 首次使用时会下载并缓存模型，图表模型仅在检测到图表时加载，
+  可能需要较长时间。没有安装 OCR 或识别失败时，已有结论仍会保留并提示待核对的页码。
+  也可设置 `analysis.ocr_enabled: false` 完全关闭 OCR。
 - 证据缓存目录配置为 `analysis.evidence_cache_dir`（默认 `data/evidence_cache`）。启用缓存的流程
   若在该目录生成文件，需要清理时先停止服务，确认目录后删除其中的 `.json` / `.corrupt` 文件。
 
@@ -312,7 +315,7 @@ AKShare 新生成的基本/稀释每股收益使用 `yuan/share` 单位；仅有
 新生成的财务结构图会核对 PDF 单元格的科目、单位及数值；部分相邻跨页报表可识别，证据不足时不绘图。历史详情会隐藏未经过新规则核验的旧图表并提示重新分析，原报告文件不会修改。
 
 需要 OCR 的页面如果识别失败或没有识别内容，分析会保留其他结果、标记为部分完成，并在结果页提示需要对照原文的页码。
-文字充足但含较大栅格图片的页面也会进入 OCR 候选；此类页面默认最多处理 8 页，可通过 `analysis.ocr_max_visual_pages` 调整，超额页会提示未完成。OCR 依赖需按 `requirements-ocr.txt` 安装，矢量图与嵌套图片可能无法识别。
+文字充足但含较大栅格图片的页面也会进入 OCR 候选；此类页面默认最多处理 8 页，可通过 `analysis.ocr_max_visual_pages` 调整，超额页会提示未完成。OCR 安装方式见上文，矢量图与嵌套图片可能无法识别。
 
 多关注方向会按中文财报用语优先保留各方向命中的报告页面；快速结论不会把母公司和合并报表混作同一口径。
 存在证据冲突或主体不明等问题的主题不会作为参考观察展示。

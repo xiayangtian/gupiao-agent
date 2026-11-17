@@ -3,6 +3,8 @@ from dataclasses import replace
 from decimal import Decimal
 from threading import Event
 
+import pytest
+
 from financial_report_fetcher.analysis_config import AnalysisConfig
 from financial_report_fetcher.analysis_pipeline import (
     AnalysisPipelineRequest,
@@ -679,6 +681,21 @@ def _request():
     )
 
 
+def test_pipeline_close_releases_ocr_backend_and_executors(tmp_path):
+    class ClosableOcr(FakeOcr):
+        def __init__(self):
+            super().__init__()
+            self.closed = False
+        def close(self):
+            self.closed = True
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = ClosableOcr()
+    pipeline.close()
+    assert pipeline.ocr_engine.closed
+    with pytest.raises(RuntimeError):
+        pipeline.ocr_executor.submit(lambda: None)
+
+
 def test_ocr_page_failure_keeps_completed_sections_but_marks_report_partial(tmp_path):
     class FailedOcr:
         def enrich(self, pdf_path, report_id, pages):
@@ -704,6 +721,35 @@ def test_missing_ocr_dependency_has_distinct_user_safe_error(tmp_path):
     result = pipeline.run(_request(), lambda *_: None, Event())
     assert result.stage == "partial"
     assert any(error.code == "OCR_UNAVAILABLE" and error.item_id == "1" for error in result.errors)
+
+
+def test_pipeline_ocr_cancellation_is_not_recorded_as_failure(tmp_path):
+    from financial_report_fetcher.evidence.ocr import OcrCancelled
+    class CancellingOcr:
+        def enrich_cancellable(self, pdf_path, report_id, pages, stop_event):
+            stop_event.set()
+            raise OcrCancelled("cancelled")
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = CancellingOcr()
+    stop = Event()
+    records, errors = pipeline._enrich_ocr(_request(), [1, 2], lambda *_: None, stop)
+    assert stop.is_set() and records == [] and errors == []
+
+
+def test_chart_failure_keeps_ocr_text_and_marks_report_partial(tmp_path):
+    class ChartFailedOcr:
+        def enrich(self, pdf_path, report_id, pages):
+            text = _record("ocr-text", source_type=SourceType.OCR_TEXT, page=pages[0])
+            marker = replace(_record("chart", source_type=SourceType.CHART, page=pages[0]),
+                             source_locator=SourceLocator(provider="ocr", page=pages[0], section="chart_unavailable"))
+            return [text, marker]
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = ChartFailedOcr()
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert result.stage == "partial"
+    assert any(error.code == "OCR_CHART_FAILED" and error.item_id == "1" for error in result.errors)
+    assert any(ref.source_type is SourceType.OCR_TEXT for ref in result.evidence_catalog.values())
+    assert not any(ref.source_locator.section == "chart_unavailable" for ref in result.evidence_catalog.values())
 
 
 def test_ocr_wrong_page_does_not_prevent_other_pages_from_being_processed(tmp_path):

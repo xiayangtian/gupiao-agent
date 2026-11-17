@@ -16,6 +16,7 @@ logs/
 .worktrees/
 .superpowers/
 .venv/
+.venv-ocr/
 venv/
 build/
 dist/

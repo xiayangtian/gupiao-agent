@@ -50,6 +50,32 @@ def test_ocr_enricher_calls_backend_only_for_requested_pages():
     assert next(record for record in records if record.source_locator.page == 8).source_type is SourceType.CHART
 
 
+def test_ocr_engine_closes_its_backend():
+    class Closable(FakeBackend):
+        def __init__(self):
+            super().__init__({})
+            self.closed = False
+        def close(self):
+            self.closed = True
+    backend = Closable()
+    PaddleStructureEngine(backend=backend).close()
+    assert backend.closed
+
+
+def test_ocr_engine_passes_cancellation_to_capable_backend():
+    from threading import Event
+    class Cancellable(FakeBackend):
+        def extract_page_cancellable(self, pdf_path, page_number, stop_event):
+            assert stop_event.is_set()
+            from financial_report_fetcher.evidence.ocr import OcrCancelled
+            raise OcrCancelled("cancelled")
+    stop = Event()
+    stop.set()
+    from financial_report_fetcher.evidence.ocr import OcrCancelled
+    with pytest.raises(OcrCancelled):
+        PaddleStructureEngine(backend=Cancellable({})).enrich_cancellable("report.pdf", "r1", [1], stop)
+
+
 def test_ocr_rejects_backend_blocks_from_another_page():
     backend = FakeBackend({3: [OcrBlock(8, "text", "不属于该页的内容", 0.95, (1, 2, 30, 40), "wrong-page")]})
     with pytest.raises(ValueError, match="页码"):
@@ -114,6 +140,78 @@ def test_ocr_preserves_other_tables_when_one_table_has_cell_results():
     }
     blocks = normalize_paddle_result(payload, page_number=5)
     assert {block.text for block in blocks} == {"表一单元格", "表一完整文本", "表二完整文本"}
+
+
+def test_chart_model_loads_only_after_page_layout_identifies_a_chart(tmp_path):
+    from pypdf import PdfWriter
+    pdf = tmp_path / "sample.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(pdf)
+    calls = []
+    class Pipeline:
+        def __init__(self, chart):
+            self.chart = chart
+        def predict(self, path):
+            if self.chart:
+                return [{"parsing_res_list": [{"block_label": "chart", "block_content": "图表数值", "block_id": "chart"}]}]
+            return [{"layout_det_res": {"boxes": [{"label": "chart"}]},
+                     "parsing_res_list": [{"block_label": "text", "block_content": "正文", "block_id": "text"}]}]
+    def factory(chart):
+        calls.append(chart)
+        return Pipeline(chart)
+    backend = PaddleStructureBackend(pipeline_factory=factory)
+    result = backend.extract_page(str(pdf), 1)
+    assert calls == [False, True]
+    assert any(block.label == "chart" and block.text == "图表数值" for block in result)
+
+
+def test_chart_model_is_not_loaded_for_text_only_page(tmp_path):
+    from pypdf import PdfWriter
+    pdf = tmp_path / "sample.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(pdf)
+    calls = []
+    class Pipeline:
+        def predict(self, path):
+            return [{"parsing_res_list": [{"block_label": "text", "block_content": "正文", "block_id": "text"}]}]
+    backend = PaddleStructureBackend(pipeline_factory=lambda chart: (calls.append(chart), Pipeline())[1])
+    assert backend.extract_page(str(pdf), 1)[0].text == "正文"
+    assert calls == [False]
+
+
+def test_chart_model_failure_preserves_text_and_reports_missing_chart(tmp_path):
+    from pypdf import PdfWriter
+    pdf = tmp_path / "sample.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(pdf)
+    class Pipeline:
+        def predict(self, path):
+            return [{"layout_det_res": {"boxes": [{"label": "chart"}]},
+                     "parsing_res_list": [{"block_label": "text", "block_content": "正文", "block_id": "text"}]}]
+    def factory(chart):
+        if chart:
+            raise RuntimeError("chart unavailable")
+        return Pipeline()
+    blocks = PaddleStructureBackend(pipeline_factory=factory).extract_page(str(pdf), 1)
+    assert any(block.text == "正文" for block in blocks)
+    assert any(block.label == "chart_unavailable" for block in blocks)
+
+
+def test_later_chart_without_output_is_reported(tmp_path):
+    from pypdf import PdfWriter
+    pdf = tmp_path / "sample.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(pdf)
+    class Pipeline:
+        def predict(self, path):
+            return [{"layout_det_res": {"boxes": [{"label": "chart"}]}, "parsing_res_list": []}]
+    backend = PaddleStructureBackend(pipeline=Pipeline())
+    backend._chart_enabled = True
+    assert any(block.label == "chart_unavailable" for block in backend.extract_page(str(pdf), 1))
 
 
 def test_default_backend_is_lazy_and_explains_optional_install(monkeypatch):
