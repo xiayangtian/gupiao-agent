@@ -1513,7 +1513,7 @@ async function selectHistoryItem(code, period) {
   if (badge) {
     var selectedTask = STATE.analysisCache[analysisKey(item.code, item.period)];
     var badgeModel = window.AnalysisWorkflow.analysisTerminalBadge(
-      selectedTask && selectedTask.status, item.has_analysis
+      selectedTask && (selectedTask.data && selectedTask.data.stage === 'partial' ? 'partial' : selectedTask.status), item.has_analysis
     );
     badge.textContent = badgeModel.text;
     badge.className = badgeModel.className;
@@ -1551,7 +1551,9 @@ function renderHistoryAnalysisState(item) {
   detail.classList.remove('hint');
   var badge = $('#history-detail-badge');
   if (badge) {
-    var badgeModel = window.AnalysisWorkflow.analysisTerminalBadge(cached.status, item.has_analysis);
+    var badgeModel = window.AnalysisWorkflow.analysisTerminalBadge(
+      cached.data && cached.data.stage === 'partial' ? 'partial' : cached.status, item.has_analysis
+    );
     badge.textContent = badgeModel.text;
     badge.className = badgeModel.className;
   }
@@ -1688,6 +1690,12 @@ function renderAnalysisInDetail(company, code, period, year, content, source) {
   if (!detail) return;
   clearAnalysisVisualizations();
   detail.classList.remove('hint');
+  var badge = $('#history-detail-badge');
+  if (badge && content.stage === 'partial') {
+    var partialBadge = window.AnalysisWorkflow.analysisTerminalBadge('partial', true);
+    badge.textContent = partialBadge.text;
+    badge.className = partialBadge.className;
+  }
 
   var isProgressive = Number(content.schema_version) >= 3;
   if (isProgressive && !STATE.analysisCache[analysisKey(code, period)]) {

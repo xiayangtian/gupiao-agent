@@ -750,7 +750,8 @@ def test_terminal_analysis_reconciles_report_and_history_metadata():
         console.log(JSON.stringify({{
           done,
           failedBadge: workflow.analysisTerminalBadge('failed', false),
-          cancelledBadge: workflow.analysisTerminalBadge('cancelled', false)
+          cancelledBadge: workflow.analysisTerminalBadge('cancelled', false),
+          partialBadge: workflow.analysisTerminalBadge('partial', true)
         }}));
         """
     )
@@ -761,6 +762,7 @@ def test_terminal_analysis_reconciles_report_and_history_metadata():
     assert result["done"]["badge"] == {"text": "已分析", "className": "badge badge-purple"}
     assert result["failedBadge"] == {"text": "分析失败", "className": "badge badge-danger"}
     assert result["cancelledBadge"] == {"text": "已停止", "className": "badge badge-warn"}
+    assert result["partialBadge"] == {"text": "部分完成", "className": "badge badge-warn"}
 
 
 def test_analysis_progress_builds_completed_current_and_pending_steps():

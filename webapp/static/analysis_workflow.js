@@ -706,6 +706,9 @@
     if (status === 'cancelled') {
       return { text: '已停止', className: 'badge badge-warn' };
     }
+    if (status === 'partial') {
+      return { text: '部分完成', className: 'badge badge-warn' };
+    }
     if (status === 'done' || hasAnalysis) {
       return { text: '已分析', className: 'badge badge-purple' };
     }
