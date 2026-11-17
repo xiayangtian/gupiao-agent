@@ -7,6 +7,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from .analysis_interests import canonical_interest
 from .evidence.models import EntityScope, EvidenceRecord, VerificationState
+from .evidence.resolver import has_incompatible_period_bases
 
 
 def _bounded(value: int, upper: int) -> int:
@@ -180,6 +181,8 @@ class InsightScorer:
             disqualifiers.append("主体范围混用")
         if len({record.report_id for record in records}) > 1:
             disqualifiers.append("报告身份混用")
+        if has_incompatible_period_bases(records):
+            disqualifiers.append("期间口径混用")
         if any(record.verification_state is VerificationState.CONFLICT for record in records):
             disqualifiers.append("重大冲突")
 

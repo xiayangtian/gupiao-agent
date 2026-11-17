@@ -46,6 +46,14 @@ def test_different_providers_or_tushare_report_types_do_not_mix():
     assert derive_financial_ratios([revenue, profit]) == []
 
 
+def test_single_quarter_ratio_exposes_its_period_basis():
+    revenue = replace(_record("revenue"), source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"),
+                     source_locator=SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    assert derive_financial_ratios([revenue, profit])[0]["period_basis"] == "single_quarter"
+
+
 def test_parent_profit_margin_is_separate_from_total_profit_margin():
     revenue = _record("revenue")
     profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))

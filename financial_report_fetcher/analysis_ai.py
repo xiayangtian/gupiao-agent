@@ -21,7 +21,7 @@ from .visualizations import (
 from .evidence.document import DocumentExtractor
 from .evidence.models import EntityScope, EvidenceRecord, SourceType, VerificationState
 from .evidence.ocr import PaddleStructureEngine
-from .evidence.resolver import EvidenceResolver
+from .evidence.resolver import EvidenceResolver, has_incompatible_period_bases, period_basis_for_record
 from .evidence.structured import build_structured_gateway
 from .insights import (
     InsightCandidate,
@@ -238,6 +238,7 @@ def _evidence_payload(
             "unit": record.unit,
             "currency": record.currency,
             "period": record.period,
+            "period_basis": period_basis_for_record(record),
             "entity_scope": record.entity_scope.value,
             "verification_state": record.verification_state.value,
             "source_type": record.source_type.value,
@@ -388,6 +389,7 @@ class AiQuickAnalyzer:
                 "格式为 conclusions 数组，每项包含 conclusion_id、claim、key_data、"
                 "significance、evidence_ids。使用程序计算值时必须引用该计算的全部 evidence_ids；"
                 "净利润与归母净利润及其比率必须区分，明确各自口径，不得混用。"
+                "单季度与报告期数据不得混同，period_basis 为 unknown 时不得推断累计或单季口径。"
                 "优先用户关注方向，最多输出指定数量。"
             ),
             prompt={
@@ -418,7 +420,8 @@ class AiQuickAnalyzer:
             # 快速结论没有跨主体/报告比较契约，不能把不同口径拼成同一判断。
             if (any(item.entity_scope is EntityScope.UNKNOWN for item in cited)
                     or len({item.entity_scope for item in cited}) != 1
-                    or len({item.report_id for item in cited}) != 1):
+                    or len({item.report_id for item in cited}) != 1
+                    or has_incompatible_period_bases(cited)):
                 continue
             conclusion_id = str(raw.get("conclusion_id", "")).strip()
             claim = str(raw.get("claim", "")).strip()
@@ -520,6 +523,7 @@ class AiInsightAnalyzer:
                 "你是财报深度分析器。只分析给定动态主题并引用证据 ID。"
                 "使用程序计算值时必须引用该计算的全部 evidence_ids。"
                 "净利润与归母净利润及其比率必须区分，明确各自口径，不得混用。"
+                "单季度与报告期数据不得混同，period_basis 为 unknown 时不得推断累计或单季口径。"
                 "输出 findings 数组，每项包含 claim、significance、evidence_ids、"
                 "highlight_spans(最多2项)、risk_state；未披露内容不要输出。"
             ),

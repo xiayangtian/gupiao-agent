@@ -146,3 +146,21 @@ def test_adjusted_and_original_values_never_cross_verify():
     result = EvidenceResolver().resolve([first, other])
     assert len(result.groups) == 2
     assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
+
+
+def test_tushare_single_quarter_and_cumulative_revenue_do_not_conflict():
+    annual = replace(_record("100", provider="tushare"), adjustment_state="reported",
+                     source_locator=SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:1"))
+    quarter = replace(_record("30", provider="tushare"), adjustment_state="reported",
+                      source_locator=SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    result = EvidenceResolver().resolve([annual, quarter])
+    assert not result.conflicts
+    assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
+
+
+def test_unknown_duration_cannot_verify_tushare_single_quarter():
+    quarter = replace(_record("100", provider="tushare"), adjustment_state="reported",
+                      source_locator=SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    unknown = replace(_record("100", provider="akshare"), adjustment_state="reported")
+    result = EvidenceResolver().resolve([quarter, unknown])
+    assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)

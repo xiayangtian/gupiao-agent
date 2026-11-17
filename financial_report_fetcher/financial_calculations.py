@@ -5,6 +5,7 @@ from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
 from typing import Sequence
 
 from .evidence.models import EntityScope, EvidenceRecord, VerificationState
+from .evidence.resolver import period_basis_for_record
 
 
 def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
@@ -55,6 +56,7 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
                 continue
             results.append({"metric": name, "label": label, "value": format(value, "f").rstrip("0").rstrip("."),
                             "unit": unit, "report_id": key[0], "period": key[1],
+                            "period_basis": period_basis_for_record(numerator),
                             "entity_scope": key[2], "formula": f"{numerator.fact_name}/{denominator.fact_name}"
                             + ("*100" if multiplier == 100 else ""),
                             "evidence_ids": [numerator.stable_id, denominator.stable_id]})

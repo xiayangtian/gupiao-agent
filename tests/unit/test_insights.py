@@ -133,6 +133,16 @@ def test_interest_score_matches_user_ids_with_model_chinese_tags():
     assert score.interest_relevance == 10
 
 
+def test_scorer_rejects_mixed_single_quarter_and_report_period():
+    candidate = replace(_candidate("topic"), evidence_ids=("e1", "e2"))
+    single = replace(_evidence("e1"), period="2025-12-31", source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    full = replace(_evidence("e2"), period="2025-12-31", source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:1"))
+    score = InsightScorer().score(candidate, {"e1": single, "e2": full})
+    assert "期间口径混用" in score.disqualifiers
+
+
 def test_planner_rejects_unknown_evidence_ids_and_has_no_fixed_topics():
     planner = InsightPlanner(lambda records, interests: [
         {

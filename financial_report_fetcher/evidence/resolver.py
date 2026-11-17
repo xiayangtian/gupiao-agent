@@ -9,7 +9,7 @@ from typing import Mapping, Sequence
 from .models import EntityScope, EvidenceRecord, VerificationState
 
 
-EvidenceKey = tuple[str, str, EntityScope, str | None, str | None, str, str | None]
+EvidenceKey = tuple[str, str, EntityScope, str | None, str | None, str, str | None, str]
 
 
 def values_match(
@@ -48,6 +48,37 @@ class ResolutionResult:
     warnings: tuple[str, ...]
 
 
+def period_basis_for_record(record: EvidenceRecord) -> str:
+    """仅区分来源明确说明的单季度与非单季度；其他情况保持未知。"""
+    locator = record.source_locator
+    if locator.provider != "tushare" or locator.section not in {"income", "cashflow"}:
+        return "unknown"
+    parts = (locator.record_id or "").split(":")
+    if (len(parts) != 4 or parts[0] != locator.section
+            or parts[2] != record.period.replace("-", "")):
+        return "unknown"
+    if parts[3] in {"2", "3", "7", "8"}:
+        return "single_quarter"
+    if parts[3] in {"1", "4", "6", "9"}:
+        return "reported_period"
+    return "unknown"
+
+
+def has_incompatible_period_bases(records: Sequence[EvidenceRecord]) -> bool:
+    """同一截止日的期间数值需要已知且一致的时间口径。"""
+    by_period: dict[str, set[str]] = {}
+    for record in records:
+        basis = period_basis_for_record(record)
+        if record.value is None:
+            continue
+        if basis == "unknown" and record.fact_name not in {
+            "revenue", "net_profit", "parent_net_profit", "operating_cash_flow", "basic_eps", "diluted_eps",
+        }:
+            continue
+        by_period.setdefault(record.period, set()).add(basis)
+    return any(len(bases) > 1 for bases in by_period.values())
+
+
 def _key(record: EvidenceRecord) -> EvidenceKey:
     return (
         record.fact_name,
@@ -57,6 +88,7 @@ def _key(record: EvidenceRecord) -> EvidenceKey:
         record.currency,
         record.report_id,
         record.adjustment_state,
+        period_basis_for_record(record),
     )
 
 

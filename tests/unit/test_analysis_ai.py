@@ -103,6 +103,14 @@ def test_evidence_payload_keeps_structured_and_samples_oversized_text_records():
     assert any(item["text"].startswith("资产负债表：") for item in text_items)
 
 
+def test_evidence_payload_labels_tushare_single_quarter_and_unknown_period_basis():
+    single = replace(_record("q"), source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    unknown = _record("unknown")
+    payload = _evidence_payload([single, unknown])
+    assert [row["period_basis"] for row in payload] == ["single_quarter", "unknown"]
+
+
 def test_evidence_payload_keeps_requested_relevant_text_beyond_page_prefix():
     record = _record("p1", source_type=SourceType.PDF_TEXT, page=1,
                      text="目录" * 200 + "经营现金流同比增长至 100 元" + "正文" * 200)
@@ -320,6 +328,23 @@ def test_quick_conclusion_rejects_mixed_report_or_entity_scope():
     ]})
     result = AiQuickAnalyzer(ai).analyze([consolidated, parent, other_report, unknown], ())
     assert [item.conclusion_id for item in result.conclusions] == ["valid"]
+
+
+def test_quick_conclusion_rejects_single_quarter_and_report_period_mix():
+    single = replace(_record("single"), source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    full = replace(_record("full"), source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:1"))
+    ai = FakeAi({"conclusions": [{"conclusion_id": "mixed", "claim": "收入增长", "evidence_ids": [single.stable_id, full.stable_id]}]})
+    assert not AiQuickAnalyzer(ai).analyze([single, full], ()).conclusions
+
+
+def test_quick_conclusion_does_not_combine_known_and_unknown_numeric_period_basis():
+    single = replace(_record("single"), source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    unknown = _record("unknown")
+    ai = FakeAi({"conclusions": [{"conclusion_id": "mixed", "claim": "收入与利润匹配", "evidence_ids": [single.stable_id, unknown.stable_id]}]})
+    assert not AiQuickAnalyzer(ai).analyze([single, unknown], ()).conclusions
 
 
 def test_quick_analyzer_retries_empty_json_response_once():
