@@ -319,6 +319,17 @@ def test_ratio_from_prior_year_pdf_is_not_used_as_current_period_disclosure():
     assert not AiQuickAnalyzer(ai).analyze([pdf], ()).conclusions
 
 
+def test_direct_ratio_disclosure_can_be_cited_without_calculation_inputs():
+    revenue = _record("revenue")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    pdf = replace(_record("pdf", source_type=SourceType.PDF_TEXT, page=10),
+                  value=None, text="2025年净利率为20%。")
+    ai = FakeAi({"conclusions": [{"conclusion_id": "direct", "claim": "净利率为20%", "evidence_ids": [pdf.stable_id]}]})
+    assert [item.conclusion_id for item in AiQuickAnalyzer(ai).analyze([revenue, profit, pdf], ()).conclusions] == ["direct"]
+    conflicting_profit = replace(profit, value=Decimal("30"))
+    assert not AiQuickAnalyzer(ai).analyze([revenue, conflicting_profit, pdf], ()).conclusions
+
+
 def test_profit_margin_accepts_consistent_display_rounding_and_complete_lineage():
     revenue = replace(_record("revenue"), value=Decimal("300"))
     profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("100"))
