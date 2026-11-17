@@ -90,6 +90,25 @@ def test_older_graph_answer_run_without_new_assessment_fields_is_accepted():
     assert restored["inherited_from_run_ids"] == []
 
 
+def test_graph_accepts_assessment_only_with_usable_run_source():
+    from financial_report_fetcher.analysis_judgment import parse_assessment
+    from webapp.chat_models import ToolArtifact
+
+    assessment = parse_assessment({
+        "version": 1, "main_judgment": "市场分化", "support_ids": ["e1"],
+        "primary_explanation": "", "alternatives": [], "counterevidence": [], "watch_conditions": [],
+        "limitations": [], "confidence": "low", "confidence_reason": "来源有限",
+    }, allowed_support_ids=frozenset({"e1"}))
+    source = ToolArtifact(provider="market", tool_name="index", as_of="2026-11-17", status="success", source_id="e1")
+    raw = _valid_state()
+    raw["answer_run"] = AnswerRun(content="市场分化", status="partial", tool_artifacts=(source,),
+                                   analysis_assessment=assessment).to_dict()
+    assert validate_graph_input(raw)["answer_run"]["analysis_assessment"]["support_ids"] == ["e1"]
+    raw["answer_run"]["tool_artifacts"] = []
+    with pytest.raises(ValueError, match="support"):
+        validate_graph_input(raw)
+
+
 def test_question_cannot_smuggle_credentials_into_checkpoint_state():
     raw = _valid_state()
     raw["question"] = "SYNTHETIC: Bearer synthetic-token-value"
