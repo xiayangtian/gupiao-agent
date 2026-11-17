@@ -100,7 +100,7 @@
 
 | 项目 | 定位信息 |
 | --- | --- |
-| 核心代码 | `financial_report_fetcher/analyzer.py`、`analysis_ai.py`、`analysis_pipeline.py`、`analysis_result.py`、`facts.py`、`financial_calculations.py`、`financial_report_fetcher/evidence/models.py`、`financial_report_fetcher/evidence/resolver.py`、`financial_report_fetcher/evidence/ocr.py`、`financial_report_fetcher/evidence/structured.py` |
+| 核心代码 | `financial_report_fetcher/analyzer.py`、`analysis_ai.py`、`analysis_interests.py`、`analysis_pipeline.py`、`analysis_result.py`、`facts.py`、`financial_calculations.py`、`financial_report_fetcher/evidence/models.py`、`financial_report_fetcher/evidence/resolver.py`、`financial_report_fetcher/evidence/ocr.py`、`financial_report_fetcher/evidence/structured.py` |
 | 前端 | `webapp/static/analysis_workflow.js`、`webapp/static/analysis_visualizations.js`、`webapp/static/app.js` |
 | 数据契约 | `Evidence`、`FinancialFact`、`ValidationSummary`；当前分析文档为 `schema_version=3`（含可视化时为 `4`），携带 `evidence_catalog` / `evidence_summary` 与 `facts` / `validation`；`schema_version=2` 仅为旧版 `AnalysisReport` 兼容路径，读取时归入 `LegacyAnalysisDocument` |
 | 关键不变量 | 数值事实须经过有限值、期间、单位和范围校验；证据冲突不得伪造单一确定结论；OCR 失败时保留已完成内容并标记降级 |
@@ -109,6 +109,7 @@
 
 **变更记录**
 
+- `6228bd5`：检索和主题评分统一识别关注方向的英文编号与中文名称；模型返回对应中文标签时仍能匹配用户选择。仅映射内置方向，不推断任意标签含义；聚焦回归 222 passed、1 skipped。
 - `c80919c`：将已选关注方向编号映射到中文检索词及少量常见用语，使相关年报页能优先进入模型上下文；这是关键词检索，不限制动态主题，也不代表语义检索已完成。聚焦回归 221 passed、1 skipped。
 - `07868bf`：证据冲突、主体不明或混用、报告身份混用等不合格主题不再降级展示为参考观察；深度生成后出现不合格状态时也记录过滤原因并移出观察，聚焦回归 219 passed、1 skipped。
 - `ae76328`：快速结论拒绝未知主体、混用母公司与合并主体或混用不同报告身份的引用；暂不支持在单条快速结论中进行跨主体比较，聚焦回归 211 passed、1 skipped。
