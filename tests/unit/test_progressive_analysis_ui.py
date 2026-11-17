@@ -65,6 +65,27 @@ def test_progressive_analysis_places_quick_result_before_dynamic_topics():
     assert quick_index < topics_index
 
 
+def test_partial_analysis_explains_ocr_pages_without_exposing_raw_errors():
+    result = _run_node(
+        f"""
+        const workflow = require({json.dumps(str(WORKFLOW_JS))});
+        const state = {{stage: 'partial', errors: [
+          {{stage:'ocr', item_id:'12', code:'OCR_NO_CONTENT', message:'秘密路径'}},
+          {{stage:'ocr', item_id:'3', code:'OCR_PAGE_FAILED', message:'<script>泄露</script>'}},
+          {{stage:'ocr', item_id:'<img>', code:'OCR_PAGE_FAILED'}}
+        ], sections: [], quick: {{conclusions: []}}}};
+        const html = workflow.renderProgressiveAnalysis(state);
+        const done = workflow.renderProgressiveAnalysis({{stage:'completed', errors:[], sections:[]}});
+        console.log(JSON.stringify({{html, done}}));
+        """
+    )
+    assert "部分完成" in result["html"]
+    assert "第 3、12 页" in result["html"]
+    assert "未能识别" in result["html"]
+    assert "秘密路径" not in result["html"] and "<img>" not in result["html"]
+    assert "部分完成" not in result["done"]
+
+
 def test_analysis_picker_uses_interest_language_for_first_and_repeat_runs():
     markup = INDEX.read_text(encoding="utf-8")
     assert "选择关注方向" in markup

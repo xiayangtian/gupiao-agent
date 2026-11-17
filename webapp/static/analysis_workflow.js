@@ -673,7 +673,22 @@
           }).join('') + '</section>';
       }).join('');
     }
-    return '<div class="analysis-result-tabs" role="tablist">'
+    var partialNotice = '';
+    if (current.stage === 'partial') {
+      var ocrPages = Array.from(new Set((Array.isArray(current.errors) ? current.errors : [])
+        .filter(function (error) {
+          return error && error.stage === 'ocr'
+            && (error.code === 'OCR_PAGE_FAILED' || error.code === 'OCR_NO_CONTENT')
+            && /^[1-9]\d{0,5}$/.test(String(error.item_id || ''));
+        }).map(function (error) { return Number(error.item_id); })))
+        .sort(function (left, right) { return left - right; });
+      var pageText = ocrPages.length
+        ? '第 ' + ocrPages.slice(0, 8).join('、') + ' 页' + (ocrPages.length > 8 ? '等' : '') + '未能识别，请结合原文核对。'
+        : '部分内容未能完成，请结合原文核对。';
+      partialNotice = '<p class="analysis-partial-notice" role="status">分析部分完成。'
+        + escapeMarkup(pageText) + '</p>';
+    }
+    return partialNotice + '<div class="analysis-result-tabs" role="tablist">'
       + '<button type="button" class="analysis-result-tab' + (active === 'quick' ? ' active' : '')
       + '" data-analysis-tab="quick" role="tab" aria-selected="'
       + (active === 'quick' ? 'true' : 'false') + '">01 快速结论（' + quickItems.length + '）</button>'
