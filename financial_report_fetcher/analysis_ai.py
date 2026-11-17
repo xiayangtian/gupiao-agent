@@ -410,6 +410,11 @@ class AiQuickAnalyzer:
                 for item in cited
             ):
                 continue
+            # 快速结论没有跨主体/报告比较契约，不能把不同口径拼成同一判断。
+            if (any(item.entity_scope is EntityScope.UNKNOWN for item in cited)
+                    or len({item.entity_scope for item in cited}) != 1
+                    or len({item.report_id for item in cited}) != 1):
+                continue
             conclusion_id = str(raw.get("conclusion_id", "")).strip()
             claim = str(raw.get("claim", "")).strip()
             if not conclusion_id or not claim:

@@ -291,6 +291,21 @@ def test_margin_beside_parent_profit_requires_explicit_scope():
     assert [item.conclusion_id for item in result.conclusions] == ["clear"]
 
 
+def test_quick_conclusion_rejects_mixed_report_or_entity_scope():
+    consolidated = _record("consolidated")
+    parent = replace(_record("parent"), entity_scope=EntityScope.PARENT)
+    other_report = replace(_record("other"), report_id="different-report")
+    unknown = replace(_record("unknown"), entity_scope=EntityScope.UNKNOWN)
+    ai = FakeAi({"conclusions": [
+        {"conclusion_id": "mixed_scope", "claim": "利润与收入匹配", "evidence_ids": [consolidated.stable_id, parent.stable_id]},
+        {"conclusion_id": "mixed_report", "claim": "财务表现稳定", "evidence_ids": [consolidated.stable_id, other_report.stable_id]},
+        {"conclusion_id": "unknown", "claim": "收入为100元", "evidence_ids": [unknown.stable_id]},
+        {"conclusion_id": "valid", "claim": "收入为100元", "evidence_ids": [consolidated.stable_id]},
+    ]})
+    result = AiQuickAnalyzer(ai).analyze([consolidated, parent, other_report, unknown], ())
+    assert [item.conclusion_id for item in result.conclusions] == ["valid"]
+
+
 def test_quick_analyzer_retries_empty_json_response_once():
     ai = SequenceAi(["", '{"conclusions": []}'])
 
