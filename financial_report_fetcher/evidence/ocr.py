@@ -133,13 +133,12 @@ def normalize_paddle_result(payload: Mapping[str, Any], page_number: int) -> lis
                 block_id=f"table-{table_index}-cell-{cell_index}",
             ))
 
-    has_table_cells = any(block.label == "table_cell" for block in blocks)
     for block_index, block in enumerate(raw.get("parsing_res_list") or []):
         if not isinstance(block, Mapping):
             continue
         label = str(block.get("block_label") or "text").strip().lower()
-        if label == "table" and has_table_cells:
-            continue
+        # 单元格结果可能只覆盖页面中的部分表格或部分单元格，不能据此丢弃
+        # 页面解析给出的整表内容；两种表示均保留待后续定位和去重。
         text = str(block.get("block_content") or "").strip()
         if not text:
             continue
@@ -240,7 +239,7 @@ def _block_hash(block: OcrBlock) -> str:
 
 
 class PaddleStructureEngine:
-    parser_version = "pp-structure-v3"
+    parser_version = "pp-structure-v3-normalize-v2"
 
     def __init__(self, backend: OcrBackend | None = None, min_confidence: float = 0.80):
         if not 0.0 <= min_confidence <= 1.0:

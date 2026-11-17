@@ -91,10 +91,23 @@ def test_official_paddle_result_shape_yields_table_cells_chart_and_text():
         ("table_cell", "营业收入"),
         ("table_cell", "100"),
         ("text", "经营稳健"),
+        ("table", "table"),
         ("chart", "销量上升"),
     ]
     assert blocks[1].confidence == 0.96
     assert blocks[2].confidence == pytest.approx(0.89)
+
+
+def test_ocr_preserves_other_tables_when_one_table_has_cell_results():
+    payload = {
+        "parsing_res_list": [
+            {"block_id": "first", "block_label": "table", "block_content": "表一完整文本", "block_bbox": [0, 0, 100, 50]},
+            {"block_id": "second", "block_label": "table", "block_content": "表二完整文本", "block_bbox": [0, 60, 100, 110]},
+        ],
+        "table_res_list": [{"table_ocr_pred": {"rec_texts": ["表一单元格"], "rec_scores": [0.9], "rec_boxes": [[0, 0, 20, 10]]}}],
+    }
+    blocks = normalize_paddle_result(payload, page_number=5)
+    assert {block.text for block in blocks} == {"表一单元格", "表一完整文本", "表二完整文本"}
 
 
 def test_default_backend_is_lazy_and_explains_optional_install(monkeypatch):
