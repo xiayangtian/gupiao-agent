@@ -85,7 +85,9 @@ _ANSWER_RUN_KEYS = frozenset({
     "research_run_id", "research_summary", "created_at", "completed_at", "elapsed_seconds",
     "model", "legacy_evidence_unavailable", "supplement", "execution_plan", "execution_steps",
     "source_summary", "plan_status", "knowledge_basis", "analysis_coverage",
+    "analysis_assessment", "inherited_from_run_ids",
 })
+_ANSWER_RUN_OPTIONAL_KEYS = frozenset({"analysis_assessment", "inherited_from_run_ids"})
 _SERVER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _STAGES = frozenset({"created", "planning", "running", "verifying", "interrupted", "terminal"})
 _ROUTES = frozenset({"clarification", "direct_knowledge", "local_rag", "general_web", "market_graph", "legacy_market", "legacy_research", "blocked"})
@@ -184,13 +186,13 @@ def _normalize_answer_run(value: Any) -> dict[str, Any] | None:
     if value is None:
         return None
     raw = _strict_domain_mapping(value, field="answer_run", allowed_keys=_ANSWER_RUN_KEYS)
-    if set(raw) != _ANSWER_RUN_KEYS:
+    if not (_ANSWER_RUN_KEYS - _ANSWER_RUN_OPTIONAL_KEYS).issubset(raw):
         raise ValueError("answer_run is missing required fields")
     try:
         normalized = AnswerRun.from_dict(raw).to_dict()
     except (TypeError, ValueError) as exc:
         raise ValueError(f"invalid answer_run: {exc}") from exc
-    if normalized != dict(raw):
+    if any(normalized[key] != raw[key] for key in raw):
         raise ValueError("answer_run contains non-canonical fields")
     return normalized
 

@@ -80,6 +80,16 @@ def test_answer_run_must_be_canonical_and_unknown_fields_are_rejected():
         validate_graph_input(raw)
 
 
+def test_older_graph_answer_run_without_new_assessment_fields_is_accepted():
+    raw = _valid_state()
+    raw["answer_run"] = AnswerRun(content="synthetic answer", status="completed").to_dict()
+    raw["answer_run"].pop("analysis_assessment")
+    raw["answer_run"].pop("inherited_from_run_ids")
+    restored = validate_graph_input(raw)["answer_run"]
+    assert restored["analysis_assessment"] is None
+    assert restored["inherited_from_run_ids"] == []
+
+
 def test_question_cannot_smuggle_credentials_into_checkpoint_state():
     raw = _valid_state()
     raw["question"] = "SYNTHETIC: Bearer synthetic-token-value"
