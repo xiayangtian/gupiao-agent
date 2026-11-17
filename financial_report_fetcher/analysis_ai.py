@@ -206,6 +206,7 @@ def _evidence_payload(
         text_records.sort(key=lambda record: (
             0 if _TEXT_KEYWORD_PATTERN.search(record.text or "") else 1,
             _page_order(record),
+            record.stable_id,
         ))
         if len(text_records) <= TEXT_EVIDENCE_LIMIT:
             selected.extend(text_records)
@@ -229,7 +230,7 @@ def _evidence_payload(
             if slots:
                 step = len(remaining) / slots
                 picked.update(remaining[int(index * step)] for index in range(slots))
-            selected.extend(sorted(picked, key=_page_order))
+            selected.extend(sorted(picked, key=lambda record: (_page_order(record), record.stable_id)))
 
     return [
         {

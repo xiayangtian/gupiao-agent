@@ -161,6 +161,13 @@ def test_evidence_sampling_represents_multiple_interests_before_filling_budget()
     assert records[60].stable_id in selected
 
 
+def test_evidence_sampling_is_stable_when_records_share_a_page():
+    records = [_record(f"p{i}", source_type=SourceType.PDF_TEXT, page=1, text="现金流") for i in range(80)]
+    forward = [row["evidence_id"] for row in _evidence_payload(records, terms=("cash_flow",))]
+    backward = [row["evidence_id"] for row in _evidence_payload(list(reversed(records)), terms=("cash_flow",))]
+    assert forward == backward
+
+
 def test_parse_json_recovers_truncated_output_prefix():
     """解析对截断与尾随文字有回退；完全无法恢复时仍抛出解析错误。"""
     assert _parse_json('{"a": 1, "b": "完整"}') == {"a": 1, "b": "完整"}
