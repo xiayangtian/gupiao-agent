@@ -667,6 +667,43 @@ def test_ocr_page_failure_keeps_completed_sections_but_marks_report_partial(tmp_
     assert events[-1][0] == "job.partial"
 
 
+def test_ocr_wrong_page_does_not_prevent_other_pages_from_being_processed(tmp_path):
+    from financial_report_fetcher.evidence.ocr import OcrBlock, PaddleStructureEngine
+
+    class TwoPageExtractor:
+        def extract(self, pdf_path, report_id):
+            return DocumentExtraction(report_id, "b" * 64, tuple(
+                DocumentPage(page, "", 0, 0, 0, 1, 0.2, True) for page in (1, 2)
+            ))
+
+    class WrongPageBackend:
+        def extract_page(self, pdf_path, page):
+            return [OcrBlock(9 if page == 1 else page, "text", "识别内容", 0.9, (1, 2, 3, 4), f"p{page}")]
+
+    pipeline, _ = _pipeline(tmp_path, extractor=TwoPageExtractor())
+    pipeline.ocr_engine = PaddleStructureEngine(backend=WrongPageBackend())
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert result.stage == "partial"
+    assert any(error.code == "OCR_PAGE_FAILED" and error.item_id == "1" for error in result.errors)
+    assert any(ref.source_locator.page == 2 for ref in result.evidence_catalog.values())
+    assert not any(ref.source_locator.page in (1, 9) for ref in result.evidence_catalog.values())
+
+
+def test_empty_ocr_page_is_reported_as_incomplete(tmp_path):
+    class EmptyOcr:
+        def enrich(self, pdf_path, report_id, pages):
+            return []
+
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = EmptyOcr()
+    events = []
+    result = pipeline.run(_request(), lambda kind, data: events.append((kind, data)), Event())
+    assert result.stage == "partial"
+    assert any(error.code == "OCR_NO_CONTENT" and error.item_id == "1" for error in result.errors)
+    assert any(kind == "extraction.page_completed" and data["status"] == "empty" for kind, data in events)
+    assert result.sections
+
+
 def test_ocr_conflict_removes_unsupported_quick_claim_and_marks_partial(tmp_path):
     class ConflictOcr:
         def enrich(self, pdf_path, report_id, pages):

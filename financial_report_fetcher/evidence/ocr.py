@@ -265,6 +265,8 @@ class PaddleStructureEngine:
         records: list[EvidenceRecord] = []
         for page_number in selected_pages:
             for block in self._backend.extract_page(pdf_path, page_number):
+                if block.page_number != page_number:
+                    raise ValueError(f"OCR 返回页码 {block.page_number} 与请求页码 {page_number} 不一致")
                 source_type = _source_type(block.label)
                 value: Decimal | None = None
                 unit: str | None = None

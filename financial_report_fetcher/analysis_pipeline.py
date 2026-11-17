@@ -673,9 +673,7 @@ class ProgressiveAnalysisPipeline:
                 break
             emit("extraction.page_started", {"phase": "ocr", "page": page})
             try:
-                records.extend(self.ocr_engine.enrich(
-                    request.pdf_path, request.report_id, [page]
-                ))
+                page_records = self.ocr_engine.enrich(request.pdf_path, request.report_id, [page])
             except Exception as exc:
                 errors.append(AnalysisError(
                     stage="ocr", item_id=str(page), code="OCR_PAGE_FAILED",
@@ -685,6 +683,16 @@ class ProgressiveAnalysisPipeline:
                     "phase": "ocr", "page": page, "status": "failed", "error": str(exc)
                 })
                 continue
+            if not page_records:
+                errors.append(AnalysisError(
+                    stage="ocr", item_id=str(page), code="OCR_NO_CONTENT",
+                    message="未识别到页面内容，该页需要人工核验。", retryable=True,
+                ))
+                emit("extraction.page_completed", {
+                    "phase": "ocr", "page": page, "status": "empty", "error": "未识别到页面内容"
+                })
+                continue
+            records.extend(page_records)
             emit("extraction.page_completed", {"phase": "ocr", "page": page, "status": "completed"})
         return records, errors
 

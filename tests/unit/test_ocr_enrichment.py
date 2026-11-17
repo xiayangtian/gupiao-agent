@@ -44,6 +44,12 @@ def test_ocr_enricher_calls_backend_only_for_requested_pages():
     assert next(record for record in records if record.source_locator.page == 8).source_type is SourceType.CHART
 
 
+def test_ocr_rejects_backend_blocks_from_another_page():
+    backend = FakeBackend({3: [OcrBlock(8, "text", "不属于该页的内容", 0.95, (1, 2, 30, 40), "wrong-page")]})
+    with pytest.raises(ValueError, match="页码"):
+        PaddleStructureEngine(backend=backend).enrich("report.pdf", "r1", [3])
+
+
 def test_low_confidence_numeric_cell_is_retained_as_text_not_fact():
     """低置信数字只能作为待核验文本，不能进入可计算数值事实。"""
     backend = FakeBackend({
