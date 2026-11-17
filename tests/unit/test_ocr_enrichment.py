@@ -1,6 +1,7 @@
 """可选定向 OCR 的离线契约测试。"""
 
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -26,6 +27,11 @@ class FakeBackend:
     def extract_page(self, pdf_path, page_number):
         self.page_calls.append(page_number)
         return list(self.results_by_page.get(page_number, []))
+
+
+def test_optional_ocr_requirements_include_document_parser_extra():
+    requirements = (Path(__file__).resolve().parents[2] / "requirements-ocr.txt").read_text(encoding="utf-8")
+    assert "paddleocr[doc-parser]" in requirements
 
 
 def test_ocr_enricher_calls_backend_only_for_requested_pages():

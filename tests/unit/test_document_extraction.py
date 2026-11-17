@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from financial_report_fetcher.evidence.document import DocumentExtractor, score_page
+from financial_report_fetcher.evidence.document import DocumentExtractor, _default_visual_ratio, score_page
 
 
 @pytest.mark.parametrize(
@@ -86,6 +86,59 @@ def test_document_extractor_uses_injected_visual_estimator(tmp_path):
 
     assert result.pages[0].visual_area_ratio == 0.9
     assert result.pages[0].needs_ocr is True
+
+
+def test_visual_image_area_triggers_ocr_even_with_enough_text():
+    class ImagePage:
+        cropbox = [0, 0, 100, 100]
+        def get(self, key, default=None):
+            return {"/XObject": {"/I": {"/Subtype": "/Image"}}} if key == "/Resources" else default
+        def extract_text(self, visitor_operand_before=None):
+            visitor_operand_before(b"Do", ["/I"], [40, 0, 0, 25, 10, 10], None)
+            return "正文" * 100
+
+    ratio = _default_visual_ratio(ImagePage())
+    assert ratio == pytest.approx(0.1)
+    assert score_page(1, "正文" * 100, ratio, 120).needs_ocr
+
+
+def test_small_icon_does_not_trigger_visual_ocr():
+    assert not score_page(1, "正文" * 100, 0.0025, 120).needs_ocr
+
+
+def test_off_page_image_does_not_count_as_visible_area():
+    class ImagePage:
+        cropbox = [0, 0, 100, 100]
+        def get(self, key, default=None):
+            return {"/XObject": {"/I": {"/Subtype": "/Image"}}} if key == "/Resources" else default
+        def extract_text(self, visitor_operand_before=None):
+            visitor_operand_before(b"Do", ["/I"], [40, 0, 0, 40, 200, 200], None)
+            return "正文" * 100
+
+    assert _default_visual_ratio(ImagePage()) == 0
+
+
+def test_visual_area_is_measured_from_a_real_pdf_image(tmp_path):
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=100, height=100)
+    image = DecodedStreamObject()
+    image.set_data(b"\x00\x00\x00")
+    image.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Image"),
+                  NameObject("/Width"): NumberObject(1), NameObject("/Height"): NumberObject(1),
+                  NameObject("/ColorSpace"): NameObject("/DeviceRGB"), NameObject("/BitsPerComponent"): NumberObject(8)})
+    page[NameObject("/Resources")] = DictionaryObject({NameObject("/XObject"): DictionaryObject({
+        NameObject("/Im1"): writer._add_object(image)
+    })})
+    content = DecodedStreamObject()
+    content.set_data(b"q 40 0 0 25 10 10 cm /Im1 Do Q")
+    page[NameObject("/Contents")] = writer._add_object(content)
+    path = tmp_path / "image.pdf"
+    with path.open("wb") as output:
+        writer.write(output)
+    assert _default_visual_ratio(PdfReader(path).pages[0]) == pytest.approx(0.1)
 
 
 def test_document_fragments_apply_page_transformation_matrix():

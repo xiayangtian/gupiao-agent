@@ -14,7 +14,9 @@ from time import perf_counter
 from typing import Any, Callable, Sequence
 
 from .analysis_config import AnalysisConfig
+from .analysis_interests import INTEREST_SEARCH_TERMS, canonical_interest
 from .evidence.document import DocumentTextFragment
+from .evidence.ocr import OcrUnavailable
 from .evidence.resolver import period_basis_for_record
 from .analysis_result import (
     AnalysisDocument,
@@ -681,8 +683,9 @@ class ProgressiveAnalysisPipeline:
             try:
                 page_records = self.ocr_engine.enrich(request.pdf_path, request.report_id, [page])
             except Exception as exc:
+                code = "OCR_UNAVAILABLE" if isinstance(exc, OcrUnavailable) else "OCR_PAGE_FAILED"
                 errors.append(AnalysisError(
-                    stage="ocr", item_id=str(page), code="OCR_PAGE_FAILED",
+                    stage="ocr", item_id=str(page), code=code,
                     message=str(exc), retryable=True,
                 ))
                 emit("extraction.page_completed", {
@@ -767,10 +770,33 @@ class ProgressiveAnalysisPipeline:
         document.stage = "deep_processing"
         self._save(document, request)
         emit("job.stage_changed", {"stage": "deep_processing"})
-        ocr_pages = [
-            page.page_number for page in extracted.pages
-            if self.config.ocr_enabled and page.needs_ocr
-        ]
+        ocr_pages: list[int] = []
+        visual_pages = []
+        if self.config.ocr_enabled:
+            for page in extracted.pages:
+                if not page.needs_ocr:
+                    continue
+                if page.char_count < self.config.ocr_min_chars or page.abnormal_char_ratio > 0.08:
+                    ocr_pages.append(page.page_number)
+                else:
+                    visual_pages.append(page)
+            keywords = tuple(keyword for interest in request.interests
+                             for keyword in INTEREST_SEARCH_TERMS.get(canonical_interest(interest), (interest,)))
+            visual_pages.sort(key=lambda page: (
+                0 if any(keyword and keyword in page.text for keyword in keywords) else 1,
+                page.page_number,
+            ))
+            ocr_pages.extend(page.page_number for page in visual_pages[:self.config.ocr_max_visual_pages])
+            skipped_pages = visual_pages[self.config.ocr_max_visual_pages:]
+            for page in skipped_pages:
+                document.errors.append(AnalysisError(
+                    "ocr", str(page.page_number), "OCR_VISUAL_PAGE_LIMIT",
+                    "图片页面超过本次增强上限，需结合原文核对。", True,
+                ))
+            if skipped_pages:
+                self._save(document, request)
+            for page in skipped_pages:
+                emit("extraction.page_completed", {"phase": "ocr", "page": page.page_number, "status": "skipped"})
         ocr_future = self.ocr_executor.submit(
             _timed_call, self._enrich_ocr, request, ocr_pages, emit, stop_event
         )

@@ -35,6 +35,7 @@ def test_analysis_config_missing_file_returns_safe_defaults(tmp_path):
     assert config.observation_score_threshold == 60
     assert config.ocr_enabled is True
     assert config.ocr_min_chars == 120
+    assert config.ocr_max_visual_pages == 8
     assert config.evidence_cache_dir == "data/evidence_cache"
     assert config.structured_providers == ("tushare", "akshare")
 

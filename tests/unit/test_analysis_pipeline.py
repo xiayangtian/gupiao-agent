@@ -694,6 +694,18 @@ def test_ocr_page_failure_keeps_completed_sections_but_marks_report_partial(tmp_
     assert events[-1][0] == "job.partial"
 
 
+def test_missing_ocr_dependency_has_distinct_user_safe_error(tmp_path):
+    from financial_report_fetcher.evidence.ocr import OcrUnavailable
+    class MissingOcr:
+        def enrich(self, pdf_path, report_id, pages):
+            raise OcrUnavailable("internal install hint")
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = MissingOcr()
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert result.stage == "partial"
+    assert any(error.code == "OCR_UNAVAILABLE" and error.item_id == "1" for error in result.errors)
+
+
 def test_ocr_wrong_page_does_not_prevent_other_pages_from_being_processed(tmp_path):
     from financial_report_fetcher.evidence.ocr import OcrBlock, PaddleStructureEngine
 
@@ -729,6 +741,31 @@ def test_empty_ocr_page_is_reported_as_incomplete(tmp_path):
     assert any(error.code == "OCR_NO_CONTENT" and error.item_id == "1" for error in result.errors)
     assert any(kind == "extraction.page_completed" and data["status"] == "empty" for kind, data in events)
     assert result.sections
+
+
+def test_visual_ocr_is_bounded_and_prioritizes_interests_without_skipping_low_text_pages(tmp_path):
+    class ManyVisualPages:
+        def extract(self, pdf_path, report_id):
+            pages = [DocumentPage(i, ("普通内容" if i != 4 else "经营现金流") * 40,
+                                  200, 0, .5, .2, .8, True) for i in range(1, 5)]
+            pages.append(DocumentPage(5, "少量文字", 4, 0, 0, .2, .3, True))
+            return DocumentExtraction(report_id, "b" * 64, tuple(pages))
+
+    pipeline, _ = _pipeline(tmp_path, extractor=ManyVisualPages())
+    pipeline.config = replace(pipeline.config, ocr_max_visual_pages=1)
+    events = []
+    persisted_at_skip = []
+    def emit(kind, data):
+        events.append((kind, data))
+        if kind == "extraction.page_completed" and data["status"] == "skipped":
+            persisted = load_analysis_document(tmp_path / "analysis-1.json")
+            persisted_at_skip.append({error.item_id for error in persisted.errors if error.code == "OCR_VISUAL_PAGE_LIMIT"})
+    result = pipeline.run(_request(), emit, Event())
+    assert {pages[0] for pages in pipeline.ocr_engine.calls} == {4, 5}
+    assert result.stage == "partial"
+    assert {error.item_id for error in result.errors if error.code == "OCR_VISUAL_PAGE_LIMIT"} == {"1", "2", "3"}
+    assert sum(kind == "extraction.page_completed" and data["status"] == "skipped" for kind, data in events) == 3
+    assert all(pages == {"1", "2", "3"} for pages in persisted_at_skip)
 
 
 def test_disqualified_generated_section_is_not_shown_as_observation(tmp_path):

@@ -102,7 +102,7 @@ def score_page(
     needs_ocr = (
         char_count < min_chars
         or abnormal_ratio > 0.08
-        or visual_ratio > 0.70
+        or visual_ratio >= 0.08
     )
     return DocumentPage(
         page_number=page_number,
@@ -117,12 +117,51 @@ def score_page(
 
 
 def _default_visual_ratio(page: Any) -> float:
-    """用嵌入图片数量做保守估算；扫描页仍主要由低文字量触发。"""
+    """估计页面内最大栅格图片的可见面积；无法定位时不猜测面积。"""
+    def resolve(value):
+        return value.get_object() if hasattr(value, "get_object") else value
+
     try:
-        image_count = len(page.images)
-    except (AttributeError, TypeError, KeyError):
-        image_count = 0
-    return min(0.60, image_count * 0.15)
+        box = tuple(float(value) for value in page.cropbox)
+        page_area = (box[2] - box[0]) * (box[3] - box[1])
+        resources = resolve(page.get("/Resources", {}))
+        objects = resolve(resources.get("/XObject", {}))
+        image_names = set()
+        for name, item in objects.items():
+            try:
+                if str(resolve(item).get("/Subtype", "")) == "/Image":
+                    image_names.add(str(name))
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue
+        if page_area <= 0 or not image_names:
+            return 0.0
+        largest = 0.0
+
+        def visit(operator, operands, matrix, _text_matrix):
+            nonlocal largest
+            if operator != b"Do" or not operands or str(operands[0]) not in image_names:
+                return
+            try:
+                a, b, c, d, e, f = (float(value) for value in matrix[:6])
+                if not all(math.isfinite(value) for value in (a, b, c, d, e, f)):
+                    return
+                xs = (e, e + a, e + c, e + a + c)
+                ys = (f, f + b, f + d, f + b + d)
+                width, height = max(xs) - min(xs), max(ys) - min(ys)
+                if width <= 0 or height <= 0:
+                    return
+                visible_width = max(0.0, min(max(xs), box[2]) - max(min(xs), box[0]))
+                visible_height = max(0.0, min(max(ys), box[3]) - max(min(ys), box[1]))
+                visible_fraction = visible_width * visible_height / (width * height)
+                largest = max(largest, abs(a * d - b * c) * visible_fraction / page_area)
+            except (TypeError, ValueError, OverflowError, IndexError):
+                return
+
+        page.extract_text(visitor_operand_before=visit)
+        return min(1.0, largest)
+    except Exception:
+        # 布局不可读不应阻塞原文提取，低文字量检测仍会兜底。
+        return 0.0
 
 
 def _sha256_file(path: str) -> str:

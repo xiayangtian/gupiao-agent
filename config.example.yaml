@@ -26,6 +26,7 @@ analysis:
   max_quick_conclusions: 3         # 快速结论最多条数
   ocr_enabled: true                # OCR 依赖可用时，按页面质量选择性启用
   ocr_min_chars: 120               # 少于该字符数的页面进入 OCR 候选
+  ocr_max_visual_pages: 8          # 文字充足但图片较大的页面最多增强页数
   numeric_relative_tolerance: 0.001
   # 未设置 TUSHARE_TOKEN 时自动跳过 Tushare，直接使用无需 Token 的 AKShare
   structured_providers: [tushare, akshare]

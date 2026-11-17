@@ -33,6 +33,7 @@ class AnalysisConfig:
     max_quick_conclusions: int = 3
     ocr_enabled: bool = True
     ocr_min_chars: int = 120
+    ocr_max_visual_pages: int = 8
     numeric_relative_tolerance: Decimal = Decimal("0.001")
     structured_providers: tuple[str, ...] = ("tushare", "akshare")
     evidence_cache_dir: str = "data/evidence_cache"
@@ -51,6 +52,7 @@ class AnalysisConfig:
             "max_detailed_sections",
             "max_quick_conclusions",
             "ocr_min_chars",
+            "ocr_max_visual_pages",
             "quick_io_workers",
             "deep_workers",
             "ocr_workers",
@@ -108,6 +110,7 @@ class AnalysisConfig:
             )),
             ocr_enabled=_as_bool(raw.get("ocr_enabled"), defaults.ocr_enabled),
             ocr_min_chars=int(raw.get("ocr_min_chars", defaults.ocr_min_chars)),
+            ocr_max_visual_pages=int(raw.get("ocr_max_visual_pages", defaults.ocr_max_visual_pages)),
             numeric_relative_tolerance=tolerance,
             structured_providers=tuple(str(item).strip() for item in providers_raw),
             evidence_cache_dir=str(raw.get(

@@ -72,6 +72,7 @@ def test_partial_analysis_explains_ocr_pages_without_exposing_raw_errors():
         const state = {{stage: 'partial', errors: [
           {{stage:'ocr', item_id:'12', code:'OCR_NO_CONTENT', message:'秘密路径'}},
           {{stage:'ocr', item_id:'3', code:'OCR_PAGE_FAILED', message:'<script>泄露</script>'}},
+          {{stage:'ocr', item_id:'18', code:'OCR_VISUAL_PAGE_LIMIT'}},
           {{stage:'ocr', item_id:'<img>', code:'OCR_PAGE_FAILED'}}
         ], sections: [], quick: {{conclusions: []}}}};
         const html = workflow.renderProgressiveAnalysis(state);
@@ -80,8 +81,8 @@ def test_partial_analysis_explains_ocr_pages_without_exposing_raw_errors():
         """
     )
     assert "部分完成" in result["html"]
-    assert "第 3、12 页" in result["html"]
-    assert "未能识别" in result["html"]
+    assert "第 3、12、18 页" in result["html"]
+    assert "未完成识别" in result["html"]
     assert "秘密路径" not in result["html"] and "<img>" not in result["html"]
     assert "部分完成" not in result["done"]
 
@@ -102,6 +103,19 @@ def test_structured_evidence_is_visible_with_source_and_period_basis():
     )
     assert "Tushare" in result["html"] and "单季度" in result["html"]
     assert "AKShare" in result["html"] and "期间待核" in result["html"]
+
+
+def test_partial_report_explains_missing_local_ocr():
+    result = _run_node(
+        f"""
+        const workflow = require({json.dumps(str(WORKFLOW_JS))});
+        const html = workflow.renderProgressiveAnalysis({{stage:'partial', sections:[],
+          errors:[{{stage:'ocr',code:'OCR_UNAVAILABLE',item_id:'60'}}]}});
+        console.log(JSON.stringify({{html}}));
+        """
+    )
+    assert "OCR 未安装或不可用" in result["html"]
+    assert "第 60 页未完成识别" in result["html"]
 
 
 def test_structured_source_uses_persisted_period_metadata_for_other_providers():
