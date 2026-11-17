@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, Mapping
 
@@ -94,6 +95,10 @@ def _iso_period(period: str) -> str:
     digits = _period_key(period)
     if len(digits) != 8:
         raise ValueError(f"报告期格式错误: {period}")
+    try:
+        date(int(digits[:4]), int(digits[4:6]), int(digits[6:]))
+    except ValueError as exc:
+        raise ValueError(f"报告期格式错误: {period}") from exc
     return f"{digits[:4]}-{digits[4:6]}-{digits[6:]}"
 
 

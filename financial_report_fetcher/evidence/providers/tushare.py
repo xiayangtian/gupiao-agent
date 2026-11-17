@@ -47,6 +47,10 @@ def _period_digits(period: str) -> str:
     digits = "".join(character for character in str(period) if character.isdigit())[:8]
     if len(digits) != 8:
         raise ValueError(f"报告期格式错误: {period}")
+    try:
+        date(int(digits[:4]), int(digits[4:6]), int(digits[6:]))
+    except ValueError as exc:
+        raise ValueError(f"报告期格式错误: {period}") from exc
     return digits
 
 
@@ -173,7 +177,11 @@ class TushareProvider:
             for row in rows:
                 if str(row.get("ts_code") or "").strip().upper() != params["ts_code"]:
                     continue
-                if _period_digits(str(row.get("end_date") or "")) != period_digits:
+                try:
+                    row_period = _period_digits(str(row.get("end_date") or ""))
+                except ValueError:
+                    continue
+                if row_period != period_digits:
                     continue
                 report_type = row.get("report_type")
                 scope = _scope(report_type)

@@ -90,6 +90,13 @@ class FakeAkshare:
         return self.statements[symbol]
 
 
+def test_akshare_rejects_impossible_requested_period_before_fetching():
+    client = FakeAkshare({})
+    with pytest.raises(ValueError):
+        AkshareProvider(client=client).fetch("600900", "2025-02-30", "r1")
+    assert client.calls == []
+
+
 def test_akshare_maps_three_statements_and_preserves_raw_provenance():
     """三大报表的关键字段必须带原始列名、主体、币种和更新时间。"""
     client = FakeAkshare({
@@ -320,6 +327,22 @@ def test_tushare_marks_quarter_start_and_point_in_time_without_guessing_cumulati
     assert (by_name["revenue"].period_basis, by_name["revenue"].period_start) == ("single_quarter", "2025-10-01")
     assert (by_name["total_assets"].period_basis, by_name["total_assets"].period_start) == ("instant", None)
     assert (by_name["operating_cash_flow"].period_basis, by_name["operating_cash_flow"].period_start) == ("reported_period", None)
+
+
+def test_tushare_skips_missing_or_invalid_period_rows_but_keeps_valid_rows():
+    fields = ["ts_code", "end_date", "report_type", "total_revenue"]
+    session = FakeSession([
+        {"code": 0, "data": {"fields": fields, "items": [
+            ["600900.SH", None, "1", 999], ["600900.SH", "20250230", "1", 888],
+            ["600900.SH", "20251231", "1", 100],
+        ]}},
+        {"code": 0, "data": {"fields": [], "items": []}},
+        {"code": 0, "data": {"fields": [], "items": []}},
+    ])
+    records = TushareProvider(token="secret", session=session).fetch("600900", "2025-12-31", "r1")
+    assert [record.value for record in records] == [Decimal("100")]
+    with pytest.raises(ValueError):
+        TushareProvider(token="secret", session=session).fetch("600900", "2025-02-30", "r1")
 
 
 def test_tushare_api_error_is_visible_to_gateway():
