@@ -182,6 +182,17 @@ def test_pdf_page_containing_prior_statement_end_and_parent_start_has_unknown_sc
     assert ProgressiveAnalysisPipeline.pdf_records(extraction, "2025-12-31")[0].entity_scope is EntityScope.UNKNOWN
 
 
+def test_catalog_preserves_known_financial_period_start_and_basis():
+    record = replace(_record(), period_basis="single_quarter", period_start="2025-10-01")
+    catalog = ProgressiveAnalysisPipeline._catalog([record])
+    reference = catalog[record.stable_id]
+    payload = reference.to_dict()
+    assert payload["period_start"] == "2025-10-01"
+    assert payload["period_basis"] == "single_quarter"
+    from financial_report_fetcher.analysis_result import EvidenceReference
+    assert EvidenceReference.from_dict(payload) == reference
+
+
 def _positioned_current_period_extraction(pdf_hash: str) -> DocumentExtraction:
     return DocumentExtraction(
         report_id="600900:2025-12-31:annual",

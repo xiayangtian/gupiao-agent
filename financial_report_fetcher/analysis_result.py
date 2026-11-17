@@ -100,9 +100,11 @@ class EvidenceReference:
     fact_name: str = ""
     label: str = ""
     excerpt: str = ""
+    period_start: str | None = None
+    period_basis: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "entity_scope": self.entity_scope.value,
             "period": self.period,
             "value": self.value,
@@ -114,6 +116,11 @@ class EvidenceReference:
             "label": self.label,
             "excerpt": self.excerpt,
         }
+        if self.period_start is not None:
+            result["period_start"] = self.period_start
+        if self.period_basis is not None:
+            result["period_basis"] = self.period_basis
+        return result
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "EvidenceReference":
@@ -124,6 +131,7 @@ class EvidenceReference:
             VerificationState(data["verification_state"]),
             str(data.get("fact_name") or ""), str(data.get("label") or ""),
             str(data.get("excerpt") or ""),
+            data.get("period_start"), data.get("period_basis"),
         )
 
 

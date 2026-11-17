@@ -77,6 +77,30 @@ def test_stable_id_ignores_verification_and_fetch_time_but_tracks_source_content
     assert changed.stable_id != record.stable_id
 
 
+def test_period_metadata_roundtrips_without_changing_legacy_identity():
+    legacy = _record()
+    old_payload = legacy.to_dict()
+    assert "period_start" not in old_payload and "period_basis" not in old_payload
+    assert EvidenceRecord.from_dict(old_payload).stable_id == legacy.stable_id
+    quarter = replace(legacy, period_start="2025-10-01", period_basis="single_quarter")
+    assert EvidenceRecord.from_dict(quarter.to_dict()) == quarter
+    assert quarter.stable_id != legacy.stable_id
+
+
+@pytest.mark.parametrize("fields", [
+    {"period_start": "2026-01-01", "period_basis": "single_quarter"},
+    {"period_start": "not-a-date", "period_basis": "single_quarter"},
+    {"period_basis": "guess"},
+    {"period_basis": "single_quarter"},
+    {"period_basis": "cumulative"},
+    {"period": "2025-99-99", "period_basis": "instant"},
+    {"period_start": "2025-10-01"},
+])
+def test_invalid_period_metadata_is_rejected(fields):
+    with pytest.raises(ValueError):
+        _record(**fields)
+
+
 @pytest.mark.parametrize("confidence", [-0.01, 1.01])
 def test_evidence_record_rejects_confidence_outside_unit_interval(confidence):
     """非法置信度不能进入后续评分。"""

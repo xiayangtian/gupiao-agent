@@ -412,7 +412,13 @@
           ? names[locator.provider] : '结构化数据';
         var section = String(locator.section || '');
         var basis = '期间待核';
-        if (section === 'balancesheet' || section === '资产负债表') {
+        if (record.period_basis === 'single_quarter') {
+          basis = '单季度';
+        } else if (record.period_basis === 'reported_period') {
+          basis = '报告期';
+        } else if (record.period_basis === 'cumulative') {
+          basis = '累计期间';
+        } else if (record.period_basis === 'instant' || section === 'balancesheet' || section === '资产负债表') {
           basis = '时点数据';
         } else if (locator.provider === 'tushare' && (section === 'income' || section === 'cashflow')) {
           var parts = String(locator.record_id || '').split(':');

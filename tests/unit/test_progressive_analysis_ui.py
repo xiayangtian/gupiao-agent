@@ -104,6 +104,21 @@ def test_structured_evidence_is_visible_with_source_and_period_basis():
     assert "AKShare" in result["html"] and "期间待核" in result["html"]
 
 
+def test_structured_source_uses_persisted_period_metadata_for_other_providers():
+    result = _run_node(
+        f"""
+        const workflow = require({json.dumps(str(WORKFLOW_JS))});
+        const html = workflow.renderProgressiveAnalysis({{stage:'completed', sections:[],
+          quick: {{conclusions:[{{claim:'第四季度收入', evidence_ids:['e1']}}]}},
+          evidence_catalog: {{e1:{{source_type:'structured',period_basis:'single_quarter',
+            period_start:'2025-10-01',source_locator:{{provider:'other'}}}}}}
+        }});
+        console.log(JSON.stringify({{html}}));
+        """
+    )
+    assert "结构化数据 · 单季度" in result["html"]
+
+
 def test_analysis_picker_uses_interest_language_for_first_and_repeat_runs():
     markup = INDEX.read_text(encoding="utf-8")
     assert "选择关注方向" in markup

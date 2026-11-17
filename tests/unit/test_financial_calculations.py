@@ -54,6 +54,21 @@ def test_single_quarter_ratio_exposes_its_period_basis():
     assert derive_financial_ratios([revenue, profit])[0]["period_basis"] == "single_quarter"
 
 
+def test_ratio_rejects_different_explicit_period_starts():
+    revenue = replace(_record("revenue"), period_basis="cumulative", period_start="2025-01-01")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"),
+                     period_basis="cumulative", period_start="2025-07-01")
+    assert not derive_financial_ratios([revenue, profit])
+
+
+def test_ratio_rejects_period_metadata_in_conflict_with_source_type():
+    source = SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2")
+    revenue = replace(_record("revenue"), source_locator=source, period_basis="reported_period")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"),
+                     source_locator=source, period_basis="reported_period")
+    assert not derive_financial_ratios([revenue, profit])
+
+
 def test_parent_profit_margin_is_separate_from_total_profit_margin():
     revenue = _record("revenue")
     profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))

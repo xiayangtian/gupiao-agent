@@ -15,7 +15,7 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
     for record in records:
         if (record.fact_name not in allowed or record.entity_scope is EntityScope.UNKNOWN
                 or not record.unit or not record.currency or record.value is None
-                or not record.value.is_finite()):
+                or not record.value.is_finite() or period_basis_for_record(record) == "invalid"):
             continue
         provider = record.source_locator.provider
         if not provider:
@@ -27,7 +27,8 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
                 continue
             report_type = parts[-1]
         key = (record.report_id, record.period, record.entity_scope.value,
-               record.unit, record.currency, record.adjustment_state, provider, report_type)
+               record.unit, record.currency, record.adjustment_state, provider, report_type,
+               period_basis_for_record(record), record.period_start)
         groups[key][record.fact_name].append(record)
 
     def one(rows: list[EvidenceRecord]) -> EvidenceRecord | None:
@@ -57,6 +58,7 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
             results.append({"metric": name, "label": label, "value": format(value, "f").rstrip("0").rstrip("."),
                             "unit": unit, "report_id": key[0], "period": key[1],
                             "period_basis": period_basis_for_record(numerator),
+                            "period_start": numerator.period_start,
                             "entity_scope": key[2], "formula": f"{numerator.fact_name}/{denominator.fact_name}"
                             + ("*100" if multiplier == 100 else ""),
                             "evidence_ids": [numerator.stable_id, denominator.stable_id]})

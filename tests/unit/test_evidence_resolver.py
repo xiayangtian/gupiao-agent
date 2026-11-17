@@ -164,3 +164,25 @@ def test_unknown_duration_cannot_verify_tushare_single_quarter():
     unknown = replace(_record("100", provider="akshare"), adjustment_state="reported")
     result = EvidenceResolver().resolve([quarter, unknown])
     assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
+
+
+def test_different_explicit_period_starts_never_cross_verify():
+    first = replace(_record("100", provider="akshare"), period_basis="cumulative", period_start="2025-01-01")
+    second = replace(_record("100", provider="other"), period_basis="cumulative", period_start="2025-07-01")
+    result = EvidenceResolver().resolve([first, second])
+    assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
+
+
+def test_contradictory_tushare_period_metadata_is_not_accepted():
+    record = replace(_record("100", provider="tushare"), period_basis="reported_period",
+                     source_locator=SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
+    result = EvidenceResolver().resolve([record])
+    assert result.records[0].verification_state is VerificationState.CONFLICT
+    assert result.conflicts
+
+
+def test_balance_sheet_cannot_claim_duration_basis():
+    record = replace(_record("100", provider="tushare", fact_name="total_assets"), period_basis="reported_period",
+                     source_locator=SourceLocator(provider="tushare", section="balancesheet", record_id="balancesheet:600900.SH:20251231:1"))
+    result = EvidenceResolver().resolve([record])
+    assert result.records[0].verification_state is VerificationState.CONFLICT

@@ -10,7 +10,7 @@ from typing import Mapping, Sequence
 from .models import EntityScope, EvidenceRecord, VerificationState
 
 
-EvidenceKey = tuple[str, str, EntityScope, str | None, str | None, str, str | None, str]
+EvidenceKey = tuple[str, str, EntityScope, str | None, str | None, str, str | None, str, str | None]
 
 
 def values_match(
@@ -52,31 +52,47 @@ class ResolutionResult:
 def period_basis_for_record(record: EvidenceRecord) -> str:
     """仅区分来源明确说明的单季度与非单季度；其他情况保持未知。"""
     locator = record.source_locator
+    if locator.provider == "tushare" and locator.section == "balancesheet" and record.period_basis not in (None, "unknown"):
+        parts = (locator.record_id or "").split(":")
+        if (len(parts) != 4 or parts[0] != "balancesheet" or parts[2] != record.period.replace("-", "")
+                or record.period_basis != "instant"):
+            return "invalid"
+        return "instant"
     if locator.provider != "tushare" or locator.section not in {"income", "cashflow"}:
-        return "unknown"
+        return record.period_basis or "unknown"
     parts = (locator.record_id or "").split(":")
     if (len(parts) != 4 or parts[0] != locator.section
             or parts[2] != record.period.replace("-", "")):
-        return "unknown"
+        return "invalid" if record.period_basis not in (None, "unknown") else "unknown"
     if parts[3] in {"2", "3", "7", "8"}:
-        return "single_quarter"
-    if parts[3] in {"1", "4", "6", "9"}:
-        return "reported_period"
-    return "unknown"
+        inferred = "single_quarter"
+    elif parts[3] in {"1", "4", "6", "9"}:
+        inferred = "reported_period"
+    else:
+        inferred = "unknown"
+    if record.period_basis is None:
+        return inferred
+    if record.period_basis == "unknown":
+        return "unknown"
+    return record.period_basis if record.period_basis == inferred else "invalid"
 
 
 def has_incompatible_period_bases(records: Sequence[EvidenceRecord]) -> bool:
     """同一截止日的期间数值需要已知且一致的时间口径。"""
-    by_period: dict[str, set[str]] = {}
+    by_period: dict[str, set[tuple[str, str | None]]] = {}
     for record in records:
         basis = period_basis_for_record(record)
+        if basis == "invalid":
+            return True
         if record.value is None:
+            continue
+        if basis == "instant":
             continue
         if basis == "unknown" and record.fact_name not in {
             "revenue", "net_profit", "parent_net_profit", "operating_cash_flow", "basic_eps", "diluted_eps",
         }:
             continue
-        by_period.setdefault(record.period, set()).add(basis)
+        by_period.setdefault(record.period, set()).add((basis, record.period_start))
     return any(len(bases) > 1 for bases in by_period.values())
 
 
@@ -111,6 +127,7 @@ def _key(record: EvidenceRecord) -> EvidenceKey:
         record.report_id,
         record.adjustment_state,
         period_basis_for_record(record),
+        record.period_start,
     )
 
 
@@ -142,6 +159,12 @@ class EvidenceResolver:
         resolved_groups: dict[EvidenceKey, tuple[EvidenceRecord, ...]] = {}
         conflicts: list[EvidenceConflict] = []
         for key, group in grouped.items():
+            if key[7] == "invalid":
+                updated = tuple(replace(record, verification_state=VerificationState.CONFLICT) for record in group)
+                resolved_groups[key] = updated
+                conflicts.append(EvidenceConflict(key=key, evidence_ids=tuple(record.stable_id for record in group),
+                                                  reason="期间元数据与来源报表类型不一致"))
+                continue
             if key[2] is EntityScope.UNKNOWN:
                 updated = tuple(
                     replace(record, verification_state=VerificationState.UNKNOWN_SCOPE)

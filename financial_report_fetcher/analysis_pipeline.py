@@ -15,6 +15,7 @@ from typing import Any, Callable, Sequence
 
 from .analysis_config import AnalysisConfig
 from .evidence.document import DocumentTextFragment
+from .evidence.resolver import period_basis_for_record
 from .analysis_result import (
     AnalysisDocument,
     AnalysisError,
@@ -574,6 +575,8 @@ class ProgressiveAnalysisPipeline:
                 fact_name=record.fact_name,
                 label=cls._catalog_label(record),
                 excerpt=cls._catalog_excerpt(record),
+                period_start=record.period_start if period_basis_for_record(record) != "invalid" else None,
+                period_basis=period_basis_for_record(record) if period_basis_for_record(record) not in {"unknown", "invalid"} else None,
             )
             for record in records
         }

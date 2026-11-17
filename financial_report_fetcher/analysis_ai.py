@@ -241,6 +241,7 @@ def _evidence_payload(
             "currency": record.currency,
             "period": record.period,
             "period_basis": period_basis_for_record(record),
+            "period_start": record.period_start,
             "entity_scope": record.entity_scope.value,
             "verification_state": record.verification_state.value,
             "source_type": record.source_type.value,

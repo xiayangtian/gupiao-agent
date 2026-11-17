@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import calendar
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
@@ -84,6 +86,25 @@ def _adjustment_state(report_type: Any) -> str:
     return "reported"
 
 
+def _period_info(endpoint: str, report_type: Any, period: str) -> tuple[str | None, str | None]:
+    try:
+        end = date.fromisoformat(period)
+        if end.isoformat() != period:
+            return None, None
+    except (TypeError, ValueError):
+        return None, None
+    if endpoint == "balancesheet":
+        return "instant", None
+    normalized = str(report_type or "")
+    if normalized in {"2", "3", "7", "8"}:
+        if end.month not in {3, 6, 9, 12} or end.day != calendar.monthrange(end.year, end.month)[1]:
+            return None, None
+        return "single_quarter", date(end.year, end.month - 2, 1).isoformat()
+    if normalized in {"1", "4", "6", "9"}:
+        return "reported_period", None
+    return None, None
+
+
 def _content_hash(endpoint: str, row: Mapping[str, Any]) -> str:
     payload = json.dumps(
         {"endpoint": endpoint, "row": dict(row)},
@@ -97,7 +118,7 @@ def _content_hash(endpoint: str, row: Mapping[str, Any]) -> str:
 
 class TushareProvider:
     name = "tushare"
-    parser_version = "tushare-http-v2"
+    parser_version = "tushare-http-v3"
     base_url = "https://api.tushare.pro"
 
     def __init__(self, token: str, session=None, timeout: float = 30.0):
@@ -156,6 +177,7 @@ class TushareProvider:
                     continue
                 report_type = row.get("report_type")
                 scope = _scope(report_type)
+                period_basis, period_start = _period_info(endpoint, report_type, normalized_period)
                 state = (
                     VerificationState.UNKNOWN_SCOPE
                     if scope is EntityScope.UNKNOWN
@@ -192,5 +214,7 @@ class TushareProvider:
                             None if row.get("ann_date") is None else str(row.get("ann_date"))
                         ),
                         raw_field_name=raw_name,
+                        period_basis=period_basis,
+                        period_start=period_start,
                     ))
         return records

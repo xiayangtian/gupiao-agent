@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import calendar
 from dataclasses import asdict, dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Any, Mapping
@@ -85,6 +87,8 @@ class EvidenceRecord:
     adjustment_state: str | None = None
     source_timestamp: str | None = None
     raw_field_name: str | None = None
+    period_start: str | None = None
+    period_basis: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("report_id", "fact_name", "period", "content_hash", "parser_version"):
@@ -98,9 +102,35 @@ class EvidenceRecord:
                 object.__setattr__(self, "value", Decimal(str(self.value)))
             except (InvalidOperation, ValueError) as exc:
                 raise ValueError("value 必须是十进制数或 None") from exc
+        if self.period_basis not in (None, "unknown", "single_quarter", "reported_period", "cumulative", "instant"):
+            raise ValueError("period_basis 无效")
+        if self.period_basis in {"single_quarter", "cumulative"} and self.period_start is None:
+            raise ValueError("单季度或累计期间证据必须包含期间起点")
+        if self.period_basis not in (None, "unknown"):
+            try:
+                if date.fromisoformat(self.period).isoformat() != self.period:
+                    raise ValueError
+            except (TypeError, ValueError) as exc:
+                raise ValueError("明确期间口径需要有效的报告截止日") from exc
+        if self.period_start is not None:
+            if self.period_basis not in {"single_quarter", "reported_period", "cumulative"}:
+                raise ValueError("period_start 需要明确的期间口径")
+            try:
+                start = date.fromisoformat(self.period_start)
+                end = date.fromisoformat(self.period)
+                if start.isoformat() != self.period_start or end.isoformat() != self.period or start > end:
+                    raise ValueError
+            except (TypeError, ValueError) as exc:
+                raise ValueError("period_start 或报告截止日无效") from exc
+            if self.period_basis == "single_quarter" and (
+                end.month not in {3, 6, 9, 12}
+                or end.day != calendar.monthrange(end.year, end.month)[1]
+                or start != date(end.year, end.month - 2, 1)
+            ):
+                raise ValueError("单季度期间起止日期无效")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "report_id": self.report_id,
             "entity_scope": self.entity_scope.value,
             "fact_name": self.fact_name,
@@ -119,6 +149,11 @@ class EvidenceRecord:
             "source_timestamp": self.source_timestamp,
             "raw_field_name": self.raw_field_name,
         }
+        if self.period_start is not None:
+            result["period_start"] = self.period_start
+        if self.period_basis is not None:
+            result["period_basis"] = self.period_basis
+        return result
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "EvidenceRecord":
@@ -141,6 +176,8 @@ class EvidenceRecord:
             adjustment_state=data.get("adjustment_state"),
             source_timestamp=data.get("source_timestamp"),
             raw_field_name=data.get("raw_field_name"),
+            period_start=data.get("period_start"),
+            period_basis=data.get("period_basis"),
         )
 
     @property

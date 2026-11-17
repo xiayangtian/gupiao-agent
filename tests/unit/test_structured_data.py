@@ -309,6 +309,19 @@ def test_tushare_http_adapter_maps_report_type_and_financial_fields():
     assert cash.adjustment_state == "adjusted"
 
 
+def test_tushare_marks_quarter_start_and_point_in_time_without_guessing_cumulative_start():
+    session = FakeSession([
+        _tushare_payload(["ts_code", "end_date", "report_type", "total_revenue"], ["600900.SH", "20251231", "2", 100]),
+        _tushare_payload(["ts_code", "end_date", "report_type", "total_assets"], ["600900.SH", "20251231", "1", 500]),
+        _tushare_payload(["ts_code", "end_date", "report_type", "n_cashflow_act"], ["600900.SH", "20251231", "1", 50]),
+    ])
+    records = TushareProvider(token="secret", session=session).fetch("600900", "2025-12-31", "r1")
+    by_name = {record.fact_name: record for record in records}
+    assert (by_name["revenue"].period_basis, by_name["revenue"].period_start) == ("single_quarter", "2025-10-01")
+    assert (by_name["total_assets"].period_basis, by_name["total_assets"].period_start) == ("instant", None)
+    assert (by_name["operating_cash_flow"].period_basis, by_name["operating_cash_flow"].period_start) == ("reported_period", None)
+
+
 def test_tushare_api_error_is_visible_to_gateway():
     """接口业务错误不能静默变成空数据，否则无法触发故障记录。"""
     session = FakeSession([{"code": -2001, "msg": "permission denied", "data": None}])
