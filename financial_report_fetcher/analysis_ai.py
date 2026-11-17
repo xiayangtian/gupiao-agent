@@ -56,7 +56,8 @@ def _has_calculation_label(text: str, metric: str) -> bool:
     return any(label in text for label in labels)
 
 
-def _unsupported_single_ratio(text: str, evidence_ids: Sequence[str], calculations: Sequence[dict]) -> bool:
+def _unsupported_single_ratio(text: str, evidence_ids: Sequence[str], calculations: Sequence[dict],
+                              evidence: Mapping[str, EvidenceRecord]) -> bool:
     """仅核对单指标、单数值的直接比率陈述；变化率与复杂句保守跳过。"""
     if any(word in text for word in ("同比", "环比", "增长", "下降", "提升", "下滑", "变化", "百分点")):
         return False
@@ -67,17 +68,32 @@ def _unsupported_single_ratio(text: str, evidence_ids: Sequence[str], calculatio
             and not any(label in text for label in ("归母净利率", "归母净利润率", "全部净利润", "总净利润"))
             and {"net_profit_margin", "parent_net_profit_margin"}.issubset(calculation_metrics)):
         return True
-    metrics = {item["metric"] for item in calculations if _has_calculation_label(text, item["metric"])}
+    metrics = {metric for metric in _CALCULATION_LABELS if _has_calculation_label(text, metric)}
     if len(ratios) != 1 or len(metrics) != 1:
         return False
     match = ratios[0]
     unit = "%" if match.group(2) == "％" else match.group(2)
     candidates = [item for item in calculations if item["metric"] in metrics and item["unit"] == unit]
-    if not candidates:
-        return False
     stated = Decimal(match.group(1))
     quantum = Decimal(1).scaleb(stated.as_tuple().exponent)
     try:
+        if not candidates:
+            for evidence_id in evidence_ids:
+                record = evidence.get(evidence_id)
+                if record is None or record.source_type not in {SourceType.PDF_TEXT, SourceType.OCR_TEXT}:
+                    continue
+                content = record.text or ""
+                for disclosed in _RATIO_PATTERN.finditer(content):
+                    nearby = content[max(0, disclosed.start() - 50):disclosed.end() + 20]
+                    years = set(re.findall(r"(\d{4})年", nearby))
+                    disclosed_unit = "%" if disclosed.group(2) == "％" else disclosed.group(2)
+                    if (len(list(_RATIO_PATTERN.finditer(nearby))) == 1
+                            and _has_calculation_label(nearby, next(iter(metrics)))
+                            and (not years or years == {record.period[:4]})
+                            and disclosed_unit == unit
+                            and Decimal(disclosed.group(1)).quantize(quantum, rounding=ROUND_HALF_UP) == stated):
+                        return False
+            return True
         return not any(Decimal(item["value"]).quantize(quantum, rounding=ROUND_HALF_UP) == stated
                        and set(item["evidence_ids"]).issubset(evidence_ids) for item in candidates)
     except InvalidOperation:
@@ -434,7 +450,7 @@ class AiQuickAnalyzer:
             statement = " ".join((claim, str(raw.get("key_data", "")), str(raw.get("significance", ""))))
             if (single_quarter_statement_unmarked(statement, cited)
                     or _missing_calculation_inputs(statement, ids, calculations)
-                    or _unsupported_single_ratio(statement, ids, calculations)):
+                    or _unsupported_single_ratio(statement, ids, calculations, evidence)):
                 continue
             state = (
                 VerificationState.VERIFIED
@@ -559,7 +575,7 @@ class AiInsightAnalyzer:
                 continue
             if (single_quarter_statement_unmarked(f"{claim} {significance}", [evidence[item] for item in ids])
                     or _missing_calculation_inputs(f"{claim} {significance}", ids, calculations)
-                    or _unsupported_single_ratio(f"{claim} {significance}", ids, calculations)):
+                    or _unsupported_single_ratio(f"{claim} {significance}", ids, calculations, evidence)):
                 continue
             verified_risk = (
                 raw.get("risk_state") == "verified_risk"

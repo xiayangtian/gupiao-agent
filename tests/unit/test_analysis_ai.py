@@ -296,6 +296,29 @@ def test_wrong_explicit_profit_margin_is_removed_but_change_is_not_misread():
     assert [item.conclusion_id for item in result.conclusions] == ["change"]
 
 
+def test_uncomputed_ratio_needs_direct_disclosure_or_is_filtered():
+    income = SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:1")
+    cashflow = SourceLocator(provider="tushare", section="cashflow", record_id="cashflow:600900.SH:20251231:1")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"), source_locator=income,
+                     period_basis="reported_period")
+    cash = replace(_record("cash"), fact_name="operating_cash_flow", value=Decimal("30"), source_locator=cashflow,
+                   period_basis="reported_period")
+    pdf = replace(_record("pdf", source_type=SourceType.PDF_TEXT, page=10),
+                  value=None, text="报告披露现金流/净利润为1.5倍。")
+    ai = FakeAi({"conclusions": [
+        {"conclusion_id": "unproven", "claim": "现金流/净利润为1.5倍", "evidence_ids": [profit.stable_id, cash.stable_id]},
+        {"conclusion_id": "disclosed", "claim": "现金流/净利润为1.5倍", "evidence_ids": [pdf.stable_id]},
+    ]})
+    assert [item.conclusion_id for item in AiQuickAnalyzer(ai).analyze([profit, cash, pdf], ()).conclusions] == ["disclosed"]
+
+
+def test_ratio_from_prior_year_pdf_is_not_used_as_current_period_disclosure():
+    pdf = replace(_record("pdf", source_type=SourceType.PDF_TEXT, page=10),
+                  value=None, text="2024年现金流/净利润为1.5倍。")
+    ai = FakeAi({"conclusions": [{"conclusion_id": "wrong_year", "claim": "现金流/净利润为1.5倍", "evidence_ids": [pdf.stable_id]}]})
+    assert not AiQuickAnalyzer(ai).analyze([pdf], ()).conclusions
+
+
 def test_profit_margin_accepts_consistent_display_rounding_and_complete_lineage():
     revenue = replace(_record("revenue"), value=Decimal("300"))
     profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("100"))
