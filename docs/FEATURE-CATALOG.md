@@ -100,7 +100,7 @@
 
 | 项目 | 定位信息 |
 | --- | --- |
-| 核心代码 | `financial_report_fetcher/analyzer.py`、`analysis_ai.py`、`analysis_interests.py`、`analysis_pipeline.py`、`analysis_result.py`、`facts.py`、`financial_calculations.py`、`financial_report_fetcher/evidence/models.py`、`financial_report_fetcher/evidence/resolver.py`、`financial_report_fetcher/evidence/ocr.py`、`financial_report_fetcher/evidence/structured.py` |
+| 核心代码 | `financial_report_fetcher/analyzer.py`、`analysis_ai.py`、`analysis_interests.py`、`analysis_pipeline.py`、`analysis_result.py`、`facts.py`、`financial_calculations.py`、`financial_report_fetcher/evidence/models.py`、`financial_report_fetcher/evidence/resolver.py`、`financial_report_fetcher/evidence/ocr.py`、`financial_report_fetcher/evidence/ocr_worker.py`、`financial_report_fetcher/evidence/structured.py` |
 | 前端 | `webapp/static/analysis_workflow.js`、`webapp/static/analysis_visualizations.js`、`webapp/static/app.js` |
 | 数据契约 | `Evidence`、`FinancialFact`、`ValidationSummary`；当前分析文档为 `schema_version=3`（含可视化时为 `4`），携带 `evidence_catalog` / `evidence_summary` 与 `facts` / `validation`；`schema_version=2` 仅为旧版 `AnalysisReport` 兼容路径，读取时归入 `LegacyAnalysisDocument` |
 | 关键不变量 | 数值事实须经过有限值、期间、单位和范围校验；证据冲突不得伪造单一确定结论；OCR 失败时保留已完成内容并标记降级 |
@@ -109,6 +109,7 @@
 
 **变更记录**
 
+- `834b64f`：支持独立 OCR 环境与可取消的本机进程，服务关闭时释放进程；仅在检测到图表时尝试加载图表模型，失败保留其他识别结果并提示页码。合成文字页可识别，但有识别错误；合成图表首次处理超过 5 分钟且未验证成功，尚不能视为图表解析可用。OCR 及分析聚焦测试 106 passed；完整接口测试存在改动前可复现的失败，工作区配置还影响两项检索开关测试。
 - `9ce4f0f`：按可定位栅格图片实际占页面积识别需要增强的页面，避免文字充足时漏掉大图；文字充足的图片页默认最多增强 8 页，按关注点优先，超额页保留可恢复的未完成状态。低文字量/乱码页不受该图片页上限影响；缺少 OCR 依赖时页面明确提示。依赖清单按 [PaddleOCR 文档](https://www.paddleocr.ai/v3.3.0/en/version3.x/installation.html) 增加 `doc-parser`；合成 PDF 及聚焦回归 293 passed、1 skipped，真实年报第 60 页图片面积约 8.6% 被选中，未验证真实 OCR 识别质量。矢量图和嵌套图像仍可能漏检。
 - `0315da3`：OCR 页面同时保留解析出的整表和单元格，避免一张表识别出单元格时丢失同页其他表；两种表示可能重复，尚未形成表格行重组或主题增量分析。解析版本更新为 `pp-structure-v3-normalize-v2`；聚焦回归 282 passed、1 skipped，版本调整后 OCR/管线 44 passed；未用真实扫描报告验证。
 - `f130bf4`：Tushare 单条缺失或无效报告日期不会导致整个来源取数失败，其他合法记录仍保留；Tushare 与 AKShare 在请求前拒绝不可能的报告日期。聚焦回归 281 passed、1 skipped。
