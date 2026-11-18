@@ -973,6 +973,89 @@ def test_ocr_conflict_removes_unsupported_quick_claim_and_marks_partial(tmp_path
     assert events[-1][1]["analysis"]["quick"]["conclusions"] == []
 
 
+@pytest.mark.parametrize("mode", ["success", "failure", "cancel", "bad_evidence"])
+def test_comparable_ocr_evidence_updates_only_affected_existing_topic(tmp_path, mode):
+    stop = Event()
+    class Gateway:
+        def fetch(self, company_code, period, report_id):
+            records = [replace(_record("income"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported"),
+                       replace(_record("cash"), fact_name="operating_cash_flow", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")]
+            return StructuredFetchResult(records, ["fake"], {})
+    class Ocr:
+        def enrich(self, pdf_path, report_id, pages):
+            return [replace(_record("ocr-income", source_type=SourceType.OCR_TABLE, page=pages[0]),
+                            period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported", raw_field_name="ocr_reconstructed_financial_row",
+                            source_locator=SourceLocator(provider="ocr", page=pages[0], bbox=(1, 2, 30, 40), record_id="row"))]
+    class RecordingAnalyzer(FakeInsightAnalyzer):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
+        def analyze(self, candidate, records, interests):
+            self.calls.append((candidate.candidate_id, candidate.evidence_ids))
+            if candidate.candidate_id == "income" and len(candidate.evidence_ids) > 1:
+                if mode == "failure":
+                    raise RuntimeError("private failure")
+                if mode == "cancel":
+                    stop.set()
+            section = super().analyze(candidate, records, interests)
+            if mode == "bad_evidence" and candidate.candidate_id == "income" and len(candidate.evidence_ids) > 1:
+                section = replace(section, findings=tuple(replace(item, evidence_ids=("unrelated",)) for item in section.findings))
+            return section
+    analyzer = RecordingAnalyzer()
+    pipeline, _ = _pipeline(tmp_path, insight_analyzer=analyzer)
+    pipeline.structured_gateway = Gateway()
+    pipeline.ocr_engine = Ocr()
+    pipeline.insight_planner = InsightPlanner(lambda evidence, interests: [
+        {"candidate_id": name, "title": name, "summary": "摘要", "interest_tags": ["现金流"],
+         "evidence_ids": [next(record.stable_id for record in evidence.values() if record.fact_name == metric)],
+         "materiality_score": 20, "clarity_score": 15}
+        for name, metric in [("income", "revenue"), ("cash", "operating_cash_flow")]
+    ])
+    events = []
+    result = pipeline.run(_request(), lambda *args: events.append(args), stop)
+    assert [name for name, _ in analyzer.calls].count("income") == 2
+    assert [name for name, _ in analyzer.calls].count("cash") == 1
+    updates = [payload for kind, payload in events if kind == "section.updated"]
+    if mode != "success":
+        assert not updates
+        assert result.stage == ("cancelled" if mode == "cancel" else "partial")
+        if mode != "cancel":
+            assert any(error.code == "ocr_theme_failed" for error in result.errors)
+        assert len(next(section for section in result.sections if section.section_id == "income").findings[0].evidence_ids) == 1
+        return
+    assert len(updates) == 1 and updates[0]["section"]["section_id"] == "income"
+    assert all(item in updates[0]["evidence_catalog"] for item in updates[0]["section"]["findings"][0]["evidence_ids"])
+    persisted = load_analysis_document(tmp_path / "analysis-1.json")
+    assert persisted.to_dict()["sections"] == result.to_dict()["sections"]
+
+
+@pytest.mark.parametrize("change", [
+    {"entity_scope": EntityScope.UNKNOWN}, {"period": "2024-12-31", "period_start": "2024-01-01"},
+    {"report_id": "other-report"}, {"period_basis": None, "period_start": None},
+    {"extraction_confidence": 0.4}, {"value": None}, {"adjustment_state": None},
+    {"raw_field_name": None}, {"verification_state": VerificationState.SINGLE_SOURCE},
+    {"source_locator": SourceLocator(provider="ocr", page=1, record_id="no-box")},
+    {"source_locator": SourceLocator(provider="ocr", page=1, bbox=(0, 0, float("nan"), 10), record_id="bad")},
+])
+def test_ambiguous_ocr_evidence_never_triggers_theme_update(change):
+    original = replace(_record("anchor"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")
+    candidate = InsightCandidate("income", "收入", "摘要", (), (original.stable_id,), 20, 15)
+    base = replace(_record("ocr", source_type=SourceType.OCR_TABLE, page=1),
+                   period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported",
+                   raw_field_name="ocr_reconstructed_financial_row", verification_state=VerificationState.VERIFIED,
+                   source_locator=SourceLocator(provider="ocr", page=1, bbox=(1, 2, 30, 40), record_id="row"))
+    assert not ProgressiveAnalysisPipeline._matching_ocr_evidence(candidate, {original.stable_id: original}, [replace(base, **change)], original.report_id, original.period)
+
+
+def test_ocr_theme_update_rejects_matching_evidence_from_wrong_report():
+    anchor = replace(_record("anchor"), report_id="different-report", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")
+    candidate = InsightCandidate("income", "收入", "摘要", (), (anchor.stable_id,), 20, 15)
+    ocr = replace(anchor, source_type=SourceType.OCR_TABLE, raw_field_name="ocr_reconstructed_financial_row",
+                  verification_state=VerificationState.VERIFIED,
+                  source_locator=SourceLocator(provider="ocr", page=1, bbox=(1, 2, 30, 40), record_id="row"))
+    assert not ProgressiveAnalysisPipeline._matching_ocr_evidence(candidate, {anchor.stable_id: anchor}, [ocr], "requested-report", "2025-12-31")
+
+
 def test_pipeline_persists_visualizations_and_emits_ready_event(tmp_path):
     visualizer = FakeStructureVisualizer()
     pipeline, _ = _pipeline(tmp_path, structure_visualizer=visualizer)

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -675,6 +676,37 @@ class ProgressiveAnalysisPipeline:
         )
         return ranked, {candidate.candidate_id: score for candidate, score in scored}
 
+    @staticmethod
+    def _matching_ocr_evidence(candidate, original, enriched, report_id, period):
+        """只为可证明同一财务事实的定位 OCR 行触发主题更新。"""
+        anchors = [original[item] for item in candidate.evidence_ids if item in original]
+        matched = []
+        for record in enriched:
+            box = record.source_locator.bbox
+            basis = period_basis_for_record(record)
+            if (record.report_id != report_id or record.period != period
+                    or record.source_type is not SourceType.OCR_TABLE or record.entity_scope is EntityScope.UNKNOWN
+                    or record.value is None or not record.value.is_finite() or record.extraction_confidence < 0.8
+                    or record.verification_state is not VerificationState.VERIFIED
+                    or record.raw_field_name != "ocr_reconstructed_financial_row" or not record.period_start
+                    or basis not in {"single_quarter", "cumulative", "reported_period"}
+                    or not record.source_locator.page or not record.source_locator.record_id or not box
+                    or not all(math.isfinite(coordinate) for coordinate in box)
+                    or box[0] >= box[2] or box[1] >= box[3]
+                    or not record.unit or not record.currency or not record.adjustment_state):
+                continue
+            for anchor in anchors:
+                if (anchor.verification_state is not VerificationState.CONFLICT
+                        and anchor.value is not None and anchor.value.is_finite()
+                        and anchor.report_id == record.report_id and anchor.fact_name == record.fact_name
+                        and anchor.entity_scope == record.entity_scope and anchor.period == record.period
+                        and period_basis_for_record(anchor) == basis and anchor.period_start == record.period_start
+                        and anchor.unit == record.unit and anchor.currency == record.currency
+                        and anchor.adjustment_state == record.adjustment_state):
+                    matched.append(record.stable_id)
+                    break
+        return tuple(dict.fromkeys(matched))
+
     def _enrich_ocr(
         self,
         request: AnalysisPipelineRequest,
@@ -1017,6 +1049,47 @@ class ProgressiveAnalysisPipeline:
                     "ocr", None, "evidence_conflict",
                     "OCR 补充证据存在冲突，相关结论已移除，需重新核验。", True,
                 ))
+            new_ocr_ids = {record.stable_id for record in ocr_records} - set(evidence)
+            new_ocr_records = [record for record in merged.records if record.stable_id in new_ocr_ids]
+            merged_by_id = {record.stable_id: record for record in merged.records}
+            candidate_by_id = {candidate.candidate_id: candidate for candidate in candidates}
+            for index, old_section in enumerate(document.sections):
+                if stop_event.is_set():
+                    break
+                candidate = candidate_by_id.get(old_section.section_id)
+                if candidate is None:
+                    continue
+                matched = self._matching_ocr_evidence(candidate, evidence, new_ocr_records, request.report_id, request.period)
+                if not matched:
+                    continue
+                updated_candidate = replace(candidate, evidence_ids=tuple(dict.fromkeys((*candidate.evidence_ids, *matched))))
+                try:
+                    score = self.insight_scorer.score(updated_candidate, merged_by_id, request.interests)
+                    if score.disqualifiers or score.total < self.config.detail_score_threshold:
+                        continue
+                    updated_section = sanitize_section(self.insight_analyzer.analyze(
+                        updated_candidate, merged.records, request.interests,
+                    ))
+                    allowed = set(updated_candidate.evidence_ids)
+                    if (updated_section.section_id != old_section.section_id or not updated_section.is_detailed_eligible
+                            or not any(set(finding.evidence_ids).intersection(matched) for finding in updated_section.findings)
+                            or any(not finding.evidence_ids or not set(finding.evidence_ids) <= allowed
+                                   for finding in updated_section.findings)):
+                        raise ValueError("更新后的主题缺少有效证据")
+                    if stop_event.is_set():
+                        break
+                    document.sections[index] = replace(updated_section, score=score)
+                    self._save(document, request)
+                    snapshot = document.to_dict()
+                    section_payload = next(item for item in snapshot["sections"] if item["section_id"] == old_section.section_id)
+                    emit("section.updated", {"section": section_payload, "evidence_catalog": snapshot["evidence_catalog"]})
+                except Exception:
+                    document.errors.append(AnalysisError(
+                        "ocr", candidate.candidate_id, "ocr_theme_failed", "补充证据更新主题失败，已保留原结果。", True,
+                    ))
+            if stop_event.is_set():
+                document.performance["total_ms"] = round((perf_counter() - started_at) * 1000, 3)
+                return self._finish_cancelled(document, request, emit)
             correct = getattr(self.quick_analyzer, "correct", None)
             if not conflict_ids and callable(correct) and document.quick is not None:
                 corrections = list(correct(document.quick, merged.records) or ())

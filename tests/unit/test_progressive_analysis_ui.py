@@ -186,6 +186,17 @@ def test_theme_planning_failure_is_visible_while_ocr_continues():
     assert "分析进行中" in result["html"]
 
 
+def test_updated_section_applies_new_evidence_catalog_immediately():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const state = workflow.applyAnalysisEvent({{stage:'deep_processing',sections:[],evidence_catalog:{{}}}},
+        {{id:1,type:'section.updated',payload:{{section:{{section_id:'income',findings:[]}},
+        evidence_catalog:{{e1:{{source_type:'ocr_table',period:'2025-12-31'}}}}}}}});
+      console.log(JSON.stringify({{state}}));
+    """)
+    assert result["state"]["evidence_catalog"]["e1"]["source_type"] == "ocr_table"
+
+
 def test_visualization_failure_is_explained_without_losing_text():
     result = _run_node(f"""
       const workflow = require({json.dumps(str(WORKFLOW_JS))});
@@ -194,6 +205,16 @@ def test_visualization_failure_is_explained_without_losing_text():
       console.log(JSON.stringify({{html}}));
     """)
     assert "财务结构图未完成" in result["html"]
+
+
+def test_failed_ocr_topic_update_explains_original_section_is_preserved():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'partial',sections:[],
+        errors:[{{stage:'ocr',code:'ocr_theme_failed'}}]}});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert "补充证据更新未完成，已保留原分析" in result["html"]
 
 
 def test_structured_source_uses_persisted_period_metadata_for_other_providers():

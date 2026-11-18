@@ -153,6 +153,7 @@
       next.quick = quick;
     } else if ((type === 'section.ready' || type === 'section.updated') && payload.section) {
       next.sections = upsertById(next.sections, payload.section, 'section_id');
+      if (payload.evidence_catalog) next.evidence_catalog = payload.evidence_catalog;
       next.hasNewFindings = next.activeTab !== payload.section.section_id;
     } else if (type === 'visualizations.ready' && payload.visualizations) {
       next.visualizations = payload.visualizations;
@@ -708,6 +709,7 @@
       var evidenceConflict = errors.some(function (error) { return error && (error.code === 'EVIDENCE_CONFLICT' || error.code === 'evidence_conflict'); });
       var themePlanningFailed = errors.some(function (error) { return error && error.code === 'theme_planning_failed'; });
       var visualizationFailed = errors.some(function (error) { return error && error.code === 'visualization_failed'; });
+      var ocrThemeFailed = errors.some(function (error) { return error && error.code === 'ocr_theme_failed'; });
       var ocrPages = Array.from(new Set(errors
         .filter(function (error) {
           return error && error.stage === 'ocr'
@@ -729,6 +731,7 @@
         + (evidenceConflict ? '部分数据来源存在冲突，请核对原文。' : '')
         + (themePlanningFailed ? '详细分析未完成，已保留快速结论。' : '')
         + (visualizationFailed ? '财务结构图未完成，其他分析仍可查看。' : '')
+        + (ocrThemeFailed ? '补充证据更新未完成，已保留原分析。' : '')
         + escapeMarkup(pageText) + '</p>';
     }
     return partialNotice + '<div class="analysis-result-tabs" role="tablist">'
