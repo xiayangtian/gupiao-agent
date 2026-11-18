@@ -1,8 +1,15 @@
 """渐进式财报分析配置的行为测试。"""
 
 from decimal import Decimal
+import pytest
 
 from financial_report_fetcher.analysis_config import AnalysisConfig
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
+def test_nonfinite_numeric_tolerance_is_rejected(value):
+    with pytest.raises(ValueError, match="numeric_relative_tolerance"):
+        AnalysisConfig(numeric_relative_tolerance=Decimal(value))
 
 
 def test_analysis_config_loads_overrides_and_keeps_spec_defaults(tmp_path):

@@ -59,8 +59,8 @@ class AnalysisConfig:
         ):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name} 必须大于 0")
-        if self.numeric_relative_tolerance < 0:
-            raise ValueError("numeric_relative_tolerance 不能为负数")
+        if not self.numeric_relative_tolerance.is_finite() or self.numeric_relative_tolerance < 0:
+            raise ValueError("numeric_relative_tolerance 必须是非负有限数")
         if not self.structured_providers or any(not item.strip() for item in self.structured_providers):
             raise ValueError("structured_providers 必须包含至少一个非空提供方")
         if not self.evidence_cache_dir.strip():

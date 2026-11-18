@@ -75,6 +75,14 @@ def test_nonfinite_evidence_is_conflicted_without_blocking_other_facts(invalid):
     assert next(record for record in result.records if record.fact_name == "net_profit").verification_state is VerificationState.SINGLE_SOURCE
 
 
+@pytest.mark.parametrize("invalid", ["NaN", "Infinity", "-Infinity"])
+def test_nonfinite_tolerances_are_rejected(invalid):
+    with pytest.raises(ValueError):
+        EvidenceResolver(relative_tolerance=Decimal(invalid))
+    with pytest.raises(ValueError):
+        values_match(Decimal("1"), Decimal("2"), Decimal("0.1"), Decimal(invalid))
+
+
 def test_duplicate_records_from_one_provider_do_not_self_verify():
     """同一提供方的重复数据不能伪装成交叉验证。"""
     first = _record("100", provider="akshare")

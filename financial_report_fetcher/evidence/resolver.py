@@ -18,8 +18,9 @@ def values_match(
     absolute_tolerance: Decimal = Decimal("1"),
 ) -> bool:
     """使用相对容差与 1 元绝对下限比较数值。"""
-    if relative_tolerance < 0 or absolute_tolerance < 0:
-        raise ValueError("容差不能为负数")
+    if (not relative_tolerance.is_finite() or not absolute_tolerance.is_finite()
+            or relative_tolerance < 0 or absolute_tolerance < 0):
+        raise ValueError("容差必须是非负有限数")
     return abs(a - b) <= max(
         max(abs(a), abs(b)) * relative_tolerance,
         absolute_tolerance,
@@ -139,8 +140,8 @@ class EvidenceResolver:
     """在不自动裁决冲突的前提下更新证据验证状态。"""
 
     def __init__(self, relative_tolerance: Decimal = Decimal("0.001")):
-        if relative_tolerance < 0:
-            raise ValueError("relative_tolerance 不能为负数")
+        if not relative_tolerance.is_finite() or relative_tolerance < 0:
+            raise ValueError("relative_tolerance 必须是非负有限数")
         self.relative_tolerance = relative_tolerance
 
     def resolve(self, records: Sequence[EvidenceRecord]) -> ResolutionResult:
