@@ -127,7 +127,7 @@ python3 -m financial_report_fetcher analyze --all --dir reports --output reports
 
 - 结构化数据默认可使用无需 Token 的 AKShare。设置环境变量 `TUSHARE_TOKEN` 后会同时启用
   Tushare；Token 不写入 `config.yaml`。任一提供方失败不会中止分析，但结果会提示数据来源不可用；没有取得结构化数据时也会说明。
-- PDF 原生文本始终是基础来源。结构化数据不可用时自动只用 PDF；PDF 某页文本过少、疑似表格
+- PDF 原生文本始终是基础来源。结构化数据不可用时自动只用 PDF；PDF 无法读取但有结构化数据时仍可查看部分分析，页面会提示来源缺失。PDF 某页文本过少、疑似表格
   或图表时才进入 OCR 队列，OCR 不阻塞快速结论。
 - 本地 OCR 为可选依赖。macOS/Linux 推荐在项目目录创建独立环境：
   `python3 -m venv .venv-ocr`，然后执行 `.venv-ocr/bin/pip install -r requirements-ocr-runtime.txt`。
