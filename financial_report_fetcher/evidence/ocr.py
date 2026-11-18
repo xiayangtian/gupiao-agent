@@ -6,6 +6,7 @@ import hashlib
 import importlib
 import json
 import gc
+import math
 import os
 import re
 import select
@@ -206,7 +207,10 @@ class OcrBlock:
         if self.bbox is not None:
             if len(self.bbox) != 4:
                 raise ValueError("OcrBlock.bbox 必须包含四个坐标")
-            object.__setattr__(self, "bbox", tuple(float(value) for value in self.bbox))
+            coords = tuple(float(value) for value in self.bbox)
+            if not all(math.isfinite(value) for value in coords) or coords[0] > coords[2] or coords[1] > coords[3]:
+                raise ValueError("OcrBlock.bbox 坐标无效")
+            object.__setattr__(self, "bbox", coords)
 
 
 class OcrBackend(Protocol):
@@ -235,7 +239,8 @@ def _plain_list(value: Any) -> list[Any]:
 def _bbox(value: Any) -> tuple[float, float, float, float] | None:
     points = _plain_list(value)
     if len(points) == 4 and all(isinstance(item, (int, float)) for item in points):
-        return tuple(float(item) for item in points)
+        coords = tuple(float(item) for item in points)
+        return coords if all(math.isfinite(item) for item in coords) and coords[0] <= coords[2] and coords[1] <= coords[3] else None
     flattened: list[tuple[float, float]] = []
     for point in points:
         pair = _plain_list(point)
@@ -245,6 +250,8 @@ def _bbox(value: Any) -> tuple[float, float, float, float] | None:
             except (TypeError, ValueError):
                 continue
     if not flattened:
+        return None
+    if not all(math.isfinite(coordinate) for point in flattened for coordinate in point):
         return None
     xs = [point[0] for point in flattened]
     ys = [point[1] for point in flattened]
@@ -284,7 +291,8 @@ def normalize_paddle_result(payload: Mapping[str, Any], page_number: int) -> lis
                 continue
             confidence = _average_score(
                 [scores[cell_index]] if cell_index < len(scores) else [],
-                default=page_confidence,
+                # 整页置信度不能证明单元格的识别质量，未知分数只能保留文本。
+                default=0.0,
             )
             blocks.append(OcrBlock(
                 page_number=page_number,

@@ -99,6 +99,26 @@ def test_low_confidence_numeric_cell_is_retained_as_text_not_fact():
     assert records[0].verification_state is VerificationState.UNKNOWN_SCOPE
 
 
+def test_missing_or_invalid_cell_confidence_is_not_inferred_from_page():
+    payload = {"overall_ocr_res": {"rec_scores": [0.99]}, "table_res_list": [
+        {"table_ocr_pred": {"rec_texts": ["100", "200", "300"], "rec_scores": [None, 1.2]}}
+    ]}
+    blocks = normalize_paddle_result(payload, 1)
+    assert len(blocks) == 3
+    assert all(block.confidence < 0.8 for block in blocks)
+    records = PaddleStructureEngine(backend=FakeBackend({1: blocks})).enrich("report.pdf", "r1", [1])
+    assert [record.text for record in records] == ["100", "200", "300"]
+    assert all(record.value is None for record in records)
+
+
+@pytest.mark.parametrize("bbox", [[0, 0, float("nan"), 5], [0, 0, float("inf"), 5], [5, 0, 1, 5]])
+def test_invalid_ocr_coordinates_are_not_persisted(bbox):
+    payload = {"parsing_res_list": [{"block_label": "text", "block_content": "正文", "block_bbox": bbox}]}
+    assert normalize_paddle_result(payload, 1)[0].bbox is None
+    with pytest.raises(ValueError):
+        OcrBlock(1, "text", "正文", 0.9, bbox, "block")
+
+
 def test_official_paddle_result_shape_yields_table_cells_chart_and_text():
     """官方 result.json 的表格、图表和正文结构都应被保留。"""
     payload = {
