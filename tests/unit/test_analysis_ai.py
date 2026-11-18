@@ -79,6 +79,10 @@ def _record(
     )
 
 
+def _comparable_record(*args, **kwargs):
+    return replace(_record(*args, **kwargs), period_basis="cumulative", period_start="2025-01-01")
+
+
 def test_evidence_payload_keeps_structured_and_samples_oversized_text_records():
     """证据载荷：结构化全保留；文本记录超限时抽样子集并截断，避免输出被截断。"""
     structured = [_record(f"s{i}") for i in range(8)]
@@ -227,8 +231,8 @@ def test_quick_analyzer_drops_unknown_and_conflicting_evidence_claims():
 
 
 def test_quick_analyzer_receives_computed_ratio_with_input_lineage():
-    revenue = _record("revenue")
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    revenue = _comparable_record("revenue")
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
     ai = FakeAi({"conclusions": []})
     AiQuickAnalyzer(ai).analyze([revenue, profit], interests=())
     calculations = json.loads(ai.last_prompt)["calculations"]
@@ -237,8 +241,8 @@ def test_quick_analyzer_receives_computed_ratio_with_input_lineage():
 
 
 def test_quick_calculated_ratio_requires_both_input_evidence_ids():
-    revenue = _record("revenue")
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    revenue = _comparable_record("revenue")
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
     ai = FakeAi({"conclusions": [
         {"conclusion_id": "incomplete", "claim": "净利率为 20.0%", "key_data": "", "significance": "利润水平", "evidence_ids": [profit.stable_id]},
         {"conclusion_id": "supported", "claim": "净利率为 20%", "key_data": "", "significance": "利润水平", "evidence_ids": [profit.stable_id, revenue.stable_id]},
@@ -248,8 +252,8 @@ def test_quick_calculated_ratio_requires_both_input_evidence_ids():
 
 
 def test_topic_calculated_ratio_requires_both_input_evidence_ids():
-    revenue = _record("revenue")
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    revenue = _comparable_record("revenue")
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
     candidate = InsightCandidate("margin", "盈利质量", "摘要", (), (revenue.stable_id, profit.stable_id), 18, 12)
     ai = FakeAi({"findings": [
         {"claim": "净利率为 20%", "significance": "盈利水平", "evidence_ids": [profit.stable_id]},
@@ -261,9 +265,9 @@ def test_topic_calculated_ratio_requires_both_input_evidence_ids():
 
 
 def test_parent_margin_does_not_require_total_profit_evidence():
-    revenue = _record("revenue")
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
-    parent = replace(_record("parent"), fact_name="parent_net_profit", value=Decimal("20"))
+    revenue = _comparable_record("revenue")
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    parent = replace(_comparable_record("parent"), fact_name="parent_net_profit", value=Decimal("20"))
     ai = FakeAi({"conclusions": [{"conclusion_id": "parent", "claim": "归母净利率为20%",
                                    "significance": "盈利水平", "evidence_ids": [revenue.stable_id, parent.stable_id]}]})
     result = AiQuickAnalyzer(ai).analyze([revenue, profit, parent], ())
@@ -273,10 +277,10 @@ def test_parent_margin_does_not_require_total_profit_evidence():
 def test_equal_ratios_from_two_providers_need_only_one_complete_lineage():
     from financial_report_fetcher.evidence.models import SourceLocator
 
-    revenue = _record("revenue")
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
-    revenue2 = replace(_record("revenue2"), source_locator=SourceLocator(provider="other", record_id="r"))
-    profit2 = replace(_record("profit2"), fact_name="net_profit", value=Decimal("20"),
+    revenue = _comparable_record("revenue")
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    revenue2 = replace(_comparable_record("revenue2"), source_locator=SourceLocator(provider="other", record_id="r"))
+    profit2 = replace(_comparable_record("profit2"), fact_name="net_profit", value=Decimal("20"),
                       source_locator=SourceLocator(provider="other", record_id="p"))
     ai = FakeAi({"conclusions": [{"conclusion_id": "valid", "claim": "净利率为20%", "significance": "盈利水平",
                                    "evidence_ids": [revenue.stable_id, profit.stable_id]}]})
@@ -285,8 +289,8 @@ def test_equal_ratios_from_two_providers_need_only_one_complete_lineage():
 
 
 def test_wrong_explicit_profit_margin_is_removed_but_change_is_not_misread():
-    revenue = _record("revenue")
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    revenue = _comparable_record("revenue")
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
     ids = [revenue.stable_id, profit.stable_id]
     ai = FakeAi({"conclusions": [
         {"conclusion_id": "wrong", "claim": "净利率为21%", "significance": "盈利水平", "evidence_ids": ids},
@@ -320,8 +324,8 @@ def test_ratio_from_prior_year_pdf_is_not_used_as_current_period_disclosure():
 
 
 def test_direct_ratio_disclosure_can_be_cited_without_calculation_inputs():
-    revenue = _record("revenue")
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    revenue = _comparable_record("revenue")
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
     pdf = replace(_record("pdf", source_type=SourceType.PDF_TEXT, page=10),
                   value=None, text="2025年净利率为20%。")
     ai = FakeAi({"conclusions": [{"conclusion_id": "direct", "claim": "净利率为20%", "evidence_ids": [pdf.stable_id]}]})
@@ -331,8 +335,8 @@ def test_direct_ratio_disclosure_can_be_cited_without_calculation_inputs():
 
 
 def test_profit_margin_accepts_consistent_display_rounding_and_complete_lineage():
-    revenue = replace(_record("revenue"), value=Decimal("300"))
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("100"))
+    revenue = replace(_comparable_record("revenue"), value=Decimal("300"))
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("100"))
     ai = FakeAi({"conclusions": [
         {"conclusion_id": "valid", "claim": "净利率约33.3%", "significance": "盈利水平",
          "evidence_ids": [revenue.stable_id, profit.stable_id]},
@@ -344,9 +348,9 @@ def test_profit_margin_accepts_consistent_display_rounding_and_complete_lineage(
 
 
 def test_margin_beside_parent_profit_requires_explicit_scope():
-    revenue = _record("revenue")
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
-    parent = replace(_record("parent"), fact_name="parent_net_profit", value=Decimal("15"))
+    revenue = _comparable_record("revenue")
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    parent = replace(_comparable_record("parent"), fact_name="parent_net_profit", value=Decimal("15"))
     ids = [revenue.stable_id, profit.stable_id, parent.stable_id]
     ai = FakeAi({"conclusions": [
         {"conclusion_id": "ambiguous", "claim": "归母净利润15元，净利率20%", "significance": "盈利", "evidence_ids": ids},

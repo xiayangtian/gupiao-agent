@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from decimal import Decimal
+import pytest
 
 from financial_report_fetcher.evidence.models import (
     EntityScope,
@@ -40,14 +41,38 @@ def _record(
 def test_matching_independent_sources_become_verified():
     """容差内的独立来源才能把同主体事实升级为 verified。"""
     result = EvidenceResolver(relative_tolerance=Decimal("0.001")).resolve([
-        _record("1000000", provider="akshare"),
-        _record("1000500", provider="tushare"),
+        replace(_record("1000000", provider="akshare"), period_basis="cumulative", period_start="2025-01-01"),
+        replace(_record("1000500", provider="other"), period_basis="cumulative", period_start="2025-01-01"),
     ])
 
     assert {record.verification_state for record in result.records} == {
         VerificationState.VERIFIED
     }
     assert result.conflicts == ()
+
+
+def test_unknown_periods_are_not_cross_verified_or_compared():
+    result = EvidenceResolver().resolve([_record("100", provider="akshare"), _record("120", provider="other")])
+    assert not result.conflicts
+    assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
+
+
+def test_reported_period_without_start_is_not_cross_verified():
+    first = replace(_record("100", provider="akshare"), period_basis="reported_period")
+    second = replace(_record("100", provider="other"), period_basis="reported_period")
+    result = EvidenceResolver().resolve([first, second])
+    assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
+
+
+@pytest.mark.parametrize("invalid", ["NaN", "Infinity", "-Infinity"])
+def test_nonfinite_evidence_is_conflicted_without_blocking_other_facts(invalid):
+    bad = _record(invalid, provider="akshare")
+    good = _record("100", provider="tushare")
+    other = _record("50", provider="akshare", fact_name="net_profit")
+    result = EvidenceResolver().resolve([bad, good, other])
+    assert len(result.conflicts) == 1
+    assert all(record.verification_state is VerificationState.CONFLICT for record in result.records if record.fact_name == "revenue")
+    assert next(record for record in result.records if record.fact_name == "net_profit").verification_state is VerificationState.SINGLE_SOURCE
 
 
 def test_duplicate_records_from_one_provider_do_not_self_verify():
@@ -84,8 +109,8 @@ def test_parent_and_consolidated_are_never_merged():
 
 def test_material_difference_between_sources_is_conflict_without_auto_selection():
     """超出容差的来源差异必须保留双方并全部标记冲突。"""
-    first = _record("100", provider="akshare")
-    second = _record("120", provider="tushare")
+    first = replace(_record("100", provider="akshare"), period_basis="cumulative", period_start="2025-01-01")
+    second = replace(_record("120", provider="other"), period_basis="cumulative", period_start="2025-01-01")
 
     result = EvidenceResolver().resolve([first, second])
 
@@ -119,16 +144,16 @@ def test_absolute_floor_handles_small_values():
 
 def test_absolute_floor_respects_financial_units():
     """1 亿元与 2 亿元不应因 1 元容差而被误判一致。"""
-    first = replace(_record("1", provider="akshare"), unit="亿元")
-    second = replace(_record("2", provider="tushare"), unit="亿元")
+    first = replace(_record("1", provider="akshare"), unit="亿元", period_basis="cumulative", period_start="2025-01-01")
+    second = replace(_record("2", provider="other"), unit="亿元", period_basis="cumulative", period_start="2025-01-01")
     result = EvidenceResolver().resolve([first, second])
     assert len(result.conflicts) == 1
     assert all(item.verification_state is VerificationState.CONFLICT for item in result.records)
 
 
 def test_unknown_units_do_not_get_a_one_unit_absolute_tolerance():
-    first = replace(_record("0.1", provider="akshare"), unit="%")
-    second = replace(_record("0.2", provider="tushare"), unit="%")
+    first = replace(_record("0.1", provider="akshare"), unit="%", period_basis="cumulative", period_start="2025-01-01")
+    second = replace(_record("0.2", provider="other"), unit="%", period_basis="cumulative", period_start="2025-01-01")
     assert len(EvidenceResolver().resolve([first, second]).conflicts) == 1
 
 

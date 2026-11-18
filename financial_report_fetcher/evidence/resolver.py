@@ -159,6 +159,12 @@ class EvidenceResolver:
         resolved_groups: dict[EvidenceKey, tuple[EvidenceRecord, ...]] = {}
         conflicts: list[EvidenceConflict] = []
         for key, group in grouped.items():
+            if any(record.value is not None and not record.value.is_finite() for record in group):
+                updated = tuple(replace(record, verification_state=VerificationState.CONFLICT) for record in group)
+                resolved_groups[key] = updated
+                conflicts.append(EvidenceConflict(key=key, evidence_ids=tuple(record.stable_id for record in group),
+                                                  reason="证据包含无效数值，不能参与核验"))
+                continue
             if key[7] == "invalid":
                 updated = tuple(replace(record, verification_state=VerificationState.CONFLICT) for record in group)
                 resolved_groups[key] = updated
@@ -176,6 +182,7 @@ class EvidenceResolver:
 
             sources = {_source_identity(record) for record in group}
             numeric = [record for record in group if record.value is not None]
+            comparable_period = key[7] == "instant" or (key[7] != "unknown" and key[8] is not None)
             cross_source_pairs = [
                 (left, right)
                 for index, left in enumerate(numeric)
@@ -186,6 +193,11 @@ class EvidenceResolver:
                 (left, right)
                 for index, left in enumerate(numeric)
                 for right in numeric[index + 1:]
+                if comparable_period or (
+                    _source_identity(left) == _source_identity(right)
+                    and left.source_locator.record_id
+                    and left.source_locator.record_id == right.source_locator.record_id
+                )
                 if not values_match(left.value, right.value, self.relative_tolerance,
                                     _absolute_tolerance_for_unit(key[3]))
             ]
@@ -200,7 +212,7 @@ class EvidenceResolver:
                     evidence_ids=tuple(record.stable_id for record in group),
                     reason="同口径证据数值超出允许容差，未自动选择任一值",
                 ))
-            elif len(sources) >= 2 and cross_source_pairs and len(numeric) == len(group):
+            elif comparable_period and len(sources) >= 2 and cross_source_pairs and len(numeric) == len(group):
                 updated = tuple(
                     replace(record, verification_state=VerificationState.VERIFIED)
                     for record in group
@@ -212,6 +224,8 @@ class EvidenceResolver:
                 )
                 if len(group) > 1 and len(sources) == 1:
                     warnings.append(f"缺少独立来源，不能交叉验证: {key[0]} {key[1]}")
+                elif len(sources) > 1 and not comparable_period:
+                    warnings.append(f"期间起点未知，不能交叉验证: {key[0]} {key[1]}")
             resolved_groups[key] = updated
 
         return ResolutionResult(

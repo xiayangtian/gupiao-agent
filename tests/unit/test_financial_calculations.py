@@ -6,10 +6,14 @@ from financial_report_fetcher.evidence.models import SourceLocator
 from tests.unit.test_analysis_pipeline import _record
 
 
+def _comparable_record(*args, **kwargs):
+    return replace(_record(*args, **kwargs), period_basis="cumulative", period_start="2025-01-01")
+
+
 def test_ratios_use_comparable_facts_and_keep_exact_evidence_ids():
-    revenue = _record("revenue")
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
-    cash = replace(_record("cash"), fact_name="operating_cash_flow", value=Decimal("30"))
+    revenue = _comparable_record("revenue")
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    cash = replace(_comparable_record("cash"), fact_name="operating_cash_flow", value=Decimal("30"))
     results = {item["metric"]: item for item in derive_financial_ratios([revenue, profit, cash])}
     assert results["net_profit_margin"]["value"] == "20"
     assert set(results["net_profit_margin"]["evidence_ids"]) == {revenue.stable_id, profit.stable_id}
@@ -90,6 +94,17 @@ def test_unknown_duration_allows_same_income_row_but_not_cross_statement_ratio()
     assert [item["metric"] for item in results] == ["net_profit_margin"]
 
 
+def test_unknown_duration_from_other_providers_cannot_mix_unrelated_records():
+    revenue = replace(_record("revenue"), source_locator=SourceLocator(provider="other", section="income", record_id="row-a"),
+                      period_basis="unknown", content_hash="row-a")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"),
+                     source_locator=SourceLocator(provider="other", section="income", record_id="row-b"),
+                     period_basis="unknown", content_hash="row-b")
+    assert derive_financial_ratios([revenue, profit]) == []
+    # 相同摘要也不能证明不同来源记录属于同一报表行。
+    assert derive_financial_ratios([revenue, replace(profit, content_hash="row-a")]) == []
+
+
 def test_known_equal_period_starts_allow_cross_statement_ratio():
     income = SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2")
     cashflow = SourceLocator(provider="tushare", section="cashflow", record_id="cashflow:600900.SH:20251231:2")
@@ -101,9 +116,9 @@ def test_known_equal_period_starts_allow_cross_statement_ratio():
 
 
 def test_parent_profit_margin_is_separate_from_total_profit_margin():
-    revenue = _record("revenue")
-    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"))
-    parent = replace(_record("parent"), fact_name="parent_net_profit", value=Decimal("15"))
+    revenue = _comparable_record("revenue")
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
+    parent = replace(_comparable_record("parent"), fact_name="parent_net_profit", value=Decimal("15"))
     results = {row["metric"]: row for row in derive_financial_ratios([revenue, profit, parent])}
     assert results["net_profit_margin"]["value"] == "20"
     assert results["parent_net_profit_margin"]["value"] == "15"

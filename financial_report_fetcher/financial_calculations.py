@@ -50,9 +50,11 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
             if not numerator or not denominator or denominator.value <= 0:
                 continue
             # 起点未知时，仅同一来源同一原始报表行能证明两个指标使用同一期间。
-            if (key[6] in {"tushare", "akshare"} and key[9] is None
+            if (key[9] is None
                     and (not numerator.source_locator.section
                          or numerator.source_locator.section != denominator.source_locator.section
+                         or not numerator.source_locator.record_id
+                         or numerator.source_locator.record_id != denominator.source_locator.record_id
                          or numerator.content_hash != denominator.content_hash)):
                 continue
             try:

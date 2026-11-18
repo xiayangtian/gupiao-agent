@@ -844,12 +844,17 @@ def test_disqualified_generated_section_is_not_shown_as_observation(tmp_path):
 
 
 def test_ocr_conflict_removes_unsupported_quick_claim_and_marks_partial(tmp_path):
+    class ComparableGateway:
+        def fetch(self, company_code, period, report_id):
+            return StructuredFetchResult([replace(_record(), period_basis="cumulative", period_start="2025-01-01")], ["fake"], {})
     class ConflictOcr:
         def enrich(self, pdf_path, report_id, pages):
             return [replace(_record("ocr-1", source_type=SourceType.OCR_TEXT, page=pages[0]),
-                            value=Decimal("120"), source_locator=SourceLocator(provider="ocr", page=pages[0]))]
+                            value=Decimal("120"), period_basis="cumulative", period_start="2025-01-01",
+                            source_locator=SourceLocator(provider="ocr", page=pages[0]))]
 
     pipeline, _ = _pipeline(tmp_path)
+    pipeline.structured_gateway = ComparableGateway()
     pipeline.ocr_engine = ConflictOcr()
     events = []
     result = pipeline.run(_request(), lambda kind, data: events.append((kind, data)), Event())
