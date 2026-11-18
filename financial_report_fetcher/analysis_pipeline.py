@@ -591,6 +591,8 @@ class ProgressiveAnalysisPipeline:
                 period_start=record.period_start if period_basis_for_record(record) != "invalid" else None,
                 period_basis=period_basis_for_record(record) if period_basis_for_record(record) not in {"unknown", "invalid"} else None,
                 origin_evidence_ids=record.origin_evidence_ids,
+                currency=record.currency,
+                adjustment_state=record.adjustment_state,
             )
             for record in records
         }

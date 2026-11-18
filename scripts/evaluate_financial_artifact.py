@@ -1,8 +1,10 @@
 """以独立人工标注核对已完成的单份财报分析证据。"""
 
 import argparse
+import calendar
 import hashlib
 import json
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -36,8 +38,41 @@ def evaluate_document(gold: dict, document: dict) -> dict:
         number = _number(fact.get("value"))
         if number is None:
             raise ValueError("财务标注数值无效")
-        key = (fact["metric"], fact["period"], fact["scope"], fact["unit"])
-        if key in seen:
+        basis = fact.get("period_basis")
+        start = fact.get("period_start")
+        for name in ("currency", "adjustment_state"):
+            if name in fact and (not isinstance(fact[name], str) or not fact[name].strip()):
+                raise ValueError(f"财务标注 {name} 无效")
+        if basis is not None and basis not in {"single_quarter", "cumulative", "reported_period", "instant"}:
+            raise ValueError("财务标注期间口径无效")
+        if basis is not None:
+            try:
+                if date.fromisoformat(fact["period"]).isoformat() != fact["period"]:
+                    raise ValueError
+            except (TypeError, ValueError) as exc:
+                raise ValueError("财务标注截止日期无效") from exc
+        if start is not None:
+            try:
+                parsed_start = date.fromisoformat(start)
+                parsed_end = date.fromisoformat(fact["period"])
+                if (parsed_start.isoformat() != start or parsed_end.isoformat() != fact["period"]
+                        or parsed_start > parsed_end or basis not in {"single_quarter", "cumulative", "reported_period"}):
+                    raise ValueError
+                if basis == "single_quarter" and (
+                    parsed_end.month not in {3, 6, 9, 12}
+                    or parsed_end.day != calendar.monthrange(parsed_end.year, parsed_end.month)[1]
+                    or parsed_start != date(parsed_end.year, parsed_end.month - 2, 1)
+                ):
+                    raise ValueError
+            except (TypeError, ValueError) as exc:
+                raise ValueError("财务标注期间起点无效") from exc
+        if basis in {"single_quarter", "cumulative"} and start is None:
+            raise ValueError("财务标注缺少期间起点")
+        key = (fact["metric"], fact["period"], fact["scope"], fact["unit"], basis, start,
+               fact.get("currency"), fact.get("adjustment_state"))
+        if any(previous[:4] == key[:4] and all(a is None or b is None or a == b
+                                                for a, b in zip(previous[4:], key[4:]))
+               for previous in seen):
             raise ValueError("财务标注重复或存在冲突")
         seen.add(key)
         page = fact.get("page")
@@ -48,6 +83,10 @@ def evaluate_document(gold: dict, document: dict) -> dict:
                       and row.get("period") == fact["period"]
                       and row.get("entity_scope") == fact["scope"]
                       and row.get("unit") == fact["unit"]
+                      and (basis is None or row.get("period_basis") == basis)
+                      and (start is None or row.get("period_start") == start)
+                      and ("currency" not in fact or row.get("currency") == fact["currency"])
+                      and ("adjustment_state" not in fact or row.get("adjustment_state") == fact["adjustment_state"])
                       and _number(row.get("value")) is not None]
         values = {_number(row["value"]) for row in comparable}
         conflicted = any(row.get("verification_state") == "conflict" for row in comparable)

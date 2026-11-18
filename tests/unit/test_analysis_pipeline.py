@@ -1126,6 +1126,15 @@ def test_evidence_catalog_preserves_reconstructed_row_origins():
     assert EvidenceReference.from_dict(catalog[row.stable_id].to_dict()).origin_evidence_ids == ("a" * 64, "b" * 64)
 
 
+def test_evidence_catalog_preserves_currency_and_adjustment():
+    from financial_report_fetcher.analysis_result import EvidenceReference
+    row = replace(_record("row"), adjustment_state="reported")
+    reference = ProgressiveAnalysisPipeline._catalog([row])[row.stable_id]
+    assert reference.to_dict()["currency"] == "CNY"
+    assert reference.to_dict()["adjustment_state"] == "reported"
+    assert EvidenceReference.from_dict(reference.to_dict()).to_dict() == reference.to_dict()
+
+
 @pytest.mark.parametrize("raw_name, mode", [("total_revenue", "match"), ("营业收入", "ambiguous"), (None, "ambiguous"), ("total_revenue", "conflict")])
 def test_ocr_financial_row_reconstruction_drives_verified_topic_update(tmp_path, raw_name, mode):
     from tests.unit.test_ocr_financial_rows import _records
