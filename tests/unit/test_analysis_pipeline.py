@@ -1018,6 +1018,29 @@ def test_visualization_failure_does_not_interrupt_analysis(tmp_path):
     assert result.sections
 
 
+def test_visualization_evidence_is_extracted_only_after_quick_result(tmp_path):
+    pipeline, _ = _pipeline(tmp_path, structure_visualizer=FakeStructureVisualizer())
+    events = []
+    extract = pipeline.visualization_cell_records
+    def recording_extract(document, period):
+        assert any(kind == "quick.ready" for kind, _ in events)
+        return extract(document, period)
+    pipeline.visualization_cell_records = recording_extract
+    result = pipeline.run(_request(), lambda *args: events.append(args), Event())
+    assert result.quick is not None and any(kind == "visualizations.ready" for kind, _ in events)
+
+
+def test_visualization_evidence_failure_preserves_quick_and_detailed_results(tmp_path):
+    pipeline, _ = _pipeline(tmp_path, structure_visualizer=FakeStructureVisualizer())
+    def broken_extract(document, period):
+        raise RuntimeError("private visualization error")
+    pipeline.visualization_cell_records = broken_extract
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert result.stage == "partial" and result.quick is not None and result.sections
+    assert any(error.code == "visualization_failed" for error in result.errors)
+    assert "private visualization error" not in json.dumps(result.to_dict(), ensure_ascii=False)
+
+
 def test_visualization_topic_mapping_uses_dynamic_first_matching_detail(tmp_path):
     pipeline, _ = _pipeline(tmp_path)
     candidates = [

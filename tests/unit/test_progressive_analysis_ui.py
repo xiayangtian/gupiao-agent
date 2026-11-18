@@ -186,6 +186,16 @@ def test_theme_planning_failure_is_visible_while_ocr_continues():
     assert "分析进行中" in result["html"]
 
 
+def test_visualization_failure_is_explained_without_losing_text():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'partial',sections:[],
+        errors:[{{stage:'deep_processing',code:'visualization_failed'}}]}});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert "财务结构图未完成" in result["html"]
+
+
 def test_structured_source_uses_persisted_period_metadata_for_other_providers():
     result = _run_node(
         f"""

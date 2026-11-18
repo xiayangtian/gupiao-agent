@@ -784,7 +784,6 @@ class ProgressiveAnalysisPipeline:
             resolved = self.resolver.resolve([
                 *structured.records, *self.pdf_records(extracted, request.period)
             ])
-            cell_records = self.visualization_cell_records(extracted, request.period)
             quick = self.quick_analyzer.analyze(resolved.records, request.interests)
             initial_conflict_ids = {
                 record.stable_id for record in resolved.records
@@ -885,14 +884,23 @@ class ProgressiveAnalysisPipeline:
             candidates = ()
             ranked, scores = self._rank((), resolved.records, request.interests)
         visualization_future = None
+        cell_records = []
         topic_ids = self.visualization_topic_ids(ranked.details)
         if self.structure_visualizer is not None and topic_ids:
-            visualization_future = self.deep_executor.submit(
-                self.structure_visualizer.analyze,
-                cell_records,
-                request.period,
-                topic_ids,
-            )
+            try:
+                cell_records = self.visualization_cell_records(extracted, request.period)
+                visualization_future = self.deep_executor.submit(
+                    self.structure_visualizer.analyze,
+                    cell_records,
+                    request.period,
+                    topic_ids,
+                )
+            except Exception:
+                document.errors.append(AnalysisError(
+                    "deep_processing", None, "visualization_failed", "结构图分析未完成。", True
+                ))
+                self._save(document, request)
+                emit("job.stage_changed", {"stage": "deep_processing", "errors": [error.to_dict() for error in document.errors]})
         document.observations = list(ranked.observations)
         for candidate in ranked.filtered:
             score = scores[candidate.candidate_id]
@@ -951,9 +959,9 @@ class ProgressiveAnalysisPipeline:
         if visualization_future is not None:
             try:
                 visualizations = visualization_future.result()
-            except Exception as exc:
+            except Exception:
                 document.errors.append(AnalysisError(
-                    "deep_processing", None, "visualization_failed", str(exc), True
+                    "deep_processing", None, "visualization_failed", "结构图分析未完成。", True
                 ))
             else:
                 if any(card.status in {"complete", "partial"} for card in visualizations.cards):

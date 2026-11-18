@@ -707,6 +707,7 @@
       var structuredEmpty = errors.some(function (error) { return error && error.code === 'STRUCTURED_NO_DATA'; });
       var evidenceConflict = errors.some(function (error) { return error && (error.code === 'EVIDENCE_CONFLICT' || error.code === 'evidence_conflict'); });
       var themePlanningFailed = errors.some(function (error) { return error && error.code === 'theme_planning_failed'; });
+      var visualizationFailed = errors.some(function (error) { return error && error.code === 'visualization_failed'; });
       var ocrPages = Array.from(new Set(errors
         .filter(function (error) {
           return error && error.stage === 'ocr'
@@ -727,6 +728,7 @@
         + (structuredEmpty ? '未取得结构化财务数据。' : '')
         + (evidenceConflict ? '部分数据来源存在冲突，请核对原文。' : '')
         + (themePlanningFailed ? '详细分析未完成，已保留快速结论。' : '')
+        + (visualizationFailed ? '财务结构图未完成，其他分析仍可查看。' : '')
         + escapeMarkup(pageText) + '</p>';
     }
     return partialNotice + '<div class="analysis-result-tabs" role="tablist">'
