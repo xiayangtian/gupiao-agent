@@ -102,13 +102,14 @@
 | --- | --- |
 | 核心代码 | `financial_report_fetcher/analyzer.py`、`analysis_ai.py`、`analysis_interests.py`、`analysis_pipeline.py`、`analysis_result.py`、`facts.py`、`financial_calculations.py`、`financial_report_fetcher/evidence/models.py`、`financial_report_fetcher/evidence/resolver.py`、`financial_report_fetcher/evidence/ocr.py`、`financial_report_fetcher/evidence/ocr_worker.py`、`financial_report_fetcher/evidence/ocr_financial_rows.py`、`financial_report_fetcher/evidence/structured.py` |
 | 前端 | `webapp/static/analysis_workflow.js`、`webapp/static/analysis_visualizations.js`、`webapp/static/app.js` |
-| 数据契约 | `Evidence`、`FinancialFact`、`ValidationSummary`；当前分析文档为 `schema_version=3`（含可视化时为 `4`），携带 `evidence_catalog` / `evidence_summary` 与 `facts` / `validation`；`schema_version=2` 仅为旧版 `AnalysisReport` 兼容路径，读取时归入 `LegacyAnalysisDocument` |
+| 数据契约 | `Evidence`、`FinancialFact`、`ValidationSummary`；当前分析文档为 `schema_version=3`（含可视化时为 `4`），携带 `evidence_catalog` / `evidence_summary` 与 `facts` / `validation`，证据可选保存期间、币种、调整口径和原始片段血缘；`schema_version=2` 仅为旧版 `AnalysisReport` 兼容路径，读取时归入 `LegacyAnalysisDocument` |
 | 关键不变量 | 数值事实须经过有限值、期间、单位和范围校验；证据冲突不得伪造单一确定结论；OCR 失败时保留已完成内容并标记降级 |
 | 验证 | `tests/unit/test_s8_repairs.py`、`tests/unit/test_analysis_pipeline.py`、`test_analysis_result.py`、`test_facts.py`、`test_evidence_models.py`、`test_evidence_resolver.py`、`test_ocr_enrichment.py`、`test_ocr_financial_rows.py`、`test_structured_data.py`、`tests/quality/test_financial_artifact_evaluation.py` |
 | 设计与记录 | [动态证据化财报分析](superpowers/specs/2026-09-01-动态证据化财报分析-design.md)、[财务结构可视化](superpowers/specs/2026-09-10-财务结构可视化-design.md) |
 
 **变更记录**
 
+- `a40cda8`：评测在标注提供期间起点、期间类型、币种或调整口径时严格匹配，并拒绝口径重叠的重复标注；证据目录新增可选币种与调整口径字段，旧报告仍可读取，但缺失字段不会匹配明确标注。聚焦回归 409 passed。
 - `a0fba4f`：结构化网关或 PDF 提取单独失败时保留另一来源的快速分析并提示；两者均不可用仍失败。结构化记录的报告 ID 和期间、PDF 提取报告 ID 与所选报告不符时排除。聚焦回归 399 passed。
 - `b426837`：OCR 财务行遇到冲突单位或币种注释时不升级为事实，明确的人民币币种注释纳入来源血缘；聚焦回归 392 passed。独立 OCR 对合成文字页耗时 40.5 秒且误识一个英文词；两份本地数字版季报的实际表头、单位与调整标识不满足当前严格重组条件，不代表真实扫描件验收。
 - `1e43c66`：首次图表模型初始化前暂存同页基础识别，后续超时或进程退出时保留文字并标记图表未完成；连续图表超时仍受页面上限约束，取消会停止进程。合成协议及财报、历史回归 389 passed；未验证真实图表模型识别质量。
