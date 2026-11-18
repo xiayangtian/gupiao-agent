@@ -831,6 +831,7 @@ class ProgressiveAnalysisPipeline:
         emit("quick.ready", {
             "quick": quick.to_dict(),
             "evidence_catalog": document.to_dict()["evidence_catalog"],
+            "errors": [error.to_dict() for error in document.errors],
         })
         if stop_event.is_set():
             document.performance["total_ms"] = round((perf_counter() - started_at) * 1000, 3)

@@ -131,6 +131,19 @@ def test_partial_report_explains_structured_source_failure():
     assert "私密错误" not in result["html"]
 
 
+def test_fast_result_shows_source_failure_while_details_continue():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const state = workflow.applyAnalysisEvent({{stage:'fast_processing'}}, {{id:1,type:'quick.ready',
+        payload:{{quick:{{conclusions:[]}},errors:[{{stage:'structured',code:'STRUCTURED_SOURCE_FAILED'}}]}}}});
+      const html = workflow.renderProgressiveAnalysis(state);
+      console.log(JSON.stringify({{html, errors:state.errors}}));
+    """)
+    assert result["errors"][0]["code"] == "STRUCTURED_SOURCE_FAILED"
+    assert "结构化财务数据部分不可用" in result["html"]
+    assert "分析进行中" in result["html"]
+
+
 def test_partial_report_distinguishes_empty_structured_data_from_failure():
     result = _run_node(f"""
       const workflow = require({json.dumps(str(WORKFLOW_JS))});

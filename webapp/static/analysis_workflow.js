@@ -145,6 +145,7 @@
     if (type === 'quick.ready' && payload.quick) {
       next.quick = payload.quick;
       if (payload.evidence_catalog) next.evidence_catalog = payload.evidence_catalog;
+      if (Array.isArray(payload.errors)) next.errors = payload.errors;
       if (!next.activeTab) next.activeTab = 'quick';
     } else if (type === 'quick.corrected' && payload.correction) {
       var quick = Object.assign({}, next.quick || {});
@@ -697,7 +698,8 @@
       }).join('');
     }
     var partialNotice = '';
-    if (current.stage === 'partial') {
+    if (current.stage === 'partial' || (['fast_processing', 'fast_ready', 'deep_processing'].indexOf(current.stage) >= 0
+      && Array.isArray(current.errors) && current.errors.length)) {
       var errors = Array.isArray(current.errors) ? current.errors : [];
       var ocrUnavailable = errors.some(function (error) { return error && error.code === 'OCR_UNAVAILABLE'; });
       var structuredUnavailable = errors.some(function (error) { return error && error.code === 'STRUCTURED_SOURCE_FAILED'; });
@@ -716,7 +718,8 @@
       var pageText = ocrPages.length
         ? '第 ' + ocrPages.slice(0, 8).join('、') + ' 页' + (ocrPages.length > 8 ? '等' : '') + '未完成识别或需要核对，请结合原文查看。'
         : '部分内容未能完成，请结合原文核对。';
-      partialNotice = '<p class="analysis-partial-notice" role="status">分析部分完成。'
+      partialNotice = '<p class="analysis-partial-notice" role="status">'
+        + (current.stage === 'partial' ? '分析部分完成。' : '分析进行中。')
         + (ocrUnavailable ? '本机 OCR 未安装或不可用。' : '')
         + (structuredUnavailable ? '结构化财务数据部分不可用。' : '')
         + (structuredEmpty ? '未取得结构化财务数据。' : '')

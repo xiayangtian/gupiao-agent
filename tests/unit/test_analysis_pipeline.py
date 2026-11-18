@@ -733,6 +733,8 @@ def test_structured_provider_failure_preserves_results_and_marks_partial(tmp_pat
     result = pipeline.run(_request(), lambda *args: events.append(args), Event())
     assert result.stage == "partial" and result.quick is not None
     assert any(error.code == "STRUCTURED_SOURCE_FAILED" and error.item_id == "other" for error in result.errors)
+    quick_payload = next(payload for kind, payload in events if kind == "quick.ready")
+    assert any(error["code"] == "STRUCTURED_SOURCE_FAILED" for error in quick_payload["errors"])
     assert "private provider error" not in json.dumps(result.to_dict(), ensure_ascii=False)
     assert events[-1][0] == "job.partial"
     persisted = load_analysis_document(tmp_path / "analysis-1.json")
