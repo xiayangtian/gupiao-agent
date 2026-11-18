@@ -71,6 +71,13 @@ def test_ratio_rejects_period_metadata_in_conflict_with_source_type():
     assert not derive_financial_ratios([revenue, profit])
 
 
+def test_flow_ratios_reject_instant_period_evidence():
+    revenue = replace(_record("revenue"), period_basis="instant")
+    profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"), period_basis="instant")
+    cash = replace(_record("cash"), fact_name="operating_cash_flow", value=Decimal("30"), period_basis="instant")
+    assert derive_financial_ratios([revenue, profit, cash]) == []
+
+
 def test_unknown_duration_allows_same_income_row_but_not_cross_statement_ratio():
     income = SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:1")
     cashflow = SourceLocator(provider="tushare", section="cashflow", record_id="cashflow:600900.SH:20251231:1")

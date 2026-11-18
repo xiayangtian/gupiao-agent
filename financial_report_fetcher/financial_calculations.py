@@ -15,7 +15,7 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
     for record in records:
         if (record.fact_name not in allowed or record.entity_scope is EntityScope.UNKNOWN
                 or not record.unit or not record.currency or record.value is None
-                or not record.value.is_finite() or period_basis_for_record(record) == "invalid"):
+                or not record.value.is_finite() or period_basis_for_record(record) in {"invalid", "instant"}):
             continue
         provider = record.source_locator.provider
         if not provider:

@@ -214,6 +214,25 @@ def test_later_chart_without_output_is_reported(tmp_path):
     assert any(block.label == "chart_unavailable" for block in backend.extract_page(str(pdf), 1))
 
 
+def test_partial_chart_output_preserves_results_and_reports_missing_chart(tmp_path):
+    from pypdf import PdfWriter
+    pdf = tmp_path / "sample.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(pdf)
+    class Pipeline:
+        def __init__(self, chart):
+            self.chart = chart
+        def predict(self, path):
+            return [{"layout_det_res": {"boxes": [{"label": "chart"}, {"label": "chart"}]},
+                     "parsing_res_list": ([{"block_label": "chart", "block_content": "图一结果"}]
+                                          if self.chart else [{"block_label": "text", "block_content": "正文"}])}]
+    backend = PaddleStructureBackend(pipeline_factory=Pipeline)
+    blocks = backend.extract_page(str(pdf), 1)
+    assert any(block.label == "chart" and block.text == "图一结果" for block in blocks)
+    assert any(block.label == "chart_unavailable" for block in blocks)
+
+
 def test_default_backend_is_lazy_and_explains_optional_install(monkeypatch):
     """未安装重依赖不能影响导入，只有真正调用 OCR 时才给出安装说明。"""
     import financial_report_fetcher.evidence.ocr as ocr_module

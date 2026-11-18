@@ -347,9 +347,9 @@ class PaddleStructureBackend:
         return self._pipeline
 
     @staticmethod
-    def _predict(pipeline, path: Path, page_number: int) -> tuple[list[OcrBlock], bool]:
+    def _predict(pipeline, path: Path, page_number: int) -> tuple[list[OcrBlock], int]:
         blocks = []
-        chart_detected = False
+        chart_count = 0
         for result in pipeline.predict(str(path)):
             payload = result.json if hasattr(result, "json") else result
             if callable(payload):
@@ -358,12 +358,13 @@ class PaddleStructureBackend:
                 raise RuntimeError("PP-StructureV3 返回了非对象结果")
             raw = payload.get("res") if isinstance(payload.get("res"), Mapping) else payload
             layout = raw.get("layout_det_res") or {}
-            chart_detected |= any(isinstance(item, Mapping) and str(item.get("label", "")).lower() == "chart"
-                                  for item in layout.get("boxes", ()))
-            chart_detected |= any(isinstance(item, Mapping) and str(item.get("block_label", "")).lower() == "chart"
-                                  for item in raw.get("parsing_res_list", ()))
+            layout_count = sum(isinstance(item, Mapping) and str(item.get("label", "")).lower() == "chart"
+                               for item in layout.get("boxes", ()))
+            parsing_count = sum(isinstance(item, Mapping) and str(item.get("block_label", "")).lower() == "chart"
+                                for item in raw.get("parsing_res_list", ()))
+            chart_count += max(layout_count, parsing_count)
             blocks.extend(normalize_paddle_result(payload, page_number))
-        return blocks, chart_detected
+        return blocks, chart_count
 
     def extract_page(self, pdf_path: str, page_number: int) -> list[OcrBlock]:
         pipeline = self.pipeline
@@ -378,7 +379,8 @@ class PaddleStructureBackend:
             writer.add_page(reader.pages[page_number - 1])
             with page_path.open("wb") as handle:
                 writer.write(handle)
-            blocks, has_chart = self._predict(pipeline, page_path, page_number)
+            blocks, chart_count = self._predict(pipeline, page_path, page_number)
+            has_chart = chart_count > 0
             if has_chart and not self._chart_enabled and not self._custom_pipeline:
                 if not self._chart_failed:
                     try:
@@ -386,17 +388,19 @@ class PaddleStructureBackend:
                         del pipeline
                         gc.collect()
                         chart_pipeline = self._create_pipeline(True)
-                        chart_blocks, _ = self._predict(chart_pipeline, page_path, page_number)
+                        chart_blocks, rerun_count = self._predict(chart_pipeline, page_path, page_number)
                         if not any(block.label == "chart" and block.text.strip() for block in chart_blocks):
                             raise RuntimeError("未获得图表解析结果")
                         self._pipeline = chart_pipeline
                         self._chart_enabled = True
+                        if sum(block.label == "chart" and bool(block.text.strip()) for block in chart_blocks) < max(chart_count, rerun_count):
+                            chart_blocks.append(OcrBlock(page_number, "chart_unavailable", "部分图表解析未完成", 0.0, None, "chart-unavailable"))
                         return chart_blocks
                     except Exception:
                         self._chart_failed = True
                         self._pipeline = None
                 blocks.append(OcrBlock(page_number, "chart_unavailable", "图表解析未完成", 0.0, None, "chart-unavailable"))
-            elif has_chart and self._chart_enabled and not any(block.label == "chart" and block.text.strip() for block in blocks):
+            elif has_chart and self._chart_enabled and sum(block.label == "chart" and bool(block.text.strip()) for block in blocks) < chart_count:
                 blocks.append(OcrBlock(page_number, "chart_unavailable", "图表解析未完成", 0.0, None, "chart-unavailable"))
             return blocks
 
