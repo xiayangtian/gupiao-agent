@@ -409,6 +409,15 @@
         return '<button type="button" class="analysis-evidence-page" data-evidence-page="'
           + page + '">PDF 第 ' + page + ' 页</button>';
       }
+      if (record.source_type === 'ocr_table' && Array.isArray(record.origin_evidence_ids)
+          && record.origin_evidence_ids.length >= 3 && Number.isInteger(page) && page > 0) {
+        var fragments = record.origin_evidence_ids.slice(0, 6).map(function (originId) {
+          return String(((catalog || {})[originId] || {}).excerpt || '').trim();
+        }).filter(Boolean).join(' · ');
+        return '<button type="button" class="analysis-evidence-page" data-evidence-page="'
+          + page + '"' + (fragments ? ' title="' + escapeMarkup(fragments) + '"' : '')
+          + '>OCR 第 ' + page + ' 页</button>';
+      }
       if (record.source_type === 'structured') {
         var names = { tushare: 'Tushare', akshare: 'AKShare' };
         var provider = Object.prototype.hasOwnProperty.call(names, locator.provider)

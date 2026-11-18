@@ -107,6 +107,24 @@ def test_structured_evidence_is_visible_with_source_and_period_basis():
     assert "AKShare" in result["html"] and "期间待核" in result["html"]
 
 
+def test_reconstructed_ocr_evidence_shows_escaped_source_fragments():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'completed',sections:[],
+        quick:{{conclusions:[{{claim:'本期营业总收入100元',evidence_ids:['row']}}]}},
+        evidence_catalog:{{
+          row:{{source_type:'ocr_table',fact_name:'revenue',origin_evidence_ids:['title','value','unit'],source_locator:{{page:2}}}},
+          title:{{source_type:'ocr_text',excerpt:'合并利润表',source_locator:{{page:2}}}},
+          value:{{source_type:'ocr_table',excerpt:'<script>100</script>',source_locator:{{page:2}}}}
+        }}
+      }});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert 'data-evidence-page="2"' in result["html"] and "OCR 第 2 页" in result["html"]
+    assert "合并利润表" in result["html"]
+    assert "&lt;script&gt;100&lt;/script&gt;" in result["html"] and "<script>" not in result["html"]
+
+
 def test_partial_report_explains_missing_local_ocr():
     result = _run_node(
         f"""

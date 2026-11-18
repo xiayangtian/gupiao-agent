@@ -147,7 +147,21 @@ def test_official_paddle_result_shape_yields_table_cells_chart_and_text():
         ("chart", "销量上升"),
     ]
     assert blocks[1].confidence == 0.96
-    assert blocks[2].confidence == pytest.approx(0.89)
+    assert blocks[2].confidence == pytest.approx(0.70)
+
+
+def test_parsing_block_confidence_requires_matching_located_text_scores():
+    payload = {
+        "overall_ocr_res": {"rec_texts": ["合并利润表", "其他文字"], "rec_scores": [0.2, 0.99],
+                            "rec_boxes": [[10, 10, 100, 20], [10, 30, 100, 40]]},
+        "parsing_res_list": [
+            {"block_label": "title", "block_content": "合并利润表", "block_bbox": [5, 5, 110, 25]},
+            {"block_label": "text", "block_content": "无法对应", "block_bbox": [5, 25, 110, 45]},
+        ],
+    }
+    blocks = normalize_paddle_result(payload, 1)
+    assert blocks[0].confidence == pytest.approx(0.2)
+    assert blocks[1].confidence == pytest.approx(0.7)
 
 
 def test_ocr_preserves_other_tables_when_one_table_has_cell_results():

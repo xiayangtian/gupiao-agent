@@ -274,7 +274,19 @@ def normalize_paddle_result(payload: Mapping[str, Any], page_number: int) -> lis
     """把 PP-StructureV3 ``result.json`` 归一化为稳定的页面块。"""
     raw = payload.get("res") if isinstance(payload.get("res"), Mapping) else payload
     overall = raw.get("overall_ocr_res") or {}
-    page_confidence = _average_score(overall.get("rec_scores"))
+    scored_texts: dict[str, list[tuple[tuple[float, float, float, float], float]]] = {}
+    texts = _plain_list(overall.get("rec_texts"))
+    scores = _plain_list(overall.get("rec_scores"))
+    boxes = _plain_list(overall.get("rec_boxes"))
+    for text, score, box in zip(texts, scores, boxes):
+        key = re.sub(r"\s+", "", str(text))
+        bbox = _bbox(box)
+        try:
+            confidence = float(score)
+        except (TypeError, ValueError):
+            continue
+        if key and bbox and 0.0 <= confidence <= 1.0:
+            scored_texts.setdefault(key, []).append((bbox, confidence))
     blocks: list[OcrBlock] = []
 
     table_results = raw.get("table_res_list") or []
@@ -312,12 +324,20 @@ def normalize_paddle_result(payload: Mapping[str, Any], page_number: int) -> lis
         text = str(block.get("block_content") or "").strip()
         if not text:
             continue
+        bbox = _bbox(block.get("block_bbox"))
+        matching_scores = []
+        if bbox:
+            for text_box, score in scored_texts.get(re.sub(r"\s+", "", text), ()):
+                center_x = (text_box[0] + text_box[2]) / 2
+                center_y = (text_box[1] + text_box[3]) / 2
+                if bbox[0] <= center_x <= bbox[2] and bbox[1] <= center_y <= bbox[3]:
+                    matching_scores.append(score)
         blocks.append(OcrBlock(
             page_number=page_number,
             label=label,
             text=text,
-            confidence=page_confidence,
-            bbox=_bbox(block.get("block_bbox")),
+            confidence=min(matching_scores) if matching_scores else 0.70,
+            bbox=bbox,
             block_id=str(block.get("block_id", block_index)),
         ))
     return blocks
@@ -461,7 +481,7 @@ def _block_hash(block: OcrBlock) -> str:
 
 
 class PaddleStructureEngine:
-    parser_version = "pp-structure-v3-normalize-v2"
+    parser_version = "pp-structure-v3-normalize-v3"
 
     def __init__(self, backend: OcrBackend | None = None, min_confidence: float = 0.80):
         if not 0.0 <= min_confidence <= 1.0:

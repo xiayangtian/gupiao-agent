@@ -18,6 +18,7 @@ from .analysis_config import AnalysisConfig
 from .analysis_interests import INTEREST_SEARCH_TERMS, canonical_interest
 from .evidence.document import DocumentTextFragment
 from .evidence.ocr import OcrCancelled, OcrUnavailable
+from .evidence.ocr_financial_rows import reconstruct_ocr_financial_rows
 from .evidence.resolver import period_basis_for_record
 from .analysis_result import (
     AnalysisDocument,
@@ -678,6 +679,23 @@ class ProgressiveAnalysisPipeline:
         return ranked, {candidate.candidate_id: score for candidate, score in scored}
 
     @staticmethod
+    def _reconstructed_row_matches_sources(row, records):
+        """重组指标只有与既有来源的原始字段语义一致时才允许交叉核验。"""
+        fields = {
+            "revenue": {"total_revenue", "营业总收入"},
+            "net_profit": {"n_income", "净利润"},
+            "parent_net_profit": {"n_income_attr_p", "归属于母公司所有者的净利润", "归属于母公司的净利润"},
+        }.get(row.fact_name, set())
+        comparable = [record for record in records
+                      if record.report_id == row.report_id and record.fact_name == row.fact_name
+                      and record.entity_scope == row.entity_scope and record.period == row.period
+                      and record.unit == row.unit and record.currency == row.currency
+                      and record.adjustment_state == row.adjustment_state
+                      and period_basis_for_record(record) == period_basis_for_record(row)
+                      and record.period_start == row.period_start]
+        return bool(fields and comparable and all(record.raw_field_name in fields for record in comparable))
+
+    @staticmethod
     def _matching_ocr_evidence(candidate, original, enriched, report_id, period):
         """只为可证明同一财务事实的定位 OCR 行触发主题更新。"""
         anchors = [original[item] for item in candidate.evidence_ids if item in original]
@@ -799,6 +817,13 @@ class ProgressiveAnalysisPipeline:
             records.extend(page_records)
             emit("extraction.page_completed", {"phase": "ocr", "page": page,
                                                 "status": "partial" if chart_failed or uncertain_numbers else "completed"})
+        if records and not stop_event.is_set():
+            try:
+                records.extend(reconstruct_ocr_financial_rows(records, report_id=request.report_id, period=request.period))
+            except Exception:
+                errors.append(AnalysisError(
+                    "ocr", None, "ocr_row_reconstruction_failed", "OCR 表格行重组未完成，已保留原始识别内容。", True,
+                ))
         return records, errors
 
     def _finish_cancelled(
@@ -1036,6 +1061,9 @@ class ProgressiveAnalysisPipeline:
             document.performance["total_ms"] = round((perf_counter() - started_at) * 1000, 3)
             return self._finish_cancelled(document, request, emit)
         if ocr_records:
+            ocr_records = [record for record in ocr_records
+                           if record.raw_field_name != "ocr_reconstructed_financial_row"
+                           or self._reconstructed_row_matches_sources(record, resolved.records)]
             merged = self.resolver.resolve([*resolved.records, *ocr_records])
             catalog_records = [*merged.records, *visualization_evidence]
             document.evidence_catalog = self._catalog(catalog_records)

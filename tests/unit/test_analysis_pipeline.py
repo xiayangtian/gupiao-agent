@@ -978,7 +978,7 @@ def test_comparable_ocr_evidence_updates_only_affected_existing_topic(tmp_path, 
     stop = Event()
     class Gateway:
         def fetch(self, company_code, period, report_id):
-            records = [replace(_record("income"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported"),
+            records = [replace(_record("income"), raw_field_name="total_revenue", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported"),
                        replace(_record("cash"), fact_name="operating_cash_flow", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")]
             return StructuredFetchResult(records, ["fake"], {})
     class Ocr:
@@ -1040,6 +1040,44 @@ def test_evidence_catalog_preserves_reconstructed_row_origins():
     catalog = ProgressiveAnalysisPipeline._catalog([row])
     assert catalog[row.stable_id].to_dict()["origin_evidence_ids"] == ["a" * 64, "b" * 64]
     assert EvidenceReference.from_dict(catalog[row.stable_id].to_dict()).origin_evidence_ids == ("a" * 64, "b" * 64)
+
+
+@pytest.mark.parametrize("raw_name, mode", [("total_revenue", "match"), ("营业收入", "ambiguous"), (None, "ambiguous"), ("total_revenue", "conflict")])
+def test_ocr_financial_row_reconstruction_drives_verified_topic_update(tmp_path, raw_name, mode):
+    from tests.unit.test_ocr_financial_rows import _records
+    class Gateway:
+        def fetch(self, company_code, period, report_id):
+            record = replace(_record("income"), unit="yuan", raw_field_name=raw_name, period_basis="single_quarter", period_start="2025-10-01",
+                             adjustment_state="adjusted", source_locator=SourceLocator(
+                                 provider="tushare", section="income", record_id="income:600900.SH:20251231:3"))
+            return StructuredFetchResult([record], ["tushare"], {})
+    class Ocr:
+        def enrich(self, pdf_path, report_id, pages):
+            records = [replace(item, report_id=report_id) for item in _records()]
+            records[2] = replace(records[2], text="调整后")
+            if mode == "conflict":
+                records[-1] = replace(records[-1], text="120", value=Decimal("120"))
+            return records
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.structured_gateway = Gateway()
+    pipeline.ocr_engine = Ocr()
+    events = []
+    result = pipeline.run(_request(), lambda *args: events.append(args), Event())
+    rows = [ref for ref in result.evidence_catalog.values() if ref.fact_name == "revenue" and ref.source_type is SourceType.OCR_TABLE]
+    if mode == "ambiguous":
+        assert not rows
+        assert not any(kind == "section.updated" for kind, _ in events)
+        return
+    if mode == "conflict":
+        assert len(rows) == 1 and rows[0].verification_state is VerificationState.CONFLICT
+        assert not any(kind == "section.updated" for kind, _ in events)
+        assert any(error.code == "evidence_conflict" for error in result.errors)
+        assert result.quick.conclusions == []
+        return
+    assert len(rows) == 1 and rows[0].verification_state is VerificationState.VERIFIED
+    assert len(rows[0].origin_evidence_ids) == 6
+    assert all(item in result.evidence_catalog for item in rows[0].origin_evidence_ids)
+    assert any(kind == "section.updated" for kind, _ in events)
 
 
 @pytest.mark.parametrize("change", [
