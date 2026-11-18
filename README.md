@@ -133,7 +133,7 @@ python3 -m financial_report_fetcher analyze --all --dir reports --output reports
   `python3 -m venv .venv-ocr`，然后执行 `.venv-ocr/bin/pip install -r requirements-ocr-runtime.txt`。
   分析时自动使用该环境，避免改变主服务依赖；未创建独立环境时仍可按原方式在主环境安装
   `requirements-ocr.txt`。PaddleOCR 首次使用时会下载并缓存模型，图表模型仅在检测到图表时加载，
-  可能需要较长时间。没有安装 OCR 或识别失败时，已有结论仍会保留并提示待核对的页码。
+  可能需要较长时间。没有安装 OCR 或识别失败时，已有结论仍会保留并提示待核对的页码；连续两页识别超时后，本次分析会跳过剩余 OCR 页面并列出这些页码。
   也可设置 `analysis.ocr_enabled: false` 完全关闭 OCR。
 - 证据缓存目录配置为 `analysis.evidence_cache_dir`（默认 `data/evidence_cache`）。启用缓存的流程
   若在该目录生成文件，需要清理时先停止服务，确认目录后删除其中的 `.json` / `.corrupt` 文件。
