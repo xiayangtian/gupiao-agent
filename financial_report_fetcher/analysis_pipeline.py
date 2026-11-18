@@ -728,6 +728,16 @@ class ProgressiveAnalysisPipeline:
                     stage="ocr", item_id=str(page), code="OCR_CHART_FAILED",
                     message="检测到图表，但图表解析未完成。", retryable=True,
                 ))
+            uncertain_numbers = any(
+                record.source_type is SourceType.OCR_TABLE and record.value is None
+                and re.fullmatch(r"[-+]?\d+(?:\.\d+)?%?", (record.text or "").strip().replace(",", ""))
+                for record in page_records
+            )
+            if uncertain_numbers:
+                errors.append(AnalysisError(
+                    stage="ocr", item_id=str(page), code="OCR_LOW_CONFIDENCE",
+                    message="表格中有数值识别置信度不足，请结合原文核对。", retryable=True,
+                ))
             if not page_records and not chart_failed:
                 errors.append(AnalysisError(
                     stage="ocr", item_id=str(page), code="OCR_NO_CONTENT",
@@ -739,7 +749,7 @@ class ProgressiveAnalysisPipeline:
                 continue
             records.extend(page_records)
             emit("extraction.page_completed", {"phase": "ocr", "page": page,
-                                                "status": "partial" if chart_failed else "completed"})
+                                                "status": "partial" if chart_failed or uncertain_numbers else "completed"})
         return records, errors
 
     def _finish_cancelled(

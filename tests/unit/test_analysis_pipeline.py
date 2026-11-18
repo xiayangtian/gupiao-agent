@@ -799,6 +799,19 @@ def test_chart_failure_keeps_ocr_text_and_marks_report_partial(tmp_path):
     assert not any(ref.source_locator.section == "chart_unavailable" for ref in result.evidence_catalog.values())
 
 
+def test_low_confidence_numeric_table_cell_marks_page_for_review(tmp_path):
+    class UncertainTableOcr:
+        def enrich(self, pdf_path, report_id, pages):
+            return [replace(_record("uncertain", source_type=SourceType.OCR_TABLE, page=pages[0]),
+                            value=None, text="1,234.5", extraction_confidence=0.4)]
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = UncertainTableOcr()
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert result.stage == "partial"
+    assert any(error.code == "OCR_LOW_CONFIDENCE" and error.item_id == "1" for error in result.errors)
+    assert any(ref.source_type is SourceType.OCR_TABLE for ref in result.evidence_catalog.values())
+
+
 def test_ocr_wrong_page_does_not_prevent_other_pages_from_being_processed(tmp_path):
     from financial_report_fetcher.evidence.ocr import OcrBlock, PaddleStructureEngine
 

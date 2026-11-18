@@ -705,12 +705,13 @@
           return error && error.stage === 'ocr'
             && (error.code === 'OCR_PAGE_FAILED' || error.code === 'OCR_NO_CONTENT'
                 || error.code === 'OCR_VISUAL_PAGE_LIMIT' || error.code === 'OCR_UNAVAILABLE'
-                || error.code === 'OCR_CHART_FAILED' || error.code === 'OCR_TIMEOUT_SKIPPED')
+                || error.code === 'OCR_CHART_FAILED' || error.code === 'OCR_TIMEOUT_SKIPPED'
+                || error.code === 'OCR_LOW_CONFIDENCE')
             && /^[1-9]\d{0,5}$/.test(String(error.item_id || ''));
         }).map(function (error) { return Number(error.item_id); })))
         .sort(function (left, right) { return left - right; });
       var pageText = ocrPages.length
-        ? '第 ' + ocrPages.slice(0, 8).join('、') + ' 页' + (ocrPages.length > 8 ? '等' : '') + '未完成识别，请结合原文核对。'
+        ? '第 ' + ocrPages.slice(0, 8).join('、') + ' 页' + (ocrPages.length > 8 ? '等' : '') + '未完成识别或需要核对，请结合原文查看。'
         : '部分内容未能完成，请结合原文核对。';
       partialNotice = '<p class="analysis-partial-notice" role="status">分析部分完成。'
         + (ocrUnavailable ? '本机 OCR 未安装或不可用。' : '')

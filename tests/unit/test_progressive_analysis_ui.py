@@ -74,6 +74,7 @@ def test_partial_analysis_explains_ocr_pages_without_exposing_raw_errors():
           {{stage:'ocr', item_id:'3', code:'OCR_PAGE_FAILED', message:'<script>泄露</script>'}},
           {{stage:'ocr', item_id:'18', code:'OCR_VISUAL_PAGE_LIMIT'}},
           {{stage:'ocr', item_id:'19', code:'OCR_TIMEOUT_SKIPPED'}},
+          {{stage:'ocr', item_id:'20', code:'OCR_LOW_CONFIDENCE'}},
           {{stage:'ocr', item_id:'<img>', code:'OCR_PAGE_FAILED'}}
         ], sections: [], quick: {{conclusions: []}}}};
         const html = workflow.renderProgressiveAnalysis(state);
@@ -82,7 +83,7 @@ def test_partial_analysis_explains_ocr_pages_without_exposing_raw_errors():
         """
     )
     assert "部分完成" in result["html"]
-    assert "第 3、12、18、19 页" in result["html"]
+    assert "第 3、12、18、19、20 页" in result["html"]
     assert "未完成识别" in result["html"]
     assert "秘密路径" not in result["html"] and "<img>" not in result["html"]
     assert "部分完成" not in result["done"]
