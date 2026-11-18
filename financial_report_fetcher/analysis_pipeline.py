@@ -791,10 +791,11 @@ class ProgressiveAnalysisPipeline:
                     "phase": "ocr", "page": page, "status": "failed", "error": str(exc)
                 })
                 continue
-            consecutive_timeouts = 0
-            chart_failed = any(record.source_locator.section == "chart_unavailable" for record in page_records)
+            chart_timeout = any(record.source_locator.section == "chart_timeout" for record in page_records)
+            consecutive_timeouts = consecutive_timeouts + 1 if chart_timeout else 0
+            chart_failed = any(record.source_locator.section in {"chart_unavailable", "chart_timeout"} for record in page_records)
             if chart_failed:
-                page_records = [record for record in page_records if record.source_locator.section != "chart_unavailable"]
+                page_records = [record for record in page_records if record.source_locator.section not in {"chart_unavailable", "chart_timeout"}]
                 errors.append(AnalysisError(
                     stage="ocr", item_id=str(page), code="OCR_CHART_FAILED",
                     message="检测到图表，但图表解析未完成。", retryable=True,

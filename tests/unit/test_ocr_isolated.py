@@ -98,6 +98,84 @@ for line in sys.stdin:
     assert backend.process_id is None
 
 
+def test_chart_timeout_preserves_already_recognized_text_and_stops_worker(tmp_path):
+    script = _worker(tmp_path, '''
+import json, sys, time
+for line in sys.stdin:
+    page = json.loads(line)["page"]
+    block = {"page_number":page,"label":"text","text":"已识别正文","confidence":0.9,"bbox":None,"block_id":"b1"}
+    print(json.dumps({"ok":True,"partial":True,"blocks":[block]}), flush=True)
+    time.sleep(10)
+''')
+    backend = IsolatedPaddleBackend(sys.executable, worker_path=script, cache_dir=tmp_path / "cache", timeout=.2)
+    blocks = backend.extract_page("sample.pdf", 1)
+    assert [(item.label, item.text) for item in blocks] == [("text", "已识别正文"), ("chart_timeout", "图表解析超时")]
+    assert backend.process_id is None
+
+
+def test_final_result_replaces_interim_result_and_reuses_worker(tmp_path):
+    script = _worker(tmp_path, '''
+import json, sys
+for line in sys.stdin:
+    page = json.loads(line)["page"]
+    def block(text): return {"page_number":page,"label":"text","text":text,"confidence":0.9,"bbox":None,"block_id":"b1"}
+    print(json.dumps({"ok":True,"partial":True,"blocks":[block("初步")]}), flush=True)
+    print(json.dumps({"ok":True,"blocks":[block("最终")]}), flush=True)
+''')
+    backend = IsolatedPaddleBackend(sys.executable, worker_path=script, cache_dir=tmp_path / "cache", timeout=5)
+    try:
+        assert [item.text for item in backend.extract_page("sample.pdf", 1)] == ["最终"]
+        pid = backend.process_id
+        assert [item.text for item in backend.extract_page("sample.pdf", 2)] == ["最终"]
+        assert backend.process_id == pid
+    finally:
+        backend.close()
+
+
+def test_chart_worker_exit_preserves_interim_text(tmp_path):
+    script = _worker(tmp_path, '''
+import json, sys
+for line in sys.stdin:
+    page = json.loads(line)["page"]
+    block = {"page_number":page,"label":"text","text":"正文","confidence":0.9,"bbox":None,"block_id":"b1"}
+    print(json.dumps({"ok":True,"partial":True,"blocks":[block]}), flush=True)
+    sys.exit(1)
+''')
+    backend = IsolatedPaddleBackend(sys.executable, worker_path=script, cache_dir=tmp_path / "cache", timeout=5)
+    blocks = backend.extract_page("sample.pdf", 1)
+    assert [item.label for item in blocks] == ["text", "chart_unavailable"]
+    assert backend.process_id is None
+
+
+def test_cancellation_after_interim_result_does_not_publish_partial_page(tmp_path):
+    script = _worker(tmp_path, '''
+import json, sys, time
+for line in sys.stdin:
+    page = json.loads(line)["page"]
+    block = {"page_number":page,"label":"text","text":"正文","confidence":0.9,"bbox":None,"block_id":"b1"}
+    print(json.dumps({"ok":True,"partial":True,"blocks":[block]}), flush=True)
+    time.sleep(10)
+''')
+    backend = IsolatedPaddleBackend(sys.executable, worker_path=script, cache_dir=tmp_path / "cache", timeout=30)
+    stop = threading.Event()
+    outcomes = []
+    def run():
+        try:
+            outcomes.append(backend.extract_page_cancellable("sample.pdf", 1, stop))
+        except Exception as exc:
+            outcomes.append(exc)
+    thread = threading.Thread(target=run)
+    thread.start()
+    deadline = time.monotonic() + 2
+    while backend.process_id is None and time.monotonic() < deadline:
+        time.sleep(.01)
+    time.sleep(.1)
+    stop.set()
+    thread.join(2)
+    assert not thread.is_alive() and len(outcomes) == 1 and isinstance(outcomes[0], OcrCancelled)
+    assert backend.process_id is None
+
+
 def test_queued_page_can_cancel_without_waiting_for_another_request(tmp_path):
     backend = IsolatedPaddleBackend(sys.executable, cache_dir=tmp_path / "cache", timeout=30)
     stop = threading.Event()

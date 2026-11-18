@@ -234,6 +234,27 @@ def test_chart_model_failure_preserves_text_and_reports_missing_chart(tmp_path):
     assert any(block.label == "chart_unavailable" for block in blocks)
 
 
+def test_chart_page_emits_basic_blocks_before_loading_chart_model(tmp_path):
+    from pypdf import PdfWriter
+    pdf = tmp_path / "sample.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(pdf)
+    received = []
+    class Pipeline:
+        def predict(self, path):
+            return [{"layout_det_res": {"boxes": [{"label": "chart"}]},
+                     "parsing_res_list": [{"block_label": "text", "block_content": "正文"}]}]
+    def factory(chart):
+        if chart:
+            assert received and received[0][0].text == "正文"
+            raise RuntimeError("missing")
+        return Pipeline()
+    backend = PaddleStructureBackend(pipeline_factory=factory)
+    blocks = backend.extract_page_with_partial(str(pdf), 1, received.append)
+    assert received and any(block.label == "chart_unavailable" for block in blocks)
+
+
 def test_later_chart_without_output_is_reported(tmp_path):
     from pypdf import PdfWriter
     pdf = tmp_path / "sample.pdf"

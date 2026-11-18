@@ -25,3 +25,14 @@ def test_worker_classifies_missing_dependency():
         def extract_page(self, path, page):
             raise OcrUnavailable("missing")
     assert handle_request(Backend(), {"pdf_path": "report.pdf", "page": 1})["kind"] == "unavailable"
+
+
+def test_worker_forwards_valid_interim_blocks_before_final_result():
+    class Backend:
+        def extract_page_with_partial(self, path, page, callback):
+            callback([OcrBlock(page, "text", "初步", .9, None, "b")])
+            return [OcrBlock(page, "text", "最终", .9, None, "b")]
+    partials = []
+    result = handle_request(Backend(), {"pdf_path": "report.pdf", "page": 1}, partials.append)
+    assert partials[0]["partial"] is True and partials[0]["blocks"][0]["text"] == "初步"
+    assert result["ok"] and result["blocks"][0]["text"] == "最终"

@@ -822,6 +822,25 @@ def test_repeated_ocr_timeouts_skip_remaining_pages_but_keep_all_page_statuses(t
     assert [data["status"] for kind, data in events if kind == "extraction.page_completed"] == ["failed", "failed", "skipped", "skipped"]
 
 
+def test_repeated_chart_timeouts_preserve_text_and_skip_remaining_pages(tmp_path):
+    class ChartTimeoutOcr:
+        calls = []
+        def enrich(self, pdf_path, report_id, pages):
+            page = pages[0]
+            self.calls.append(page)
+            text = _record(f"text-{page}", source_type=SourceType.OCR_TEXT, page=page)
+            marker = replace(_record(f"marker-{page}", source_type=SourceType.CHART, page=page),
+                             source_locator=SourceLocator(provider="ocr", page=page, section="chart_timeout"))
+            return [text, marker]
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = ChartTimeoutOcr()
+    events = []
+    records, errors = pipeline._enrich_ocr(_request(), [1, 2, 3], lambda *args: events.append(args), Event())
+    assert pipeline.ocr_engine.calls == [1, 2]
+    assert [record.source_locator.page for record in records] == [1, 2]
+    assert [(error.code, error.item_id) for error in errors] == [("OCR_CHART_FAILED", "1"), ("OCR_CHART_FAILED", "2"), ("OCR_TIMEOUT_SKIPPED", "3")]
+
+
 def test_successful_ocr_page_resets_timeout_count(tmp_path):
     class IntermittentOcr:
         def enrich(self, pdf_path, report_id, pages):

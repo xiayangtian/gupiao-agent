@@ -38,6 +38,10 @@ class OcrCancelled(RuntimeError):
     """用户停止了当前 OCR 页面。"""
 
 
+class OcrWorkerExited(RuntimeError):
+    """独立 OCR 进程在返回完整结果前退出。"""
+
+
 class IsolatedPaddleBackend:
     """用持久本机子进程隔离 OCR 依赖；协议只传 PDF 路径和页码。"""
 
@@ -84,8 +88,8 @@ class IsolatedPaddleBackend:
         except OSError as exc:
             raise OcrUnavailable("独立 OCR 环境无法启动") from exc
 
-    def _response(self, stop_event=None):
-        deadline = time.monotonic() + self._timeout
+    def _response(self, stop_event=None, deadline=None):
+        deadline = deadline if deadline is not None else time.monotonic() + self._timeout
         process = self._process
         while b"\n" not in self._buffer:
             if stop_event is not None and stop_event.is_set():
@@ -98,7 +102,7 @@ class IsolatedPaddleBackend:
                 continue
             chunk = os.read(process.stdout.fileno(), min(65536, self._MAX_RESPONSE + 1 - len(self._buffer)))
             if not chunk:
-                raise RuntimeError("独立 OCR 进程意外退出")
+                raise OcrWorkerExited("独立 OCR 进程意外退出")
             self._buffer += chunk
             if len(self._buffer) > self._MAX_RESPONSE:
                 raise RuntimeError("OCR 响应超过大小限制")
@@ -140,21 +144,40 @@ class IsolatedPaddleBackend:
                 request = json.dumps({"pdf_path": pdf_path, "page": page_number}, ensure_ascii=False).encode("utf-8") + b"\n"
                 self._process.stdin.write(request)
                 self._process.stdin.flush()
-                response = self._response(stop_event)
-                if stop_event is not None and stop_event.is_set():
-                    raise OcrCancelled("OCR 页面识别已停止")
-                if response.get("ok") is not True:
-                    message = str(response.get("message") or "OCR 页面识别失败")[:300]
-                    if response.get("kind") == "unavailable":
-                        raise OcrUnavailable(message)
-                    raise RuntimeError(message)
-                raw = response.get("blocks")
-                if not isinstance(raw, list) or len(raw) > 10000:
-                    raise RuntimeError("OCR 返回块数量无效")
-                blocks = [OcrBlock(**item) for item in raw]
-                if any(block.page_number != page_number for block in blocks):
-                    raise RuntimeError("OCR 返回页码不一致")
-                return blocks
+                deadline = time.monotonic() + self._timeout
+                partial = None
+                while True:
+                    try:
+                        response = self._response(stop_event, deadline)
+                    except TimeoutError:
+                        if partial is None:
+                            raise
+                        self._close_unlocked()
+                        return [*partial, OcrBlock(page_number, "chart_timeout", "图表解析超时", 0.0, None, "chart-timeout")]
+                    except OcrWorkerExited:
+                        if partial is None:
+                            raise
+                        self._close_unlocked()
+                        return [*partial, OcrBlock(page_number, "chart_unavailable", "图表解析未完成", 0.0, None, "chart-unavailable")]
+                    if stop_event is not None and stop_event.is_set():
+                        raise OcrCancelled("OCR 页面识别已停止")
+                    if response.get("ok") is not True:
+                        message = str(response.get("message") or "OCR 页面识别失败")[:300]
+                        if response.get("kind") == "unavailable":
+                            raise OcrUnavailable(message)
+                        raise RuntimeError(message)
+                    raw = response.get("blocks")
+                    if not isinstance(raw, list) or len(raw) > 10000:
+                        raise RuntimeError("OCR 返回块数量无效")
+                    blocks = [OcrBlock(**item) for item in raw]
+                    if any(block.page_number != page_number for block in blocks):
+                        raise RuntimeError("OCR 返回页码不一致")
+                    if response.get("partial") is True:
+                        if partial is not None:
+                            raise RuntimeError("OCR 返回重复的中间结果")
+                        partial = blocks
+                        continue
+                    return blocks
             except OcrUnavailable:
                 raise
             except Exception:
@@ -395,6 +418,9 @@ class PaddleStructureBackend:
         return blocks, chart_count
 
     def extract_page(self, pdf_path: str, page_number: int) -> list[OcrBlock]:
+        return self.extract_page_with_partial(pdf_path, page_number, None)
+
+    def extract_page_with_partial(self, pdf_path: str, page_number: int, on_partial) -> list[OcrBlock]:
         pipeline = self.pipeline
         from pypdf import PdfReader, PdfWriter
 
@@ -411,6 +437,8 @@ class PaddleStructureBackend:
             has_chart = chart_count > 0
             if has_chart and not self._chart_enabled and not self._custom_pipeline:
                 if not self._chart_failed:
+                    if on_partial is not None:
+                        on_partial(blocks)
                     try:
                         self._pipeline = None
                         del pipeline
