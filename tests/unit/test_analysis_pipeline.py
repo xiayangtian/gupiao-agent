@@ -770,6 +770,24 @@ def test_initial_conflicting_evidence_is_not_emitted_as_a_quick_conclusion(tmp_p
     assert next(payload for kind, payload in events if kind == "quick.ready")["quick"]["conclusions"] == []
 
 
+def test_theme_planning_failure_retains_quick_result_and_completes_as_partial(tmp_path):
+    class BrokenPlanner:
+        def plan(self, evidence, interests):
+            raise RuntimeError("private planner error")
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.insight_planner = BrokenPlanner()
+    events = []
+    result = pipeline.run(_request(), lambda *args: events.append(args), Event())
+    assert result.stage == "partial" and result.quick.conclusions
+    assert any(error.code == "theme_planning_failed" for error in result.errors)
+    assert "private planner error" not in json.dumps(result.to_dict(), ensure_ascii=False)
+    assert any(kind == "job.stage_changed" and any(error["code"] == "theme_planning_failed" for error in payload.get("errors", []))
+               for kind, payload in events)
+    assert events[-1][0] == "job.partial"
+    persisted = load_analysis_document(tmp_path / "analysis-1.json")
+    assert persisted.stage == "partial" and persisted.quick.conclusions
+
+
 def test_unavailable_ocr_is_attempted_once_and_all_pages_are_reported(tmp_path):
     from financial_report_fetcher.evidence.ocr import OcrUnavailable
     class MissingOcr:

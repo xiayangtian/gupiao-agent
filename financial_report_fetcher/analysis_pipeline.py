@@ -872,8 +872,18 @@ class ProgressiveAnalysisPipeline:
         )
 
         evidence = {record.stable_id: record for record in resolved.records}
-        candidates = self.insight_planner.plan(evidence, request.interests)
-        ranked, scores = self._rank(candidates, resolved.records, request.interests)
+        try:
+            candidates = self.insight_planner.plan(evidence, request.interests)
+            ranked, scores = self._rank(candidates, resolved.records, request.interests)
+        except Exception:
+            document.errors.append(AnalysisError(
+                "deep_processing", None, "theme_planning_failed",
+                "详细主题规划未完成，已保留快速结论。", True,
+            ))
+            self._save(document, request)
+            emit("job.stage_changed", {"stage": "deep_processing", "errors": [error.to_dict() for error in document.errors]})
+            candidates = ()
+            ranked, scores = self._rank((), resolved.records, request.interests)
         visualization_future = None
         topic_ids = self.visualization_topic_ids(ranked.details)
         if self.structure_visualizer is not None and topic_ids:

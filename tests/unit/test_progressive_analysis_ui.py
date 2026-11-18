@@ -165,6 +165,27 @@ def test_partial_report_explains_evidence_conflicts():
     assert "部分数据来源存在冲突" in result["html"]
 
 
+def test_partial_report_explains_incomplete_detailed_analysis():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'partial', sections:[],
+        errors:[{{stage:'deep_processing',code:'theme_planning_failed'}}]}});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert "详细分析未完成" in result["html"]
+
+
+def test_theme_planning_failure_is_visible_while_ocr_continues():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const state = workflow.applyAnalysisEvent({{stage:'deep_processing'}}, {{id:1,type:'job.stage_changed',
+        payload:{{stage:'deep_processing',errors:[{{stage:'deep_processing',code:'theme_planning_failed'}}]}}}});
+      console.log(JSON.stringify({{html:workflow.renderProgressiveAnalysis(state)}}));
+    """)
+    assert "详细分析未完成" in result["html"]
+    assert "分析进行中" in result["html"]
+
+
 def test_structured_source_uses_persisted_period_metadata_for_other_providers():
     result = _run_node(
         f"""
