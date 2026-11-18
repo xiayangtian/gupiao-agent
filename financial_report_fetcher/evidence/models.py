@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import calendar
+import re
 from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -89,8 +90,15 @@ class EvidenceRecord:
     raw_field_name: str | None = None
     period_start: str | None = None
     period_basis: str | None = None
+    origin_evidence_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        origins = tuple(self.origin_evidence_ids)
+        if (len(origins) > 32
+                or any(not isinstance(item, str) or re.fullmatch(r"[0-9a-f]{64}", item) is None for item in origins)
+                or len(set(origins)) != len(origins)):
+            raise ValueError("origin_evidence_ids 必须是唯一的证据标识")
+        object.__setattr__(self, "origin_evidence_ids", origins)
         for name in ("report_id", "fact_name", "period", "content_hash", "parser_version"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
@@ -153,6 +161,8 @@ class EvidenceRecord:
             result["period_start"] = self.period_start
         if self.period_basis is not None:
             result["period_basis"] = self.period_basis
+        if self.origin_evidence_ids:
+            result["origin_evidence_ids"] = list(self.origin_evidence_ids)
         return result
 
     @classmethod
@@ -178,6 +188,7 @@ class EvidenceRecord:
             raw_field_name=data.get("raw_field_name"),
             period_start=data.get("period_start"),
             period_basis=data.get("period_basis"),
+            origin_evidence_ids=tuple(data.get("origin_evidence_ids") or ()),
         )
 
     @property

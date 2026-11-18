@@ -102,6 +102,7 @@ class EvidenceReference:
     excerpt: str = ""
     period_start: str | None = None
     period_basis: str | None = None
+    origin_evidence_ids: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         result = {
@@ -120,6 +121,8 @@ class EvidenceReference:
             result["period_start"] = self.period_start
         if self.period_basis is not None:
             result["period_basis"] = self.period_basis
+        if self.origin_evidence_ids:
+            result["origin_evidence_ids"] = list(self.origin_evidence_ids)
         return result
 
     @classmethod
@@ -132,6 +135,7 @@ class EvidenceReference:
             str(data.get("fact_name") or ""), str(data.get("label") or ""),
             str(data.get("excerpt") or ""),
             data.get("period_start"), data.get("period_basis"),
+            tuple(data.get("origin_evidence_ids") or ()),
         )
 
 

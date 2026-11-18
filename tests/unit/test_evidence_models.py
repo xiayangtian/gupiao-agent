@@ -87,6 +87,22 @@ def test_period_metadata_roundtrips_without_changing_legacy_identity():
     assert quarter.stable_id != legacy.stable_id
 
 
+def test_reconstructed_evidence_preserves_origin_ids_without_changing_legacy_ids():
+    legacy = _record()
+    assert "origin_evidence_ids" not in legacy.to_dict()
+    ids = ("a" * 64, "b" * 64)
+    reconstructed = replace(legacy, origin_evidence_ids=ids)
+    assert reconstructed.to_dict()["origin_evidence_ids"] == list(ids)
+    assert EvidenceRecord.from_dict(reconstructed.to_dict()) == reconstructed
+    assert reconstructed.stable_id != legacy.stable_id
+
+
+@pytest.mark.parametrize("ids", [("invalid",), ("a" * 64, "a" * 64), ("A" * 64,)])
+def test_reconstructed_evidence_rejects_invalid_origin_ids(ids):
+    with pytest.raises(ValueError, match="origin_evidence_ids"):
+        _record(origin_evidence_ids=ids)
+
+
 @pytest.mark.parametrize("fields", [
     {"period_start": "2026-01-01", "period_basis": "single_quarter"},
     {"period_start": "not-a-date", "period_basis": "single_quarter"},

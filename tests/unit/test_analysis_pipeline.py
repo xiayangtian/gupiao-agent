@@ -983,8 +983,13 @@ def test_comparable_ocr_evidence_updates_only_affected_existing_topic(tmp_path, 
             return StructuredFetchResult(records, ["fake"], {})
     class Ocr:
         def enrich(self, pdf_path, report_id, pages):
-            return [replace(_record("ocr-income", source_type=SourceType.OCR_TABLE, page=pages[0]),
+            origins = [replace(_record(f"block-{i}", source_type=SourceType.OCR_TABLE, page=pages[0]),
+                               entity_scope=EntityScope.UNKNOWN, fact_name="ocr_table_cell", value=None, period="unknown",
+                               source_locator=SourceLocator(provider="ocr", page=pages[0], bbox=(i, i, i+10, i+10), record_id=f"block-{i}"))
+                       for i in range(3)]
+            return [*origins, replace(_record("ocr-income", source_type=SourceType.OCR_TABLE, page=pages[0]),
                             period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported", raw_field_name="ocr_reconstructed_financial_row",
+                            origin_evidence_ids=tuple(item.stable_id for item in origins),
                             source_locator=SourceLocator(provider="ocr", page=pages[0], bbox=(1, 2, 30, 40), record_id="row"))]
     class RecordingAnalyzer(FakeInsightAnalyzer):
         def __init__(self):
@@ -1029,22 +1034,35 @@ def test_comparable_ocr_evidence_updates_only_affected_existing_topic(tmp_path, 
     assert persisted.to_dict()["sections"] == result.to_dict()["sections"]
 
 
+def test_evidence_catalog_preserves_reconstructed_row_origins():
+    from financial_report_fetcher.analysis_result import EvidenceReference
+    row = replace(_record("row"), origin_evidence_ids=("a" * 64, "b" * 64))
+    catalog = ProgressiveAnalysisPipeline._catalog([row])
+    assert catalog[row.stable_id].to_dict()["origin_evidence_ids"] == ["a" * 64, "b" * 64]
+    assert EvidenceReference.from_dict(catalog[row.stable_id].to_dict()).origin_evidence_ids == ("a" * 64, "b" * 64)
+
+
 @pytest.mark.parametrize("change", [
     {"entity_scope": EntityScope.UNKNOWN}, {"period": "2024-12-31", "period_start": "2024-01-01"},
     {"report_id": "other-report"}, {"period_basis": None, "period_start": None},
     {"extraction_confidence": 0.4}, {"value": None}, {"adjustment_state": None},
-    {"raw_field_name": None}, {"verification_state": VerificationState.SINGLE_SOURCE},
+    {"raw_field_name": None}, {"verification_state": VerificationState.SINGLE_SOURCE}, {"origin_evidence_ids": ()},
     {"source_locator": SourceLocator(provider="ocr", page=1, record_id="no-box")},
     {"source_locator": SourceLocator(provider="ocr", page=1, bbox=(0, 0, float("nan"), 10), record_id="bad")},
 ])
 def test_ambiguous_ocr_evidence_never_triggers_theme_update(change):
     original = replace(_record("anchor"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")
     candidate = InsightCandidate("income", "收入", "摘要", (), (original.stable_id,), 20, 15)
+    origins = [replace(_record(f"block-{i}", source_type=SourceType.OCR_TABLE, page=1), entity_scope=EntityScope.UNKNOWN,
+                       fact_name="ocr_table_cell", value=None, period="unknown",
+                       source_locator=SourceLocator(provider="ocr", page=1, bbox=(i, i, i+10, i+10), record_id=f"block-{i}"))
+               for i in range(3)]
     base = replace(_record("ocr", source_type=SourceType.OCR_TABLE, page=1),
                    period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported",
                    raw_field_name="ocr_reconstructed_financial_row", verification_state=VerificationState.VERIFIED,
+                   origin_evidence_ids=tuple(item.stable_id for item in origins),
                    source_locator=SourceLocator(provider="ocr", page=1, bbox=(1, 2, 30, 40), record_id="row"))
-    assert not ProgressiveAnalysisPipeline._matching_ocr_evidence(candidate, {original.stable_id: original}, [replace(base, **change)], original.report_id, original.period)
+    assert not ProgressiveAnalysisPipeline._matching_ocr_evidence(candidate, {original.stable_id: original}, [*origins, replace(base, **change)], original.report_id, original.period)
 
 
 def test_ocr_theme_update_rejects_matching_evidence_from_wrong_report():
@@ -1054,6 +1072,15 @@ def test_ocr_theme_update_rejects_matching_evidence_from_wrong_report():
                   verification_state=VerificationState.VERIFIED,
                   source_locator=SourceLocator(provider="ocr", page=1, bbox=(1, 2, 30, 40), record_id="row"))
     assert not ProgressiveAnalysisPipeline._matching_ocr_evidence(candidate, {anchor.stable_id: anchor}, [ocr], "requested-report", "2025-12-31")
+
+
+def test_ocr_theme_update_rejects_missing_origin_blocks():
+    anchor = replace(_record("anchor"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")
+    candidate = InsightCandidate("income", "收入", "摘要", (), (anchor.stable_id,), 20, 15)
+    ocr = replace(anchor, source_type=SourceType.OCR_TABLE, raw_field_name="ocr_reconstructed_financial_row",
+                  origin_evidence_ids=("a" * 64, "b" * 64, "c" * 64), verification_state=VerificationState.VERIFIED,
+                  source_locator=SourceLocator(provider="ocr", page=1, bbox=(1, 2, 30, 40), record_id="row"))
+    assert not ProgressiveAnalysisPipeline._matching_ocr_evidence(candidate, {anchor.stable_id: anchor}, [ocr], anchor.report_id, anchor.period)
 
 
 def test_pipeline_persists_visualizations_and_emits_ready_event(tmp_path):

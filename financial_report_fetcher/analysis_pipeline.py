@@ -588,6 +588,7 @@ class ProgressiveAnalysisPipeline:
                 excerpt=cls._catalog_excerpt(record),
                 period_start=record.period_start if period_basis_for_record(record) != "invalid" else None,
                 period_basis=period_basis_for_record(record) if period_basis_for_record(record) not in {"unknown", "invalid"} else None,
+                origin_evidence_ids=record.origin_evidence_ids,
             )
             for record in records
         }
@@ -680,6 +681,7 @@ class ProgressiveAnalysisPipeline:
     def _matching_ocr_evidence(candidate, original, enriched, report_id, period):
         """只为可证明同一财务事实的定位 OCR 行触发主题更新。"""
         anchors = [original[item] for item in candidate.evidence_ids if item in original]
+        available = {**original, **{record.stable_id: record for record in enriched}}
         matched = []
         for record in enriched:
             box = record.source_locator.bbox
@@ -694,6 +696,21 @@ class ProgressiveAnalysisPipeline:
                     or not all(math.isfinite(coordinate) for coordinate in box)
                     or box[0] >= box[2] or box[1] >= box[3]
                     or not record.unit or not record.currency or not record.adjustment_state):
+                continue
+            if len(record.origin_evidence_ids) < 3:
+                continue
+            origins = [available.get(item) for item in record.origin_evidence_ids]
+            if any(
+                origin is None or origin.stable_id == record.stable_id or origin.origin_evidence_ids
+                or origin.source_type not in {SourceType.OCR_TEXT, SourceType.OCR_TABLE}
+                or origin.report_id != report_id or origin.source_locator.page != record.source_locator.page
+                or origin.source_locator.provider != record.source_locator.provider or origin.extraction_confidence < 0.8
+                or not origin.source_locator.bbox
+                or not all(math.isfinite(coordinate) for coordinate in origin.source_locator.bbox)
+                or origin.source_locator.bbox[0] >= origin.source_locator.bbox[2]
+                or origin.source_locator.bbox[1] >= origin.source_locator.bbox[3]
+                for origin in origins
+            ):
                 continue
             for anchor in anchors:
                 if (anchor.verification_state is not VerificationState.CONFLICT
