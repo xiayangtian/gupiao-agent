@@ -740,6 +740,36 @@ def test_unavailable_ocr_is_attempted_once_and_all_pages_are_reported(tmp_path):
     assert [data["page"] for kind, data in events if kind == "extraction.page_completed"] == [1, 2, 3]
 
 
+def test_repeated_ocr_timeouts_skip_remaining_pages_but_keep_all_page_statuses(tmp_path):
+    class TimedOutOcr:
+        calls = []
+        def enrich(self, pdf_path, report_id, pages):
+            self.calls.append(pages[0])
+            raise TimeoutError("timeout")
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = TimedOutOcr()
+    events = []
+    records, errors = pipeline._enrich_ocr(_request(), [1, 2, 3, 4], lambda *args: events.append(args), Event())
+    assert not records and pipeline.ocr_engine.calls == [1, 2]
+    assert [(error.code, error.item_id) for error in errors] == [
+        ("OCR_PAGE_FAILED", "1"), ("OCR_PAGE_FAILED", "2"),
+        ("OCR_TIMEOUT_SKIPPED", "3"), ("OCR_TIMEOUT_SKIPPED", "4")]
+    assert [data["status"] for kind, data in events if kind == "extraction.page_completed"] == ["failed", "failed", "skipped", "skipped"]
+
+
+def test_successful_ocr_page_resets_timeout_count(tmp_path):
+    class IntermittentOcr:
+        def enrich(self, pdf_path, report_id, pages):
+            if pages[0] in {1, 3}:
+                raise TimeoutError("timeout")
+            return [_record(f"page-{pages[0]}", source_type=SourceType.OCR_TEXT, page=pages[0])]
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = IntermittentOcr()
+    records, errors = pipeline._enrich_ocr(_request(), [1, 2, 3, 4], lambda *_: None, Event())
+    assert [record.source_locator.page for record in records] == [2, 4]
+    assert [error.item_id for error in errors] == ["1", "3"]
+
+
 def test_pipeline_ocr_cancellation_is_not_recorded_as_failure(tmp_path):
     from financial_report_fetcher.evidence.ocr import OcrCancelled
     class CancellingOcr:

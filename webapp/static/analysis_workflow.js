@@ -705,7 +705,7 @@
           return error && error.stage === 'ocr'
             && (error.code === 'OCR_PAGE_FAILED' || error.code === 'OCR_NO_CONTENT'
                 || error.code === 'OCR_VISUAL_PAGE_LIMIT' || error.code === 'OCR_UNAVAILABLE'
-                || error.code === 'OCR_CHART_FAILED')
+                || error.code === 'OCR_CHART_FAILED' || error.code === 'OCR_TIMEOUT_SKIPPED')
             && /^[1-9]\d{0,5}$/.test(String(error.item_id || ''));
         }).map(function (error) { return Number(error.item_id); })))
         .sort(function (left, right) { return left - right; });

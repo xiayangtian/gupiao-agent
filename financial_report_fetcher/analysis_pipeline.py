@@ -685,9 +685,17 @@ class ProgressiveAnalysisPipeline:
         records: list[EvidenceRecord] = []
         errors: list[AnalysisError] = []
         unavailable: str | None = None
+        consecutive_timeouts = 0
         for page in pages:
             if stop_event.is_set():
                 break
+            if consecutive_timeouts >= 2:
+                errors.append(AnalysisError(
+                    stage="ocr", item_id=str(page), code="OCR_TIMEOUT_SKIPPED",
+                    message="连续识别超时，本页未处理，请结合原文核对。", retryable=True,
+                ))
+                emit("extraction.page_completed", {"phase": "ocr", "page": page, "status": "skipped"})
+                continue
             emit("extraction.page_started", {"phase": "ocr", "page": page})
             try:
                 if unavailable is not None:
@@ -700,6 +708,7 @@ class ProgressiveAnalysisPipeline:
                     break
                 raise
             except Exception as exc:
+                consecutive_timeouts = consecutive_timeouts + 1 if isinstance(exc, TimeoutError) else 0
                 if isinstance(exc, OcrUnavailable):
                     unavailable = str(exc)
                 code = "OCR_UNAVAILABLE" if isinstance(exc, OcrUnavailable) else "OCR_PAGE_FAILED"
@@ -711,6 +720,7 @@ class ProgressiveAnalysisPipeline:
                     "phase": "ocr", "page": page, "status": "failed", "error": str(exc)
                 })
                 continue
+            consecutive_timeouts = 0
             chart_failed = any(record.source_locator.section == "chart_unavailable" for record in page_records)
             if chart_failed:
                 page_records = [record for record in page_records if record.source_locator.section != "chart_unavailable"]
