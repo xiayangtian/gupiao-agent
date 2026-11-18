@@ -70,7 +70,7 @@ def reconstruct_ocr_financial_rows(
     rows = []
     for (page, provider), raw_items in pages.items():
         if any((item.source_type is SourceType.OCR_TABLE
-                or (item.text and re.search(r"利润表|调整|单位", item.text)))
+                or (item.text and re.search(r"利润表|调整|单位|币种", item.text)))
                and (item.extraction_confidence < 0.8 or not item.source_locator.record_id or not _valid_box(item))
                for item in raw_items):
             continue
@@ -80,10 +80,14 @@ def reconstruct_ocr_financial_rows(
         titles = [item for item in texts if item.text and re.fullmatch(r"\s*合并\s*利润表\s*", item.text)]
         other_titles = [item for item in texts if item.text and re.search(r"(?:母公司|合并)\s*(?:利润表|现金流量表|资产负债表)", item.text)]
         units = [item for item in texts if item.text and re.fullmatch(r"\s*单位\s*[:：]\s*人民币元\s*", item.text)]
+        unit_notes = [item for item in texts if item.text and re.match(r"\s*(?:金额)?单位\s*[:：]", item.text)]
+        currency_notes = [item for item in texts if item.text and re.match(r"\s*币种\s*[:：]", item.text)]
         adjustments = [item for item in texts if item.text and re.fullmatch(r"\s*(?:未经调整|调整前|调整后)\s*", item.text)]
         conflicting_adjustments = [item for item in texts if item.text and item not in adjustments
                                    and re.search(r"调整后|经调整|调整前", item.text)]
-        if len(titles) != 1 or len(other_titles) != 1 or len(units) != 1 or len(adjustments) != 1 or conflicting_adjustments:
+        if (len(titles) != 1 or len(other_titles) != 1 or len(units) != 1 or len(unit_notes) != 1
+                or len(currency_notes) > 1 or any(not re.fullmatch(r"\s*币种\s*[:：]\s*人民币\s*", item.text) for item in currency_notes)
+                or len(adjustments) != 1 or conflicting_adjustments):
             continue
         title, unit, adjustment = titles[0], units[0], adjustments[0]
         groups = defaultdict(list)
@@ -99,7 +103,7 @@ def reconstruct_ocr_financial_rows(
             if len(headers) != 1:
                 continue
             header, (start, end) = headers[0]
-            if any(item.source_locator.bbox[3] > header.source_locator.bbox[1] for item in (title, unit, adjustment)):
+            if any(item.source_locator.bbox[3] > header.source_locator.bbox[1] for item in (title, unit, adjustment, *currency_notes)):
                 continue
             header_box = header.source_locator.bbox
             adjustment_box = adjustment.source_locator.bbox
@@ -128,7 +132,7 @@ def reconstruct_ocr_financial_rows(
                 value = candidates[0]
                 if not _is_exact_yuan_value(value):
                     continue
-                origins = (title, unit, adjustment, header, label, value)
+                origins = (title, unit, adjustment, *currency_notes, header, label, value)
                 origin_ids = tuple(item.stable_id for item in origins)
                 if len(set(origin_ids)) != len(origin_ids):
                     continue

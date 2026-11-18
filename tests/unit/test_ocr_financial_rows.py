@@ -143,6 +143,22 @@ def test_mixed_statements_on_page_are_not_combined():
     assert reconstruct_ocr_financial_rows([*records, other], report_id="r1", period="2025-12-31") == []
 
 
+@pytest.mark.parametrize("text", ["单位：万元", "币种：美元"])
+def test_conflicting_unit_or_currency_note_prevents_promotion(text):
+    records = _records()
+    other = replace(records[1], text=text, content_hash="conflicting-unit",
+                    source_locator=replace(records[1].source_locator, record_id="conflicting-unit"))
+    assert reconstruct_ocr_financial_rows([*records, other], report_id="r1", period="2025-12-31") == []
+
+
+def test_explicit_rmb_currency_note_is_kept_in_origins():
+    records = _records()
+    note = replace(records[1], text="币种：人民币", content_hash="currency",
+                   source_locator=replace(records[1].source_locator, record_id="currency"))
+    rows = reconstruct_ocr_financial_rows([*records, note], report_id="r1", period="2025-12-31")
+    assert len(rows) == 1 and note.stable_id in rows[0].origin_evidence_ids
+
+
 def test_adjustment_for_another_column_is_not_inferred_for_current_column():
     records = _records()
     records[2] = replace(records[2], source_locator=replace(records[2].source_locator, bbox=(10, 40, 50, 50)))
