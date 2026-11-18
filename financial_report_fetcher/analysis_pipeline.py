@@ -20,6 +20,7 @@ from .evidence.document import DocumentTextFragment
 from .evidence.ocr import OcrCancelled, OcrUnavailable
 from .evidence.ocr_financial_rows import reconstruct_ocr_financial_rows
 from .evidence.resolver import period_basis_for_record
+from .evidence.structured import StructuredFetchResult
 from .analysis_result import (
     AnalysisDocument,
     AnalysisError,
@@ -857,11 +858,27 @@ class ProgressiveAnalysisPipeline:
         document_future = self.quick_executor.submit(
             _timed_call, self.document_extractor.extract, request.pdf_path, request.report_id
         )
+        pdf_failed = False
         try:
-            structured, structured_fetch_ms = structured_future.result()
-            extracted, pdf_extract_ms = document_future.result()
+            try:
+                structured, structured_fetch_ms = structured_future.result()
+            except Exception:
+                structured = StructuredFetchResult([], [], {"gateway": "数据来源不可用"})
+                structured_fetch_ms = round((perf_counter() - started_at) * 1000, 3)
+            structured_records = [record for record in structured.records
+                                  if record.report_id == request.report_id and record.period == request.period]
+            structured_identity_failed = len(structured_records) != len(structured.records)
+            try:
+                extracted, pdf_extract_ms = document_future.result()
+                if extracted.report_id != request.report_id:
+                    raise ValueError("PDF 证据报告标识不一致")
+            except Exception:
+                if not structured_records:
+                    raise
+                extracted, pdf_extract_ms = None, round((perf_counter() - started_at) * 1000, 3)
+                pdf_failed = True
             resolved = self.resolver.resolve([
-                *structured.records, *self.pdf_records(extracted, request.period)
+                *structured_records, *(self.pdf_records(extracted, request.period) if extracted is not None else ())
             ])
             quick = self.quick_analyzer.analyze(resolved.records, request.interests)
             initial_conflict_ids = {
@@ -876,12 +893,17 @@ class ProgressiveAnalysisPipeline:
             raise
 
         document = self._new_document(request, quick, resolved.records)
+        if pdf_failed:
+            document.errors.append(AnalysisError(
+                stage="pdf", item_id=None, code="PDF_EXTRACTION_FAILED",
+                message="PDF 内容未能读取，已保留其他可用数据。", retryable=True,
+            ))
         if initial_conflict_ids:
             document.errors.append(AnalysisError(
                 stage="evidence", item_id=None, code="EVIDENCE_CONFLICT",
                 message="部分财务证据存在冲突，相关结论需重新核验。", retryable=True,
             ))
-        if not structured.records:
+        if not structured_records:
             document.errors.append(AnalysisError(
                 stage="structured", item_id=None, code="STRUCTURED_NO_DATA",
                 message="未取得结构化财务数据，已使用其他可用证据。", retryable=True,
@@ -890,6 +912,11 @@ class ProgressiveAnalysisPipeline:
             document.errors.append(AnalysisError(
                 stage="structured", item_id=str(provider), code="STRUCTURED_SOURCE_FAILED",
                 message="结构化财务数据来源不可用，已保留其他可用证据。", retryable=True,
+            ))
+        if structured_identity_failed:
+            document.errors.append(AnalysisError(
+                stage="structured", item_id="identity", code="STRUCTURED_SOURCE_FAILED",
+                message="部分结构化数据与所选报告不匹配，已排除。", retryable=True,
             ))
         document.performance = {
             "structured_fetch_ms": structured_fetch_ms,
@@ -920,7 +947,7 @@ class ProgressiveAnalysisPipeline:
         emit("job.stage_changed", {"stage": "deep_processing"})
         ocr_pages: list[int] = []
         visual_pages = []
-        if self.config.ocr_enabled:
+        if self.config.ocr_enabled and extracted is not None:
             for page in extracted.pages:
                 if not page.needs_ocr:
                     continue
@@ -965,7 +992,7 @@ class ProgressiveAnalysisPipeline:
         visualization_future = None
         cell_records = []
         topic_ids = self.visualization_topic_ids(ranked.details)
-        if self.structure_visualizer is not None and topic_ids:
+        if self.structure_visualizer is not None and topic_ids and extracted is not None:
             try:
                 cell_records = self.visualization_cell_records(extracted, request.period)
                 visualization_future = self.deep_executor.submit(

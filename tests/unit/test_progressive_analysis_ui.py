@@ -149,6 +149,16 @@ def test_partial_report_explains_structured_source_failure():
     assert "私密错误" not in result["html"]
 
 
+def test_pdf_extraction_failure_is_visible_with_structured_results():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'partial',sections:[],
+        errors:[{{stage:'pdf',code:'PDF_EXTRACTION_FAILED'}}]}});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert "PDF 内容未能读取" in result["html"]
+
+
 def test_fast_result_shows_source_failure_while_details_continue():
     result = _run_node(f"""
       const workflow = require({json.dumps(str(WORKFLOW_JS))});

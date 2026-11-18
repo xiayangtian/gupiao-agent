@@ -753,6 +753,71 @@ def test_no_structured_data_is_not_reported_as_fully_complete(tmp_path):
     assert any(error.code == "STRUCTURED_NO_DATA" for error in result.errors)
 
 
+def test_structured_gateway_exception_does_not_discard_pdf_quick_result(tmp_path):
+    class BrokenGateway:
+        def fetch(self, company_code, period, report_id):
+            raise RuntimeError("private gateway failure")
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.structured_gateway = BrokenGateway()
+    events = []
+    result = pipeline.run(_request(), lambda *args: events.append(args), Event())
+    assert result.stage == "partial" and result.quick is not None
+    assert any(error.code == "STRUCTURED_SOURCE_FAILED" for error in result.errors)
+    assert any(error.code == "STRUCTURED_NO_DATA" for error in result.errors)
+    assert any(kind == "quick.ready" for kind, _ in events)
+    assert "private gateway failure" not in json.dumps(result.to_dict(), ensure_ascii=False)
+
+
+def test_pdf_extraction_failure_preserves_available_structured_quick_result(tmp_path):
+    class BrokenExtractor:
+        def extract(self, pdf_path, report_id):
+            raise RuntimeError("private PDF path")
+    pipeline, _ = _pipeline(tmp_path, extractor=BrokenExtractor())
+    events = []
+    result = pipeline.run(_request(), lambda *args: events.append(args), Event())
+    assert result.stage == "partial" and result.quick is not None
+    assert any(error.code == "PDF_EXTRACTION_FAILED" for error in result.errors)
+    assert any(kind == "quick.ready" for kind, _ in events)
+    assert not any(kind == "extraction.page_started" for kind, _ in events)
+    assert "private PDF path" not in json.dumps(result.to_dict(), ensure_ascii=False)
+
+
+def test_pdf_and_structured_source_failure_remains_failed(tmp_path):
+    class BrokenExtractor:
+        def extract(self, pdf_path, report_id):
+            raise RuntimeError("failed")
+    class EmptyGateway:
+        def fetch(self, company_code, period, report_id):
+            return StructuredFetchResult([], [], {})
+    pipeline, _ = _pipeline(tmp_path, extractor=BrokenExtractor())
+    pipeline.structured_gateway = EmptyGateway()
+    with pytest.raises(RuntimeError):
+        pipeline.run(_request(), lambda *_: None, Event())
+
+
+@pytest.mark.parametrize("change", [{"report_id": "other-company"}, {"period": "2024-12-31"}])
+def test_structured_records_for_wrong_report_are_not_used(change, tmp_path):
+    class MismatchedGateway:
+        def fetch(self, company_code, period, report_id):
+            return StructuredFetchResult([replace(_record("wrong"), **change)], ["fake"], {})
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.structured_gateway = MismatchedGateway()
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert result.stage == "partial"
+    assert all(ref.source_type is not SourceType.STRUCTURED for ref in result.evidence_catalog.values())
+    assert any(error.code == "STRUCTURED_SOURCE_FAILED" for error in result.errors)
+
+
+def test_pdf_extraction_for_wrong_report_cannot_enter_evidence(tmp_path):
+    class MismatchedExtractor:
+        def extract(self, pdf_path, report_id):
+            return replace(FakeExtractor().extract(pdf_path, report_id), report_id="other-report")
+    pipeline, _ = _pipeline(tmp_path, extractor=MismatchedExtractor())
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert result.stage == "partial" and any(error.code == "PDF_EXTRACTION_FAILED" for error in result.errors)
+    assert all(ref.source_type is not SourceType.PDF_TEXT for ref in result.evidence_catalog.values())
+
+
 def test_initial_conflicting_evidence_is_not_emitted_as_a_quick_conclusion(tmp_path):
     class ConflictingGateway:
         def fetch(self, company_code, period, report_id):
