@@ -702,6 +702,7 @@
       var ocrUnavailable = errors.some(function (error) { return error && error.code === 'OCR_UNAVAILABLE'; });
       var structuredUnavailable = errors.some(function (error) { return error && error.code === 'STRUCTURED_SOURCE_FAILED'; });
       var structuredEmpty = errors.some(function (error) { return error && error.code === 'STRUCTURED_NO_DATA'; });
+      var evidenceConflict = errors.some(function (error) { return error && (error.code === 'EVIDENCE_CONFLICT' || error.code === 'evidence_conflict'); });
       var ocrPages = Array.from(new Set(errors
         .filter(function (error) {
           return error && error.stage === 'ocr'
@@ -719,6 +720,7 @@
         + (ocrUnavailable ? '本机 OCR 未安装或不可用。' : '')
         + (structuredUnavailable ? '结构化财务数据部分不可用。' : '')
         + (structuredEmpty ? '未取得结构化财务数据。' : '')
+        + (evidenceConflict ? '部分数据来源存在冲突，请核对原文。' : '')
         + escapeMarkup(pageText) + '</p>';
     }
     return partialNotice + '<div class="analysis-result-tabs" role="tablist">'

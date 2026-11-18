@@ -751,6 +751,23 @@ def test_no_structured_data_is_not_reported_as_fully_complete(tmp_path):
     assert any(error.code == "STRUCTURED_NO_DATA" for error in result.errors)
 
 
+def test_initial_conflicting_evidence_is_not_emitted_as_a_quick_conclusion(tmp_path):
+    class ConflictingGateway:
+        def fetch(self, company_code, period, report_id):
+            first = replace(_record("first"), period_basis="cumulative", period_start="2025-01-01")
+            second = replace(_record("second"), value=Decimal("120"), period_basis="cumulative",
+                             period_start="2025-01-01", source_locator=SourceLocator(provider="other", record_id="other"))
+            return StructuredFetchResult([first, second], ["fake", "other"], {})
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.structured_gateway = ConflictingGateway()
+    events = []
+    result = pipeline.run(_request(), lambda *args: events.append(args), Event())
+    assert result.stage == "partial"
+    assert any(error.code == "EVIDENCE_CONFLICT" for error in result.errors)
+    assert not any(error.code == "evidence_conflict" for error in result.errors)
+    assert next(payload for kind, payload in events if kind == "quick.ready")["quick"]["conclusions"] == []
+
+
 def test_unavailable_ocr_is_attempted_once_and_all_pages_are_reported(tmp_path):
     from financial_report_fetcher.evidence.ocr import OcrUnavailable
     class MissingOcr:

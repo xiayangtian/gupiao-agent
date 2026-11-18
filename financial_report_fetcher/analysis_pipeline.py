@@ -786,11 +786,23 @@ class ProgressiveAnalysisPipeline:
             ])
             cell_records = self.visualization_cell_records(extracted, request.period)
             quick = self.quick_analyzer.analyze(resolved.records, request.interests)
+            initial_conflict_ids = {
+                record.stable_id for record in resolved.records
+                if record.verification_state is VerificationState.CONFLICT
+            }
+            if initial_conflict_ids:
+                quick.conclusions = [conclusion for conclusion in quick.conclusions
+                                     if not initial_conflict_ids.intersection(conclusion.evidence_ids)]
         except Exception as exc:
             emit("job.failed", {"stage": "fast_processing", "error": str(exc)})
             raise
 
         document = self._new_document(request, quick, resolved.records)
+        if initial_conflict_ids:
+            document.errors.append(AnalysisError(
+                stage="evidence", item_id=None, code="EVIDENCE_CONFLICT",
+                message="部分财务证据存在冲突，相关结论需重新核验。", retryable=True,
+            ))
         if not structured.records:
             document.errors.append(AnalysisError(
                 stage="structured", item_id=None, code="STRUCTURED_NO_DATA",
@@ -964,7 +976,7 @@ class ProgressiveAnalysisPipeline:
                 record.stable_id for record in merged.records
                 if record.verification_state is VerificationState.CONFLICT
             }
-            if conflict_ids:
+            if conflict_ids - initial_conflict_ids:
                 if document.quick is not None:
                     document.quick.conclusions = [
                         item for item in document.quick.conclusions

@@ -142,6 +142,16 @@ def test_partial_report_distinguishes_empty_structured_data_from_failure():
     assert "结构化财务数据部分不可用" not in result["html"]
 
 
+def test_partial_report_explains_evidence_conflicts():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'partial', sections:[],
+        errors:[{{stage:'evidence',code:'EVIDENCE_CONFLICT'}}]}});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert "部分数据来源存在冲突" in result["html"]
+
+
 def test_structured_source_uses_persisted_period_metadata_for_other_providers():
     result = _run_node(
         f"""
