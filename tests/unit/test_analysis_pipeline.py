@@ -723,6 +723,34 @@ def test_missing_ocr_dependency_has_distinct_user_safe_error(tmp_path):
     assert any(error.code == "OCR_UNAVAILABLE" and error.item_id == "1" for error in result.errors)
 
 
+def test_structured_provider_failure_preserves_results_and_marks_partial(tmp_path):
+    class PartialGateway:
+        def fetch(self, company_code, period, report_id):
+            return StructuredFetchResult([_record()], ["fake"], {"other": "private provider error"})
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.structured_gateway = PartialGateway()
+    events = []
+    result = pipeline.run(_request(), lambda *args: events.append(args), Event())
+    assert result.stage == "partial" and result.quick is not None
+    assert any(error.code == "STRUCTURED_SOURCE_FAILED" and error.item_id == "other" for error in result.errors)
+    assert "private provider error" not in json.dumps(result.to_dict(), ensure_ascii=False)
+    assert events[-1][0] == "job.partial"
+    persisted = load_analysis_document(tmp_path / "analysis-1.json")
+    assert persisted.stage == "partial"
+    assert any(error.code == "STRUCTURED_SOURCE_FAILED" for error in persisted.errors)
+
+
+def test_no_structured_data_is_not_reported_as_fully_complete(tmp_path):
+    class EmptyGateway:
+        def fetch(self, company_code, period, report_id):
+            return StructuredFetchResult([], [], {})
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.structured_gateway = EmptyGateway()
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert result.stage == "partial" and result.quick is not None
+    assert any(error.code == "STRUCTURED_NO_DATA" for error in result.errors)
+
+
 def test_unavailable_ocr_is_attempted_once_and_all_pages_are_reported(tmp_path):
     from financial_report_fetcher.evidence.ocr import OcrUnavailable
     class MissingOcr:

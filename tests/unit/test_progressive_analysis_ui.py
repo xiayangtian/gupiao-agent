@@ -120,6 +120,28 @@ def test_partial_report_explains_missing_local_ocr():
     assert "第 60 页未完成识别" in result["html"]
 
 
+def test_partial_report_explains_structured_source_failure():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'partial', sections:[],
+        errors:[{{stage:'structured',code:'STRUCTURED_SOURCE_FAILED',item_id:'other',message:'私密错误'}}]}});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert "结构化财务数据部分不可用" in result["html"]
+    assert "私密错误" not in result["html"]
+
+
+def test_partial_report_distinguishes_empty_structured_data_from_failure():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'partial', sections:[],
+        errors:[{{stage:'structured',code:'STRUCTURED_NO_DATA'}}]}});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert "未取得结构化财务数据" in result["html"]
+    assert "结构化财务数据部分不可用" not in result["html"]
+
+
 def test_structured_source_uses_persisted_period_metadata_for_other_providers():
     result = _run_node(
         f"""

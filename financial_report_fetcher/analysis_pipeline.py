@@ -791,6 +791,16 @@ class ProgressiveAnalysisPipeline:
             raise
 
         document = self._new_document(request, quick, resolved.records)
+        if not structured.records:
+            document.errors.append(AnalysisError(
+                stage="structured", item_id=None, code="STRUCTURED_NO_DATA",
+                message="未取得结构化财务数据，已使用其他可用证据。", retryable=True,
+            ))
+        for provider in structured.failures:
+            document.errors.append(AnalysisError(
+                stage="structured", item_id=str(provider), code="STRUCTURED_SOURCE_FAILED",
+                message="结构化财务数据来源不可用，已保留其他可用证据。", retryable=True,
+            ))
         document.performance = {
             "structured_fetch_ms": structured_fetch_ms,
             "pdf_extract_ms": pdf_extract_ms,

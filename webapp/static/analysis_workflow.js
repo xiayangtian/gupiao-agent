@@ -700,6 +700,8 @@
     if (current.stage === 'partial') {
       var errors = Array.isArray(current.errors) ? current.errors : [];
       var ocrUnavailable = errors.some(function (error) { return error && error.code === 'OCR_UNAVAILABLE'; });
+      var structuredUnavailable = errors.some(function (error) { return error && error.code === 'STRUCTURED_SOURCE_FAILED'; });
+      var structuredEmpty = errors.some(function (error) { return error && error.code === 'STRUCTURED_NO_DATA'; });
       var ocrPages = Array.from(new Set(errors
         .filter(function (error) {
           return error && error.stage === 'ocr'
@@ -715,6 +717,8 @@
         : '部分内容未能完成，请结合原文核对。';
       partialNotice = '<p class="analysis-partial-notice" role="status">分析部分完成。'
         + (ocrUnavailable ? '本机 OCR 未安装或不可用。' : '')
+        + (structuredUnavailable ? '结构化财务数据部分不可用。' : '')
+        + (structuredEmpty ? '未取得结构化财务数据。' : '')
         + escapeMarkup(pageText) + '</p>';
     }
     return partialNotice + '<div class="analysis-result-tabs" role="tablist">'
