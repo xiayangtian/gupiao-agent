@@ -1080,6 +1080,19 @@ def test_ocr_financial_row_reconstruction_drives_verified_topic_update(tmp_path,
     assert any(kind == "section.updated" for kind, _ in events)
 
 
+def test_ocr_row_cannot_self_verify_against_text_from_same_pdf():
+    from financial_report_fetcher.evidence.ocr_financial_rows import reconstruct_ocr_financial_rows
+    from tests.unit.test_ocr_financial_rows import _records
+    rows = reconstruct_ocr_financial_rows(_records(), report_id="r1", period="2025-12-31")
+    row = rows[0]
+    pdf_text = replace(row, source_type=SourceType.PDF_TEXT, raw_field_name="营业总收入",
+                       origin_evidence_ids=(), source_locator=SourceLocator(provider="pdf", page=1, record_id="pdf"))
+    assert not ProgressiveAnalysisPipeline._reconstructed_row_matches_sources(row, [pdf_text])
+    same_provider = replace(pdf_text, source_type=SourceType.STRUCTURED,
+                            source_locator=SourceLocator(provider=row.source_locator.provider, record_id="same"))
+    assert not ProgressiveAnalysisPipeline._reconstructed_row_matches_sources(row, [same_provider])
+
+
 @pytest.mark.parametrize("change", [
     {"entity_scope": EntityScope.UNKNOWN}, {"period": "2024-12-31", "period_start": "2024-01-01"},
     {"report_id": "other-report"}, {"period_basis": None, "period_start": None},

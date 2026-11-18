@@ -693,7 +693,11 @@ class ProgressiveAnalysisPipeline:
                       and record.adjustment_state == row.adjustment_state
                       and period_basis_for_record(record) == period_basis_for_record(row)
                       and record.period_start == row.period_start]
-        return bool(fields and comparable and all(record.raw_field_name in fields for record in comparable))
+        return bool(fields and comparable and all(
+            record.source_type is SourceType.STRUCTURED and record.source_locator.provider
+            and record.source_locator.provider != row.source_locator.provider and record.raw_field_name in fields
+            for record in comparable
+        ))
 
     @staticmethod
     def _matching_ocr_evidence(candidate, original, enriched, report_id, period):
