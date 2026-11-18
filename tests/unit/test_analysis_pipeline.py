@@ -723,6 +723,23 @@ def test_missing_ocr_dependency_has_distinct_user_safe_error(tmp_path):
     assert any(error.code == "OCR_UNAVAILABLE" and error.item_id == "1" for error in result.errors)
 
 
+def test_unavailable_ocr_is_attempted_once_and_all_pages_are_reported(tmp_path):
+    from financial_report_fetcher.evidence.ocr import OcrUnavailable
+    class MissingOcr:
+        calls = 0
+        def enrich(self, pdf_path, report_id, pages):
+            self.calls += 1
+            raise OcrUnavailable("OCR environment unavailable")
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.ocr_engine = MissingOcr()
+    events = []
+    records, errors = pipeline._enrich_ocr(_request(), [1, 2, 3], lambda *args: events.append(args), Event())
+    assert records == []
+    assert pipeline.ocr_engine.calls == 1
+    assert [(error.code, error.item_id) for error in errors] == [("OCR_UNAVAILABLE", str(page)) for page in (1, 2, 3)]
+    assert [data["page"] for kind, data in events if kind == "extraction.page_completed"] == [1, 2, 3]
+
+
 def test_pipeline_ocr_cancellation_is_not_recorded_as_failure(tmp_path):
     from financial_report_fetcher.evidence.ocr import OcrCancelled
     class CancellingOcr:

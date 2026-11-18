@@ -684,11 +684,14 @@ class ProgressiveAnalysisPipeline:
     ) -> tuple[list[EvidenceRecord], list[AnalysisError]]:
         records: list[EvidenceRecord] = []
         errors: list[AnalysisError] = []
+        unavailable: str | None = None
         for page in pages:
             if stop_event.is_set():
                 break
             emit("extraction.page_started", {"phase": "ocr", "page": page})
             try:
+                if unavailable is not None:
+                    raise OcrUnavailable(unavailable)
                 cancellable = getattr(self.ocr_engine, "enrich_cancellable", None)
                 page_records = (cancellable(request.pdf_path, request.report_id, [page], stop_event)
                                 if callable(cancellable) else self.ocr_engine.enrich(request.pdf_path, request.report_id, [page]))
@@ -697,6 +700,8 @@ class ProgressiveAnalysisPipeline:
                     break
                 raise
             except Exception as exc:
+                if isinstance(exc, OcrUnavailable):
+                    unavailable = str(exc)
                 code = "OCR_UNAVAILABLE" if isinstance(exc, OcrUnavailable) else "OCR_PAGE_FAILED"
                 errors.append(AnalysisError(
                     stage="ocr", item_id=str(page), code=code,
