@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 import re
 from typing import Mapping, Sequence
 
@@ -21,10 +21,18 @@ def values_match(
     if (not relative_tolerance.is_finite() or not absolute_tolerance.is_finite()
             or relative_tolerance < 0 or absolute_tolerance < 0):
         raise ValueError("容差必须是非负有限数")
-    return abs(a - b) <= max(
-        max(abs(a), abs(b)) * relative_tolerance,
-        absolute_tolerance,
-    )
+    if not a.is_finite() or not b.is_finite():
+        return False
+    if a == b:
+        return True
+    try:
+        return abs(a - b) <= max(
+            max(abs(a), abs(b)) * relative_tolerance,
+            absolute_tolerance,
+        )
+    except DecimalException:
+        # 超出十进制上下文时无法可靠比较，不能误判为一致。
+        return False
 
 
 def _absolute_tolerance_for_unit(unit: str | None) -> Decimal:

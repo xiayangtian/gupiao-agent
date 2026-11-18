@@ -83,6 +83,15 @@ def test_nonfinite_tolerances_are_rejected(invalid):
         values_match(Decimal("1"), Decimal("2"), Decimal("0.1"), Decimal(invalid))
 
 
+def test_extreme_finite_values_do_not_crash_or_falsely_match():
+    huge = Decimal("1e999999999")
+    assert not values_match(huge, Decimal("1"), Decimal("0.001"))
+    assert values_match(huge, huge, Decimal("0.001"))
+    first = replace(_record("1e999999999", provider="akshare"), period_basis="cumulative", period_start="2025-01-01")
+    second = replace(_record("1", provider="other"), period_basis="cumulative", period_start="2025-01-01")
+    assert len(EvidenceResolver().resolve([first, second]).conflicts) == 1
+
+
 def test_duplicate_records_from_one_provider_do_not_self_verify():
     """同一提供方的重复数据不能伪装成交叉验证。"""
     first = _record("100", provider="akshare")
