@@ -100,15 +100,16 @@
 
 | 项目 | 定位信息 |
 | --- | --- |
-| 核心代码 | `financial_report_fetcher/analyzer.py`、`analysis_ai.py`、`analysis_interests.py`、`analysis_pipeline.py`、`analysis_result.py`、`facts.py`、`financial_calculations.py`、`financial_report_fetcher/evidence/models.py`、`financial_report_fetcher/evidence/resolver.py`、`financial_report_fetcher/evidence/ocr.py`、`financial_report_fetcher/evidence/ocr_worker.py`、`financial_report_fetcher/evidence/structured.py` |
+| 核心代码 | `financial_report_fetcher/analyzer.py`、`analysis_ai.py`、`analysis_interests.py`、`analysis_pipeline.py`、`analysis_result.py`、`facts.py`、`financial_calculations.py`、`financial_report_fetcher/evidence/models.py`、`financial_report_fetcher/evidence/resolver.py`、`financial_report_fetcher/evidence/ocr.py`、`financial_report_fetcher/evidence/ocr_worker.py`、`financial_report_fetcher/evidence/ocr_financial_rows.py`、`financial_report_fetcher/evidence/structured.py` |
 | 前端 | `webapp/static/analysis_workflow.js`、`webapp/static/analysis_visualizations.js`、`webapp/static/app.js` |
 | 数据契约 | `Evidence`、`FinancialFact`、`ValidationSummary`；当前分析文档为 `schema_version=3`（含可视化时为 `4`），携带 `evidence_catalog` / `evidence_summary` 与 `facts` / `validation`；`schema_version=2` 仅为旧版 `AnalysisReport` 兼容路径，读取时归入 `LegacyAnalysisDocument` |
 | 关键不变量 | 数值事实须经过有限值、期间、单位和范围校验；证据冲突不得伪造单一确定结论；OCR 失败时保留已完成内容并标记降级 |
-| 验证 | `tests/unit/test_s8_repairs.py`、`tests/unit/test_analysis_pipeline.py`、`test_analysis_result.py`、`test_facts.py`、`test_evidence_models.py`、`test_evidence_resolver.py`、`test_ocr_enrichment.py`、`test_structured_data.py`、`tests/quality/test_financial_artifact_evaluation.py` |
+| 验证 | `tests/unit/test_s8_repairs.py`、`tests/unit/test_analysis_pipeline.py`、`test_analysis_result.py`、`test_facts.py`、`test_evidence_models.py`、`test_evidence_resolver.py`、`test_ocr_enrichment.py`、`test_ocr_financial_rows.py`、`test_structured_data.py`、`tests/quality/test_financial_artifact_evaluation.py` |
 | 设计与记录 | [动态证据化财报分析](superpowers/specs/2026-09-01-动态证据化财报分析-design.md)、[财务结构可视化](superpowers/specs/2026-09-10-财务结构可视化-design.md) |
 
 **变更记录**
 
+- `73dd73f`：对单页、单表、明确单季度合并利润表、人民币元及当前列调整口径的高置信 OCR 片段保守重组营业总收入、净利润和归母净利润；原始字段语义与独立来源一致且交叉核验后才参与主题更新，来源片段可追溯到原页。多表、错列、低置信或口径不明不升级；OCR 块置信度改为同文本同位置匹配，解析版本 v3。合成链路及事件、历史等回归 381 passed；尚未用真实扫描报告验证，覆盖范围有限。
 - `7237718`：重组证据可保存原始 OCR 片段标识，旧证据 ID 保持不变；主题更新检查至少三个同报告、同页、同来源且有可靠定位的原始片段。真实行重组尚未实现；证据、历史和分析聚焦回归 283 passed。
 - `10ae1eb`：为经过交叉核验、具备明确报告/主体/期间/调整口径和定位的重组 OCR 财务行，按匹配事实重算受影响的既有主题，并推送新证据目录；失败或取消保留原主题。普通 OCR 结果尚未生成此类重组财务行，因此真实年报尚未验证触发效果；聚焦回归 272 passed。
 - `fd69ecd`：结构图表格证据改在快速结果发布后按需提取；提取失败不阻断快速与详细文本，实时及历史结果说明结构图未完成。聚焦回归 254 passed。
