@@ -171,6 +171,16 @@ def test_pdf_extraction_failure_is_visible_with_structured_results():
     assert "PDF 内容未能读取" in result["html"]
 
 
+def test_old_historical_report_explains_need_for_financial_recheck():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'completed',sections:[],needs_financial_recheck:true}});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert "历史报告未应用最新财务核验规则" in result["html"]
+    assert "重新分析" in result["html"]
+
+
 def test_fast_result_shows_source_failure_while_details_continue():
     result = _run_node(f"""
       const workflow = require({json.dumps(str(WORKFLOW_JS))});

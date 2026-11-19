@@ -750,7 +750,9 @@
         + (ocrThemeFailed ? '补充证据更新未完成，已保留原分析。' : '')
         + escapeMarkup(pageText) + '</p>';
     }
-    return partialNotice + '<div class="analysis-result-tabs" role="tablist">'
+    var oldRulesNotice = current.needs_financial_recheck
+      ? '<p class="analysis-partial-notice" role="status">历史报告未应用最新财务核验规则，建议重新分析并核对原文。</p>' : '';
+    return oldRulesNotice + partialNotice + '<div class="analysis-result-tabs" role="tablist">'
       + '<button type="button" class="analysis-result-tab' + (active === 'quick' ? ' active' : '')
       + '" data-analysis-tab="quick" role="tab" aria-selected="'
       + (active === 'quick' ? 'true' : 'false') + '">01 快速结论（' + quickItems.length + '）</button>'

@@ -38,6 +38,18 @@ def test_verified_chart_is_still_visible_in_history(tmp_path):
     assert len(detail["visualizations"]["cards"][0]["rows"]) == 2
 
 
+def test_old_financial_rules_are_flagged_without_modifying_history_file(tmp_path):
+    from tests.unit.test_analysis_result import _V3_DOCUMENT
+    path = tmp_path / "old.json"
+    original = json.dumps(_V3_DOCUMENT, ensure_ascii=False)
+    path.write_text(original, encoding="utf-8")
+    assert get_analysis_detail(str(tmp_path), path.name)["needs_financial_recheck"] is True
+    assert path.read_text(encoding="utf-8") == original
+    payload = {**_V3_DOCUMENT, "financial_validation_version": 1}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert not get_analysis_detail(str(tmp_path), path.name).get("needs_financial_recheck", False)
+
+
 def _write_analysis(
     analysis_dir, fname, period=None, code="600900", year=2025, source_file=None
 ):
@@ -234,3 +246,11 @@ def test_retire_superseded_analysis_files_keeps_unreadable_files(tmp_path):
 
     assert removed == []
     assert (tmp_path / broken).exists()
+
+
+def test_legacy_dimension_report_is_flagged_without_rewriting(tmp_path):
+    path = tmp_path / 'legacy.json'
+    original = json.dumps({'meta': {}, 'dimensions': []})
+    path.write_text(original, encoding='utf-8')
+    assert get_analysis_detail(str(tmp_path), path.name)['needs_financial_recheck'] is True
+    assert path.read_text(encoding='utf-8') == original

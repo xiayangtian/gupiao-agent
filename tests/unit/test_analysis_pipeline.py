@@ -696,6 +696,13 @@ def test_pipeline_close_releases_ocr_backend_and_executors(tmp_path):
         pipeline.ocr_executor.submit(lambda: None)
 
 
+def test_new_analysis_persists_financial_validation_version(tmp_path):
+    pipeline, _ = _pipeline(tmp_path)
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert result.to_dict()["financial_validation_version"] == 1
+    assert load_analysis_document(tmp_path / "analysis-1.json").to_dict()["financial_validation_version"] == 1
+
+
 def test_ocr_page_failure_keeps_completed_sections_but_marks_report_partial(tmp_path):
     class FailedOcr:
         def enrich(self, pdf_path, report_id, pages):

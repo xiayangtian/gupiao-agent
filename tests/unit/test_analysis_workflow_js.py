@@ -982,3 +982,25 @@ def test_chat_scope_and_pdf_page_styles_are_semantic_and_mobile_safe():
     assert ".chat-run-action" in css
     assert ".chat-artifacts" in css
     assert ".chat-scope" in css
+
+
+def test_legacy_history_displays_financial_recheck_notice():
+    result = _run_node(f"""
+      const fs = require('fs'), vm = require('vm');
+      const source = fs.readFileSync({json.dumps(str(APP_JS))}, 'utf8');
+      const start = source.indexOf('function renderAnalysisInDetail(');
+      const end = source.indexOf('\\nfunction goToReportChat(', start);
+      const detail = {{classList: {{remove() {{}}}}, innerHTML: ''}};
+      const sandbox = {{
+        $: selector => selector === '#history-detail' ? detail : null,
+        clearAnalysisVisualizations() {{}}, STATE: {{analysisCache: {{}}, historyAnalysisByReport: {{}}}},
+        analysisKey: () => 'key', renderDimensionTabs: () => '旧报告内容', bindDimTabs() {{}},
+        window: {{AnalysisWorkflow: {{}}}}, escapeHtml: x => x,
+        console
+      }};
+      vm.runInNewContext(source.slice(start, end) +
+        "; renderAnalysisInDetail('', '', '', '', {{dimensions: [], needs_financial_recheck: true}});", sandbox);
+      console.log(JSON.stringify({{html: detail.innerHTML}}));
+    """)
+    assert '最新财务核验规则' in result['html']
+    assert '旧报告内容' in result['html']

@@ -206,6 +206,7 @@ class AnalysisDocument:
     source_file: str = ""
     performance: dict[str, Any] = field(default_factory=dict)
     visualizations: VisualizationBundle | None = None
+    financial_validation_version: int | None = None
 
     @property
     def legacy(self) -> bool:
@@ -241,6 +242,8 @@ class AnalysisDocument:
             data["visualizations"] = (
                 None if self.visualizations is None else self.visualizations.to_dict()
             )
+        if self.financial_validation_version is not None:
+            data["financial_validation_version"] = self.financial_validation_version
         return data
 
     @classmethod
@@ -277,6 +280,12 @@ class AnalysisDocument:
                 VisualizationBundle.from_dict(data["visualizations"])
                 if schema_version == 4 and isinstance(data.get("visualizations"), Mapping)
                 else None
+            ),
+            financial_validation_version=(
+                data.get("financial_validation_version")
+                if isinstance(data.get("financial_validation_version"), int)
+                and not isinstance(data.get("financial_validation_version"), bool)
+                and data.get("financial_validation_version") > 0 else None
             ),
         )
 

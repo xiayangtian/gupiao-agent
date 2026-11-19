@@ -647,6 +647,7 @@ class ProgressiveAnalysisPipeline:
             company_name=request.company_name,
             period=request.period,
             source_file=request.pdf_path,
+            financial_validation_version=1,
         )
 
     @staticmethod

@@ -1718,6 +1718,9 @@ function renderAnalysisInDetail(company, code, period, year, content, source) {
     html += '<p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;text-align:right">'
       + escapeHtml(source) + '</p>';
   }
+  if (!isProgressive && content.needs_financial_recheck) {
+    html += '<p class="hint">历史报告未应用最新财务核验规则，建议重新分析并核对原文。</p>';
+  }
   // v3 结果先显示快速结论，再按有效证据动态生成主题；旧报告保持兼容渲染。
   html += isProgressive
     ? window.AnalysisWorkflow.renderProgressiveAnalysis(content, {
