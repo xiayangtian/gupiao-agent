@@ -44,10 +44,14 @@ def _apply_event(snapshot: Any, event_type: str, payload: Dict[str, Any]) -> Dic
     result = dict(snapshot) if isinstance(snapshot, dict) else {}
     if event_type == "job.stage_changed" and isinstance(payload.get("stage"), str):
         result["stage"] = payload["stage"]
+        if isinstance(payload.get("errors"), list):
+            result["errors"] = payload["errors"]
     elif event_type == "quick.ready" and isinstance(payload.get("quick"), dict):
         result["quick"] = payload["quick"]
         if isinstance(payload.get("evidence_catalog"), dict):
             result["evidence_catalog"] = payload["evidence_catalog"]
+        if isinstance(payload.get("errors"), list):
+            result["errors"] = payload["errors"]
     elif event_type in {"section.ready", "section.updated"}:
         section = payload.get("section")
         if isinstance(section, dict) and section.get("section_id"):
@@ -57,6 +61,29 @@ def _apply_event(snapshot: Any, event_type: str, payload: Dict[str, Any]) -> Dic
             ]
             sections.append(section)
             result["sections"] = sections
+        if isinstance(payload.get("evidence_catalog"), dict):
+            result["evidence_catalog"] = payload["evidence_catalog"]
+    elif event_type == "visualizations.ready" and isinstance(payload.get("visualizations"), dict):
+        result["visualizations"] = payload["visualizations"]
+        if isinstance(payload.get("evidence_catalog"), dict):
+            result["evidence_catalog"] = payload["evidence_catalog"]
+        if isinstance(payload.get("evidence_summary"), dict):
+            result["evidence_summary"] = payload["evidence_summary"]
+    elif event_type == "evidence.updated" and isinstance(payload.get("evidence_catalog"), dict):
+        result["evidence_catalog"] = payload["evidence_catalog"]
+        if isinstance(payload.get("evidence_summary"), dict):
+            result["evidence_summary"] = payload["evidence_summary"]
+    elif event_type in {"extraction.page_started", "extraction.page_completed"} and payload.get("page") is not None:
+        pages = dict(result.get("extractionPages") or {})
+        pages[str(payload["page"])] = {**payload, "status": "running" if event_type == "extraction.page_started" else payload.get("status", "completed")}
+        result["extractionPages"] = pages
+    elif event_type == "theme.started" and payload.get("candidate_id"):
+        result["currentTheme"] = payload["candidate_id"]
+    elif event_type == "theme.filtered" and payload.get("candidate_id"):
+        filtered = [item for item in result.get("filteredTopics", [])
+                    if isinstance(item, dict) and item.get("candidate_id") != payload["candidate_id"]]
+        filtered.append({"candidate_id": payload["candidate_id"], "reason": payload.get("reason") or ""})
+        result["filteredTopics"] = filtered
     elif event_type == "quick.corrected" and isinstance(payload.get("correction"), dict):
         quick = dict(result.get("quick") or {})
         corrections = list(quick.get("corrections") or [])

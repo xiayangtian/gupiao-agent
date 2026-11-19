@@ -1135,6 +1135,46 @@ def test_evidence_catalog_preserves_currency_and_adjustment():
     assert EvidenceReference.from_dict(reference.to_dict()).to_dict() == reference.to_dict()
 
 
+def test_pdf_support_links_only_exactly_matching_instant_financial_cells():
+    anchor = replace(_record("assets"), fact_name="total_assets", raw_field_name="total_assets",
+                     unit="yuan", period_basis="instant")
+    cell = replace(_record("cell", source_type=SourceType.PDF_TEXT, page=81), fact_name="pdf_current_period_cell_81_1",
+                   unit="yuan", raw_field_name="current_period_pdf_cell", verification_state=VerificationState.UNKNOWN_SCOPE,
+                   text="本期表头：2025年12月31日\n数据行：资产总计 100",
+                   source_locator=SourceLocator(provider="pdf", page=81, bbox=(10, 20, 30, 40), record_id="cell"))
+    links = ProgressiveAnalysisPipeline._matching_pdf_support([anchor], [cell])
+    assert links == {anchor.stable_id: (cell.stable_id,)}
+    assert not ProgressiveAnalysisPipeline._matching_pdf_support([replace(anchor, value=Decimal("101"))], [cell])
+    assert not ProgressiveAnalysisPipeline._matching_pdf_support([replace(anchor, period_basis=None)], [cell])
+    assert not ProgressiveAnalysisPipeline._matching_pdf_support([anchor], [replace(cell, text="本期表头：2025年12月31日\n数据行：负债合计 100")])
+    assert not ProgressiveAnalysisPipeline._matching_pdf_support([anchor], [replace(cell, source_locator=replace(cell.source_locator, provider="other"))])
+    assert not ProgressiveAnalysisPipeline._matching_pdf_support([anchor], [replace(cell, source_locator=replace(cell.source_locator, page=True))])
+
+
+def test_pdf_support_is_persisted_and_pushed_without_changing_financial_state(tmp_path):
+    class AssetGateway:
+        def fetch(self, company_code, period, report_id):
+            return StructuredFetchResult([replace(_record("assets"), fact_name="total_assets", raw_field_name="total_assets",
+                                                  unit="yuan", period_basis="instant")], ["fake"], {})
+    cell = replace(_record("cell", source_type=SourceType.PDF_TEXT, page=81), fact_name="pdf_current_period_cell_81_1",
+                   unit="yuan", raw_field_name="current_period_pdf_cell", verification_state=VerificationState.UNKNOWN_SCOPE,
+                   text="本期表头：2025年12月31日\n数据行：资产总计 100",
+                   source_locator=SourceLocator(provider="pdf", page=81, bbox=(10, 20, 30, 40), record_id="cell"))
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.structured_gateway = AssetGateway()
+    pipeline.visualization_cell_records = lambda *_: [cell]
+    events = []
+    result = pipeline.run(_request(), lambda *args: events.append(args), Event())
+    anchor = next(ref for ref in result.evidence_catalog.values() if ref.fact_name == "total_assets")
+    assert anchor.pdf_support_ids == (cell.stable_id,)
+    assert anchor.verification_state is VerificationState.SINGLE_SOURCE
+    assert cell.stable_id in result.evidence_catalog
+    assert result.evidence_summary.total == len(result.evidence_catalog)
+    assert any(kind == "evidence.updated" for kind, _ in events)
+    persisted = load_analysis_document(tmp_path / "analysis-1.json")
+    assert next(ref for ref in persisted.evidence_catalog.values() if ref.fact_name == "total_assets").pdf_support_ids == (cell.stable_id,)
+
+
 @pytest.mark.parametrize("raw_name, mode", [("total_revenue", "match"), ("营业收入", "ambiguous"), (None, "ambiguous"), ("total_revenue", "conflict")])
 def test_ocr_financial_row_reconstruction_drives_verified_topic_update(tmp_path, raw_name, mode):
     from tests.unit.test_ocr_financial_rows import _records
@@ -1343,7 +1383,8 @@ def test_evidence_catalog_only_gains_cells_referenced_by_validated_rows(tmp_path
         tmp_path, structure_visualizer=visualizer, extractor=CellExtractor()
     )
 
-    result = pipeline.run(_request(), lambda kind, data: None, Event())
+    events = []
+    result = pipeline.run(_request(), lambda kind, data: events.append((kind, data)), Event())
 
     cells = visualizer.calls[0]
     assert len(cells) == 2
@@ -1357,6 +1398,8 @@ def test_evidence_catalog_only_gains_cells_referenced_by_validated_rows(tmp_path
     assert catalog[referenced.stable_id]["source_type"] == "pdf_text"
     assert catalog[referenced.stable_id]["source_locator"]["page"] == 1
     assert unreferenced.stable_id not in catalog
+    event = next(payload for kind, payload in events if kind == "visualizations.ready")
+    assert referenced.stable_id in event["evidence_catalog"]
 
 
 def test_quick_result_is_persisted_and_emitted_before_ocr_and_deep_sections(tmp_path):

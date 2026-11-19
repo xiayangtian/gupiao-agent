@@ -105,6 +105,7 @@ class EvidenceReference:
     origin_evidence_ids: tuple[str, ...] = ()
     currency: str | None = None
     adjustment_state: str | None = None
+    pdf_support_ids: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         result = {
@@ -129,6 +130,8 @@ class EvidenceReference:
             result["currency"] = self.currency
         if self.adjustment_state is not None:
             result["adjustment_state"] = self.adjustment_state
+        if self.pdf_support_ids:
+            result["pdf_support_ids"] = list(self.pdf_support_ids)
         return result
 
     @classmethod
@@ -143,6 +146,7 @@ class EvidenceReference:
             data.get("period_start"), data.get("period_basis"),
             tuple(data.get("origin_evidence_ids") or ()),
             data.get("currency"), data.get("adjustment_state"),
+            tuple(data.get("pdf_support_ids") or ()),
         )
 
 

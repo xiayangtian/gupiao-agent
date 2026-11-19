@@ -157,6 +157,11 @@
       next.hasNewFindings = next.activeTab !== payload.section.section_id;
     } else if (type === 'visualizations.ready' && payload.visualizations) {
       next.visualizations = payload.visualizations;
+      if (payload.evidence_catalog) next.evidence_catalog = payload.evidence_catalog;
+      if (payload.evidence_summary) next.evidence_summary = payload.evidence_summary;
+    } else if (type === 'evidence.updated' && payload.evidence_catalog) {
+      next.evidence_catalog = payload.evidence_catalog;
+      if (payload.evidence_summary) next.evidence_summary = payload.evidence_summary;
     } else if (type === 'job.stage_changed' && payload.stage) {
       next.stage = payload.stage;
       if (Array.isArray(payload.errors)) next.errors = payload.errors;
@@ -238,7 +243,7 @@
   var ANALYSIS_EVENT_TYPES = [
     'job.stage_changed', 'extraction.page_started', 'extraction.page_completed',
     'quick.ready', 'quick.corrected', 'theme.started', 'theme.filtered',
-    'section.ready', 'section.updated', 'visualizations.ready', 'job.completed', 'job.partial',
+    'section.ready', 'section.updated', 'evidence.updated', 'visualizations.ready', 'job.completed', 'job.partial',
     'job.failed', 'job.cancelled'
   ];
 
@@ -439,7 +444,14 @@
             else if (['1', '4', '6', '9'].indexOf(parts[3]) >= 0) basis = '报告期';
           }
         }
-        return '<span class="analysis-evidence-source">' + escapeMarkup(provider + ' · ' + basis) + '</span>';
+        var support = (Array.isArray(record.pdf_support_ids) ? record.pdf_support_ids : []).slice(0, 3).map(function (supportId) {
+          var source = (catalog || {})[supportId] || {};
+          var supportPage = Number((source.source_locator || {}).page);
+          return source.source_type === 'pdf_text' && Number.isInteger(supportPage) && supportPage > 0
+            ? '<button type="button" class="analysis-evidence-page" data-evidence-page="' + supportPage
+              + '">PDF 第 ' + supportPage + ' 页（对照）</button>' : '';
+        }).join('');
+        return '<span class="analysis-evidence-source">' + escapeMarkup(provider + ' · ' + basis) + '</span>' + support;
       }
       var url = record.url || locator.url || '';
       if ((record.source_type === 'web' || record.source_type === 'web_search')

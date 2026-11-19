@@ -45,6 +45,38 @@ def test_event_and_snapshot_are_updated_in_one_transaction(tmp_path):
     store.close()
 
 
+def test_progressive_evidence_errors_and_visualizations_survive_snapshot_reload(tmp_path):
+    path = _db_path(tmp_path)
+    store = TaskStore(path)
+    store.create("t1")
+    store.append_event("t1", "quick.ready", {"quick": {"conclusions": []},
+                       "errors": [{"code": "STRUCTURED_SOURCE_FAILED"}], "evidence_catalog": {"a": {}}})
+    store.append_event("t1", "job.stage_changed", {"stage": "deep_processing", "errors": [{"code": "theme_planning_failed"}]})
+    store.append_event("t1", "extraction.page_started", {"phase": "ocr", "page": 3})
+    store.append_event("t1", "extraction.page_completed", {"phase": "ocr", "page": 3, "status": "partial"})
+    store.append_event("t1", "theme.started", {"candidate_id": "income"})
+    store.append_event("t1", "theme.filtered", {"candidate_id": "risk", "reason": "证据不足"})
+    store.append_event("t1", "section.updated", {"section": {"section_id": "income"}, "evidence_catalog": {"a": {}, "b": {}}})
+    store.append_event("t1", "visualizations.ready", {"visualizations": {"version": 1, "cards": []},
+                       "evidence_catalog": {"a": {}, "chart-source": {}}})
+    assert "chart-source" in store.get("t1")["result"]["evidence_catalog"]
+    store.append_event("t1", "evidence.updated", {"evidence_catalog": {"a": {"pdf_support_ids": ["p"]}, "p": {}},
+                       "evidence_summary": {"total": 2}})
+    store.close()
+    reopened = TaskStore(path)
+    snapshot = reopened.get("t1")["result"]
+    assert snapshot["stage"] == "deep_processing"
+    assert snapshot["errors"] == [{"code": "theme_planning_failed"}]
+    assert snapshot["evidence_catalog"]["a"]["pdf_support_ids"] == ["p"]
+    assert snapshot["evidence_summary"] == {"total": 2}
+    assert snapshot["visualizations"] == {"version": 1, "cards": []}
+    assert snapshot["sections"] == [{"section_id": "income"}]
+    assert snapshot["extractionPages"]["3"]["status"] == "partial"
+    assert snapshot["currentTheme"] == "income"
+    assert snapshot["filteredTopics"] == [{"candidate_id": "risk", "reason": "证据不足"}]
+    reopened.close()
+
+
 def test_manager_eventful_submit_injects_emit_and_wakes_waiter(tmp_path):
     manager = TaskManager(db_path=_db_path(tmp_path))
     release = threading.Event()

@@ -225,6 +225,34 @@ def test_updated_section_applies_new_evidence_catalog_immediately():
     assert result["state"]["evidence_catalog"]["e1"]["source_type"] == "ocr_table"
 
 
+def test_pdf_support_event_enables_original_page_link_for_structured_fact():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const state = workflow.applyAnalysisEvent({{stage:'deep_processing',quick:{{conclusions:[{{claim:'总资产100元',evidence_ids:['a']}}]}}}},
+        {{id:1,type:'evidence.updated',payload:{{evidence_catalog:{{
+          a:{{source_type:'structured',pdf_support_ids:['p'],source_locator:{{provider:'tushare'}}}},
+          p:{{source_type:'pdf_text',source_locator:{{page:81}}}}
+        }}}}}});
+      console.log(JSON.stringify({{html:workflow.renderProgressiveAnalysis(state)}}));
+    """)
+    assert 'data-evidence-page="81"' in result["html"] and "PDF 第 81 页（对照）" in result["html"]
+
+
+def test_stream_controller_receives_evidence_update_event():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      let source, seen = [];
+      class FakeSource {{ constructor() {{ this.listeners={{}}; source=this; }}
+        addEventListener(type, fn) {{ this.listeners[type]=fn; }} close() {{}} }}
+      const controller = workflow.createAnalysisStreamController({{EventSourceClass:FakeSource,
+        onEvent:(_task,event)=>seen.push(event), fetchSnapshot:()=>Promise.resolve({{}})}});
+      controller.connect({{taskId:'t',eventUrl:'/events'}});
+      if (source.listeners['evidence.updated']) source.listeners['evidence.updated']({{lastEventId:'1',data:'{{"evidence_catalog":{{}}}}'}});
+      console.log(JSON.stringify({{types:seen.map(x=>x.type)}}));
+    """)
+    assert result["types"] == ["evidence.updated"]
+
+
 def test_visualization_failure_is_explained_without_losing_text():
     result = _run_node(f"""
       const workflow = require({json.dumps(str(WORKFLOW_JS))});

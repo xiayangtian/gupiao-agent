@@ -682,6 +682,48 @@ class ProgressiveAnalysisPipeline:
         return ranked, {candidate.candidate_id: score for candidate, score in scored}
 
     @staticmethod
+    def _matching_pdf_support(records, cells):
+        """仅把口径、原文字段和金额完全匹配的时点报表行作为 PDF 对照。"""
+        allowed = {
+            "total_assets": ("资产总计", {"total_assets", "资产总计"}),
+            "total_liabilities": ("负债合计", {"total_liab", "负债合计"}),
+        }
+        links = {}
+        for record in records:
+            spec = allowed.get(record.fact_name)
+            if (not spec or record.source_type is not SourceType.STRUCTURED
+                    or record.entity_scope is not EntityScope.CONSOLIDATED
+                    or record.verification_state not in {VerificationState.VERIFIED, VerificationState.SINGLE_SOURCE}
+                    or period_basis_for_record(record) != "instant" or record.unit != "yuan"
+                    or record.currency != "CNY" or record.value is None or not record.value.is_finite()
+                    or record.raw_field_name not in spec[1]):
+                continue
+            matched = []
+            for cell in cells:
+                loc = cell.source_locator
+                if (cell.report_id != record.report_id or cell.period != record.period
+                        or cell.entity_scope is not EntityScope.CONSOLIDATED or cell.source_type is not SourceType.PDF_TEXT
+                        or cell.raw_field_name != _CURRENT_PERIOD_CELL_FIELD or cell.unit != "yuan" or cell.currency != "CNY"
+                        or cell.value is None or not cell.value.is_finite() or cell.value != record.value
+                        or loc.provider != "pdf" or isinstance(loc.page, bool) or not isinstance(loc.page, int) or loc.page < 1
+                        or not loc.bbox or not all(math.isfinite(item) for item in loc.bbox)
+                        or loc.bbox[0] >= loc.bbox[2] or loc.bbox[1] >= loc.bbox[3]):
+                    continue
+                text = re.fullmatch(r"本期表头(?:（第\d+页）)?：([^\n]+)\n数据行：\s*(?:[一二三四五六七八九十]+[、.])?\s*"
+                                    + re.escape(spec[0]) + r"\s+([-−]?\d[\d,，]*(?:\.\d+)?)\s*", cell.text or "")
+                if not text or _normalized_period_digits(text.group(1)) != _normalized_period_digits(record.period):
+                    continue
+                try:
+                    if Decimal(text.group(2).replace(",", "").replace("，", "").replace("−", "-")) != cell.value:
+                        continue
+                except Exception:
+                    continue
+                matched.append(cell.stable_id)
+            if len(matched) == 1:
+                links[record.stable_id] = (matched[0],)
+        return links
+
+    @staticmethod
     def _reconstructed_row_matches_sources(row, records):
         """重组指标只有与既有来源的原始字段语义一致时才允许交叉核验。"""
         fields = {
@@ -993,9 +1035,11 @@ class ProgressiveAnalysisPipeline:
             ranked, scores = self._rank((), resolved.records, request.interests)
         visualization_future = None
         cell_records = []
+        cells_loaded = False
         topic_ids = self.visualization_topic_ids(ranked.details)
         if self.structure_visualizer is not None and topic_ids and extracted is not None:
             try:
+                cells_loaded = True
                 cell_records = self.visualization_cell_records(extracted, request.period)
                 visualization_future = self.deep_executor.submit(
                     self.structure_visualizer.analyze,
@@ -1086,6 +1130,8 @@ class ProgressiveAnalysisPipeline:
                     self._save(document, request)
                     emit("visualizations.ready", {
                         "visualizations": visualizations.to_dict(),
+                        "evidence_catalog": document.to_dict()["evidence_catalog"],
+                        "evidence_summary": document.to_dict()["evidence_summary"],
                     })
 
         (ocr_records, ocr_errors), ocr_ms = ocr_future.result()
@@ -1094,11 +1140,13 @@ class ProgressiveAnalysisPipeline:
         if stop_event.is_set():
             document.performance["total_ms"] = round((perf_counter() - started_at) * 1000, 3)
             return self._finish_cancelled(document, request, emit)
+        final_records = resolved.records
         if ocr_records:
             ocr_records = [record for record in ocr_records
                            if record.raw_field_name != "ocr_reconstructed_financial_row"
                            or self._reconstructed_row_matches_sources(record, resolved.records)]
             merged = self.resolver.resolve([*resolved.records, *ocr_records])
+            final_records = merged.records
             catalog_records = [*merged.records, *visualization_evidence]
             document.evidence_catalog = self._catalog(catalog_records)
             document.evidence_summary = self._summary(catalog_records)
@@ -1176,6 +1224,31 @@ class ProgressiveAnalysisPipeline:
                     document.quick.corrections.append(correction)
                     self._save(document, request)
                     emit("quick.corrected", {"correction": correction.to_dict()})
+
+        visible_ids = set()
+        if document.quick is not None:
+            visible_ids.update(item for conclusion in document.quick.conclusions for item in conclusion.evidence_ids)
+        visible_ids.update(item for section in document.sections for finding in section.findings for item in finding.evidence_ids)
+        support_candidates = [record for record in final_records if record.stable_id in visible_ids
+                              and record.fact_name in {"total_assets", "total_liabilities"}]
+        if support_candidates and extracted is not None and not stop_event.is_set():
+            if not cells_loaded:
+                try:
+                    cell_records = self.visualization_cell_records(extracted, request.period)
+                except Exception:
+                    cell_records = []
+            links = self._matching_pdf_support(support_candidates, cell_records)
+            if links:
+                for cell in cell_records:
+                    if any(cell.stable_id in ids for ids in links.values()):
+                        document.evidence_catalog.update(self._catalog([cell]))
+                for evidence_id, pdf_ids in links.items():
+                    if evidence_id in document.evidence_catalog:
+                        document.evidence_catalog[evidence_id] = replace(document.evidence_catalog[evidence_id], pdf_support_ids=pdf_ids)
+                document.evidence_summary = self._summary(tuple(document.evidence_catalog.values()))
+                self._save(document, request)
+                snapshot = document.to_dict()
+                emit("evidence.updated", {"evidence_catalog": snapshot["evidence_catalog"], "evidence_summary": snapshot["evidence_summary"]})
 
         document.stage = "partial" if document.errors else "completed"
         document.performance["total_ms"] = round((perf_counter() - started_at) * 1000, 3)
