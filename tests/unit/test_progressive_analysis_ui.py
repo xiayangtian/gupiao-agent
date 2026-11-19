@@ -96,7 +96,7 @@ def test_structured_evidence_is_visible_with_source_and_period_basis():
         const html = workflow.renderProgressiveAnalysis({{
           stage:'completed', quick: {{conclusions: [{{claim:'单季度收入100元', evidence_ids:['e1','e2']}}]}},
           evidence_catalog: {{
-            e1: {{source_type:'structured', period:'2025-12-31', source_locator:{{provider:'tushare',section:'income',record_id:'income:600900.SH:20251231:2'}}}},
+            e1: {{source_type:'structured', period:'2025-12-31', period_basis:'single_quarter', source_locator:{{provider:'tushare',section:'income',record_id:'income:600900.SH:20251231:2'}}}},
             e2: {{source_type:'structured', period:'2025-12-31', source_locator:{{provider:'akshare'}}}}
           }}, sections:[]
         }});
@@ -105,6 +105,18 @@ def test_structured_evidence_is_visible_with_source_and_period_basis():
     )
     assert "Tushare" in result["html"] and "单季度" in result["html"]
     assert "AKShare" in result["html"] and "期间待核" in result["html"]
+
+
+def test_legacy_source_without_validated_period_metadata_is_not_guessed():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'completed',sections:[],
+        quick:{{conclusions:[{{claim:'收入',evidence_ids:['e']}}]}},
+        evidence_catalog:{{e:{{source_type:'structured',period:'2025-12-31',
+          source_locator:{{provider:'tushare',section:'income',record_id:'income:600519.SH:20251231:2'}}}}}}}});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert "期间待核" in result["html"] and "单季度" not in result["html"]
 
 
 def test_reconstructed_ocr_evidence_shows_escaped_source_fragments():

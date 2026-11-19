@@ -239,3 +239,12 @@ def test_legacy_tushare_balance_sheet_recovers_proven_instant_without_changing_i
     assert period_basis_for_record(replace(record, period_basis="unknown")) == "unknown"
     assert period_basis_for_record(replace(record, source_locator=replace(record.source_locator, record_id="bad"))) == "unknown"
     assert period_basis_for_record(replace(record, source_locator=replace(record.source_locator, record_id="balancesheet:600519.SH:20251231:1"))) == "unknown"
+
+
+def test_tushare_income_wrong_company_does_not_gain_period_semantics():
+    record = replace(_record("100", provider="tushare"), source_locator=SourceLocator(
+        provider="tushare", section="income", record_id="income:600519.SH:20251231:2"))
+    assert period_basis_for_record(record) == "unknown"
+    invalid = replace(record, period_basis="single_quarter", period_start="2025-10-01")
+    assert period_basis_for_record(invalid) == "invalid"
+    assert EvidenceResolver().resolve([invalid]).records[0].verification_state is VerificationState.CONFLICT

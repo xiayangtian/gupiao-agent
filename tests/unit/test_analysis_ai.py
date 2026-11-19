@@ -57,7 +57,7 @@ def _record(
 ):
     is_current_cell = source_type is SourceType.PDF_TEXT if current_period_cell is None else current_period_cell
     return EvidenceRecord(
-        report_id="r1",
+        report_id="600900:2025-12-31:annual",
         entity_scope=entity_scope,
         fact_name="revenue",
         value=Decimal("100"),

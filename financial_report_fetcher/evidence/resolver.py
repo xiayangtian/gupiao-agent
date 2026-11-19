@@ -79,8 +79,13 @@ def period_basis_for_record(record: EvidenceRecord) -> str:
     if locator.provider != "tushare" or locator.section not in {"income", "cashflow"}:
         return record.period_basis or "unknown"
     parts = (locator.record_id or "").split(":")
+    try:
+        valid_date = date.fromisoformat(record.period).isoformat() == record.period
+    except (TypeError, ValueError):
+        valid_date = False
     if (len(parts) != 4 or parts[0] != locator.section
-            or parts[2] != record.period.replace("-", "")):
+            or not valid_date or parts[2] != record.period.replace("-", "")
+            or parts[1].split(".")[0] != record.report_id.split(":")[0]):
         return "invalid" if record.period_basis not in (None, "unknown") else "unknown"
     if parts[3] in {"2", "3", "7", "8"}:
         inferred = "single_quarter"

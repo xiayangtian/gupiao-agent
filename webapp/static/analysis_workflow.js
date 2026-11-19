@@ -427,7 +427,6 @@
         var names = { tushare: 'Tushare', akshare: 'AKShare' };
         var provider = Object.prototype.hasOwnProperty.call(names, locator.provider)
           ? names[locator.provider] : '结构化数据';
-        var section = String(locator.section || '');
         var basis = '期间待核';
         if (record.period_basis === 'single_quarter') {
           basis = '单季度';
@@ -435,14 +434,8 @@
           basis = '报告期';
         } else if (record.period_basis === 'cumulative') {
           basis = '累计期间';
-        } else if (record.period_basis === 'instant' || section === 'balancesheet' || section === '资产负债表') {
+        } else if (record.period_basis === 'instant') {
           basis = '时点数据';
-        } else if (locator.provider === 'tushare' && (section === 'income' || section === 'cashflow')) {
-          var parts = String(locator.record_id || '').split(':');
-          if (parts.length === 4 && parts[0] === section && parts[2] === String(record.period || '').replace(/-/g, '')) {
-            if (['2', '3', '7', '8'].indexOf(parts[3]) >= 0) basis = '单季度';
-            else if (['1', '4', '6', '9'].indexOf(parts[3]) >= 0) basis = '报告期';
-          }
         }
         var support = (Array.isArray(record.pdf_support_ids) ? record.pdf_support_ids : []).slice(0, 3).map(function (supportId) {
           var source = (catalog || {})[supportId] || {};
