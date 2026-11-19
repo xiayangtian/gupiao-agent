@@ -230,6 +230,19 @@ class ProgressiveAnalysisPipeline:
         for executor in (self.quick_executor, self.deep_executor, self.ocr_executor):
             executor.shutdown(wait=True, cancel_futures=True)
 
+    @staticmethod
+    def _structured_belongs_to_request(record, request):
+        if record.report_id != request.report_id or record.period != request.period:
+            return False
+        locator = record.source_locator
+        if locator.provider == "tushare":
+            parts = (locator.record_id or "").split(":")
+            return (len(parts) == 4 and parts[0] == locator.section
+                    and parts[0] in {"income", "cashflow", "balancesheet"}
+                    and parts[1].split(".")[0] == request.company_code.split(".")[0]
+                    and parts[2] == request.period.replace("-", ""))
+        return True
+
     def _paths(self, request: AnalysisPipelineRequest) -> tuple[Path, Path]:
         safe_id = analysis_output_stem(request.analysis_id)
         return self.output_dir / f"{safe_id}.json", self.output_dir / f"{safe_id}.md"
@@ -909,8 +922,7 @@ class ProgressiveAnalysisPipeline:
             except Exception:
                 structured = StructuredFetchResult([], [], {"gateway": "数据来源不可用"})
                 structured_fetch_ms = round((perf_counter() - started_at) * 1000, 3)
-            structured_records = [record for record in structured.records
-                                  if record.report_id == request.report_id and record.period == request.period]
+            structured_records = [record for record in structured.records if self._structured_belongs_to_request(record, request)]
             structured_identity_failed = len(structured_records) != len(structured.records)
             try:
                 extracted, pdf_extract_ms = document_future.result()

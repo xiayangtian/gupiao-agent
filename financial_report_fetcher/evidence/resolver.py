@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 from decimal import Decimal, DecimalException
 import re
 from typing import Mapping, Sequence
@@ -61,12 +62,20 @@ class ResolutionResult:
 def period_basis_for_record(record: EvidenceRecord) -> str:
     """仅区分来源明确说明的单季度与非单季度；其他情况保持未知。"""
     locator = record.source_locator
-    if locator.provider == "tushare" and locator.section == "balancesheet" and record.period_basis not in (None, "unknown"):
+    if locator.provider == "tushare" and locator.section == "balancesheet":
         parts = (locator.record_id or "").split(":")
-        if (len(parts) != 4 or parts[0] != "balancesheet" or parts[2] != record.period.replace("-", "")
-                or record.period_basis != "instant"):
-            return "invalid"
-        return "instant"
+        try:
+            valid_date = date.fromisoformat(record.period).isoformat() == record.period
+        except (TypeError, ValueError):
+            valid_date = False
+        valid_source = (len(parts) == 4 and parts[0] == "balancesheet" and valid_date
+                        and parts[2] == record.period.replace("-", "")
+                        and parts[1].split(".")[0] == record.report_id.split(":")[0])
+        if not valid_source:
+            return "unknown" if record.period_basis in (None, "unknown") else "invalid"
+        if record.period_basis in (None, "instant"):
+            return "instant"
+        return "unknown" if record.period_basis == "unknown" else "invalid"
     if locator.provider != "tushare" or locator.section not in {"income", "cashflow"}:
         return record.period_basis or "unknown"
     parts = (locator.record_id or "").split(":")

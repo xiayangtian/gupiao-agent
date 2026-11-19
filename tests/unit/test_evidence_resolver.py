@@ -11,7 +11,7 @@ from financial_report_fetcher.evidence.models import (
     SourceType,
     VerificationState,
 )
-from financial_report_fetcher.evidence.resolver import EvidenceResolver, values_match
+from financial_report_fetcher.evidence.resolver import EvidenceResolver, period_basis_for_record, values_match
 
 
 def _record(
@@ -228,3 +228,14 @@ def test_balance_sheet_cannot_claim_duration_basis():
                      source_locator=SourceLocator(provider="tushare", section="balancesheet", record_id="balancesheet:600900.SH:20251231:1"))
     result = EvidenceResolver().resolve([record])
     assert result.records[0].verification_state is VerificationState.CONFLICT
+
+
+def test_legacy_tushare_balance_sheet_recovers_proven_instant_without_changing_id():
+    record = replace(_record("100", provider="tushare", fact_name="total_assets"),
+                     source_locator=SourceLocator(provider="tushare", section="balancesheet", record_id="balancesheet:600900.SH:20251231:1"))
+    original_id = record.stable_id
+    assert period_basis_for_record(record) == "instant"
+    assert record.stable_id == original_id and record.period_basis is None
+    assert period_basis_for_record(replace(record, period_basis="unknown")) == "unknown"
+    assert period_basis_for_record(replace(record, source_locator=replace(record.source_locator, record_id="bad"))) == "unknown"
+    assert period_basis_for_record(replace(record, source_locator=replace(record.source_locator, record_id="balancesheet:600519.SH:20251231:1"))) == "unknown"

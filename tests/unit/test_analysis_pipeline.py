@@ -818,6 +818,19 @@ def test_pdf_extraction_for_wrong_report_cannot_enter_evidence(tmp_path):
     assert all(ref.source_type is not SourceType.PDF_TEXT for ref in result.evidence_catalog.values())
 
 
+def test_tushare_record_with_other_company_locator_is_excluded(tmp_path):
+    class MismatchedGateway:
+        def fetch(self, company_code, period, report_id):
+            record = replace(_record("wrong"), source_locator=SourceLocator(
+                provider="tushare", section="income", record_id="income:600519.SH:20251231:1"))
+            return StructuredFetchResult([record], ["tushare"], {})
+    pipeline, _ = _pipeline(tmp_path)
+    pipeline.structured_gateway = MismatchedGateway()
+    result = pipeline.run(_request(), lambda *_: None, Event())
+    assert result.stage == "partial"
+    assert all(ref.source_type is not SourceType.STRUCTURED for ref in result.evidence_catalog.values())
+
+
 def test_initial_conflicting_evidence_is_not_emitted_as_a_quick_conclusion(tmp_path):
     class ConflictingGateway:
         def fetch(self, company_code, period, report_id):
