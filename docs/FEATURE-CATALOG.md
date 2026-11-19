@@ -98,6 +98,8 @@
 
 **用户行为**：对一份 PDF 生成财务、风险、经营等分析；输出 Markdown/JSON，并为事实、数值和结论保留可核验的 PDF/结构化数据证据。文本不足的页可按需进入 OCR，不阻塞已有结论。
 
+`ff753a9`：新分析记录财务核验规则版本；缺少版本的历史报告提示重新分析并核对原文，兼容旧版维度和渐进式结果且不改写历史文件。版本标记不表示所有结论均已核验；聚焦回归 424 passed、1 skipped。
+
 | 项目 | 定位信息 |
 | --- | --- |
 | 核心代码 | `financial_report_fetcher/analyzer.py`、`analysis_ai.py`、`analysis_interests.py`、`analysis_pipeline.py`、`analysis_result.py`、`facts.py`、`financial_calculations.py`、`financial_report_fetcher/evidence/models.py`、`financial_report_fetcher/evidence/resolver.py`、`financial_report_fetcher/evidence/ocr.py`、`financial_report_fetcher/evidence/ocr_worker.py`、`financial_report_fetcher/evidence/ocr_financial_rows.py`、`financial_report_fetcher/evidence/structured.py` |
@@ -182,6 +184,8 @@
 
 <a id="analysis-reading"></a>
 ## 分析阅读、历史与可视化
+
+`ff753a9`：旧版历史报告详情展示财务核验提示，保留原有报告内容；新版本分析不会显示该提示。详情接口新增可选 `needs_financial_recheck` 标记，旧报告文件不变。
 
 **用户行为**：分析过程通过 SSE 渐进展示；快速结论优先，详细主题按证据质量动态出现并排序。历史结果可重开；结构性财务数据以图表/卡片展示；PDF 引用可定位页码。
 
