@@ -103,7 +103,7 @@ def test_header_failure_pipeline_and_sse_are_redacted(tmp_path, monkeypatch):
     failure = next(data for kind, data in events if kind == 'job.failed')
     assert failure['error'] == 'AI 请求头或编码无效'
     event = SimpleNamespace(id=1, event_type='job.failed', payload=failure)
-    manager = SimpleNamespace(wait_for_events=lambda *a: [event], get=lambda *a: {'status': 'failed'})
+    manager = SimpleNamespace(wait_for_events=lambda *a: [event], list_events=lambda *a: [], get=lambda *a: {'status': 'failed'})
     monkeypatch.setattr(server, 'task_manager', manager)
     async def collect():
         return ''.join([item async for item in server._analysis_event_stream('synthetic', 0)])

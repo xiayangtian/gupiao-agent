@@ -97,3 +97,52 @@ def test_quick_then_deep_survives_reconnect_and_page_switch(monkeypatch, tmp_pat
             assert snapshot["result"]["stage"] == "completed"
     finally:
         manager.shutdown()
+
+
+def test_terminal_analysis_replays_every_event_across_batches(monkeypatch):
+    import asyncio
+    from webapp.task_store import TaskEvent
+
+    events = [TaskEvent(i, 'task', 'quick.ready' if i == 1 else
+                        ('job.completed' if i == 251 else 'theme.started'),
+                        {'n': i}, '') for i in range(1, 252)]
+
+    class CompletedManager:
+        def wait_for_events(self, task_id, after_id, timeout):
+            return self.list_events(task_id, after_id)
+
+        def list_events(self, task_id, after_id, limit=100):
+            return [event for event in events if event.id > after_id][:limit]
+
+        def get(self, task_id):
+            return {'status': 'done'}
+
+    monkeypatch.setattr(server, 'task_manager', CompletedManager())
+
+    async def collect():
+        return ''.join([item async for item in server._analysis_event_stream('task', 0)])
+
+    blocks = _event_blocks(asyncio.run(collect()))
+    assert len(blocks) == 251
+    assert blocks[0]['event'] == 'quick.ready'
+    assert blocks[-1]['event'] == 'job.completed'
+    assert [int(block['id']) for block in blocks] == list(range(1, 252))
+
+
+def test_terminal_analysis_drains_events_written_after_initial_read(monkeypatch):
+    import asyncio
+    from webapp.task_store import TaskEvent
+
+    first = TaskEvent(1, 'task', 'quick.ready', {}, '')
+    last = TaskEvent(2, 'task', 'job.completed', {}, '')
+    manager = SimpleNamespace(
+        wait_for_events=lambda *_: [first],
+        list_events=lambda _task, cursor: [last] if cursor < 2 else [],
+        get=lambda *_: {'status': 'done'},
+    )
+    monkeypatch.setattr(server, 'task_manager', manager)
+
+    async def collect():
+        return ''.join([item async for item in server._analysis_event_stream('task', 0)])
+
+    assert [event['id'] for event in _event_blocks(asyncio.run(collect()))] == ['1', '2']

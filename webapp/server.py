@@ -2128,11 +2128,17 @@ _TERMINAL_TASK_STATUSES = {"done", "failed", "cancelled", "partial"}
 
 async def _analysis_event_stream(task_id: str, after_id: int):
     cursor = after_id
+    draining = False
     while True:
-        events = await asyncio.to_thread(
-            task_manager.wait_for_events, task_id, cursor, 15.0
-        )
+        if draining:
+            events = await asyncio.to_thread(task_manager.list_events, task_id, cursor)
+        else:
+            events = await asyncio.to_thread(
+                task_manager.wait_for_events, task_id, cursor, 15.0
+            )
         if not events:
+            if draining:
+                break
             yield ": keep-alive\n\n"
         for event in events:
             cursor = event.id
@@ -2142,8 +2148,10 @@ async def _analysis_event_stream(task_id: str, after_id: int):
                 f"data: {json.dumps(event.payload, ensure_ascii=False)}\n\n"
             )
         task = task_manager.get(task_id)
-        if task is None or task["status"] in _TERMINAL_TASK_STATUSES:
+        if task is None:
             break
+        if task["status"] in _TERMINAL_TASK_STATUSES:
+            draining = True
 
 
 @app.get("/api/analysis/tasks/{task_id}/events")
