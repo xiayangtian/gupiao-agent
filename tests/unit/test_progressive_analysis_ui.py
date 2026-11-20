@@ -966,3 +966,73 @@ def test_tone_labels_render_only_for_risk_observation_and_highlight():
     )
 
     assert result == {"labels": ["风险", "重点", "观察"], "pending": False}
+
+
+def test_closed_inflight_poll_cannot_deliver_or_restart_after_reconnect():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      (async () => {{
+        let timers = [], pending = [], delivered = [];
+        const controller = workflow.createAnalysisStreamController({{
+          setTimeoutFn: fn => {{ timers.push(fn); return timers.length; }},
+          clearTimeoutFn: () => {{}},
+          fetchSnapshot: () => new Promise((resolve, reject) => pending.push({{resolve, reject}})),
+          onSnapshot: (_task, snapshot) => delivered.push(snapshot.value)
+        }});
+        const task = {{taskId: 'same-task'}};
+        controller.connect(task);
+        timers.shift()();
+        await Promise.resolve();
+        controller.close(task.taskId);
+        controller.connect(task);
+        timers.shift()();
+        await Promise.resolve();
+        pending[0].resolve({{status:'running', value:'old'}});
+        await new Promise(resolve => setImmediate(resolve));
+        const afterOld = timers.length;
+        pending[1].resolve({{status:'done', value:'new'}});
+        await new Promise(resolve => setImmediate(resolve));
+        console.log(JSON.stringify({{delivered, afterOld, afterDone:timers.length}}));
+      }})();
+    """)
+    assert result == {"delivered": ["new"], "afterOld": 0, "afterDone": 0}
+
+
+def test_closed_inflight_poll_failure_does_not_schedule_retry():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      (async () => {{
+        let timers = [], fail;
+        const controller = workflow.createAnalysisStreamController({{
+          setTimeoutFn: fn => {{timers.push(fn); return timers.length;}}, clearTimeoutFn: () => {{}},
+          fetchSnapshot: () => new Promise((_resolve, reject) => {{fail = reject;}})
+        }});
+        controller.connect({{taskId:'t'}});
+        timers.shift()();
+        await Promise.resolve();
+        controller.closeAll();
+        fail(new Error('offline'));
+        await new Promise(resolve => setImmediate(resolve));
+        console.log(JSON.stringify({{retries: timers.length}}));
+      }})();
+    """)
+    assert result == {"retries": 0}
+
+
+def test_close_before_poll_microtask_does_not_start_request():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      (async () => {{
+        let timers = [], calls = 0;
+        const controller = workflow.createAnalysisStreamController({{
+          setTimeoutFn: fn => {{timers.push(fn); return timers.length;}}, clearTimeoutFn: () => {{}},
+          fetchSnapshot: () => {{ calls++; return {{status:'running'}}; }}
+        }});
+        controller.connect({{taskId:'t'}});
+        timers.shift()();
+        controller.close('t');
+        await new Promise(resolve => setImmediate(resolve));
+        console.log(JSON.stringify({{calls}}));
+      }})();
+    """)
+    assert result == {"calls": 0}

@@ -259,6 +259,7 @@
     var sources = {};
     var timers = {};
     var backoffs = {};
+    var active = {};
 
     function close(taskId) {
       if (sources[taskId]) sources[taskId].close();
@@ -266,29 +267,42 @@
       delete sources[taskId];
       delete timers[taskId];
       delete backoffs[taskId];
+      delete active[taskId];
     }
 
-    function poll(task) {
-      Promise.resolve(opts.fetchSnapshot(task)).then(function (snapshot) {
+    function poll(task, connection) {
+      if (active[task.taskId] !== connection) return;
+      delete timers[task.taskId];
+      Promise.resolve().then(function () {
+        if (active[task.taskId] !== connection) return;
+        return opts.fetchSnapshot(task);
+      }).then(function (snapshot) {
+        if (active[task.taskId] !== connection) return;
         if (opts.onSnapshot) opts.onSnapshot(task, snapshot);
+        if (active[task.taskId] !== connection) return;
         if (isTerminalStatus(snapshot && snapshot.status)) {
           close(task.taskId);
           return;
         }
-        schedulePoll(task);
-      }).catch(function () { schedulePoll(task); });
+        schedulePoll(task, connection);
+      }).catch(function () {
+        if (active[task.taskId] === connection) schedulePoll(task, connection);
+      });
     }
 
-    function schedulePoll(task) {
+    function schedulePoll(task, connection) {
+      if (active[task.taskId] !== connection) return;
       var delay = backoffs[task.taskId] || 1000;
       backoffs[task.taskId] = Math.min(delay * 2, 10000);
-      timers[task.taskId] = setTimeoutFn(function () { poll(task); }, delay);
+      timers[task.taskId] = setTimeoutFn(function () { poll(task, connection); }, delay);
     }
 
     function connect(task) {
-      if (!task || !task.taskId || sources[task.taskId] || timers[task.taskId]) return;
+      if (!task || !task.taskId || active[task.taskId]) return;
+      var connection = {};
+      active[task.taskId] = connection;
       if (!EventSourceClass) {
-        schedulePoll(task);
+        schedulePoll(task, connection);
         return;
       }
       var separator = String(task.eventUrl || '').indexOf('?') >= 0 ? '&' : '?';
@@ -298,6 +312,7 @@
       sources[task.taskId] = source;
       ANALYSIS_EVENT_TYPES.forEach(function (type) {
         source.addEventListener(type, function (message) {
+          if (active[task.taskId] !== connection) return;
           var payload = {};
           try { payload = JSON.parse(message.data || '{}'); } catch (_) { return; }
           var event = { id: Number(message.lastEventId) || 0, type: type, payload: payload };
@@ -306,18 +321,20 @@
           if (type.indexOf('job.') === 0 && isTerminalStatus(type.slice(4))) close(task.taskId);
         });
       });
-      source.onopen = function () { backoffs[task.taskId] = 1000; };
+      source.onopen = function () {
+        if (active[task.taskId] === connection) backoffs[task.taskId] = 1000;
+      };
       source.onerror = function () {
         if (sources[task.taskId] !== source) return;
         if (sources[task.taskId]) sources[task.taskId].close();
         delete sources[task.taskId];
-        schedulePoll(task);
+        schedulePoll(task, connection);
       };
       return source;
     }
 
     return { connect: connect, close: close, closeAll: function () {
-      Object.keys(sources).concat(Object.keys(timers)).forEach(close);
+      Object.keys(active).forEach(close);
     } };
   }
 
