@@ -68,9 +68,9 @@ window.addEventListener('storage', function (event) {
     if (!STATE.analysisCache[key]) {
       STATE.analysisCache[key] = {
         status: 'running', taskId: task.taskId,
-        data: { stage: task.stage, activeTab: 'quick', sections: [],
-          lastEventId: task.lastEventId },
+        data: { stage: 'pending', activeTab: 'quick', sections: [], lastEventId: 0 },
       };
+      task = Object.assign({}, task, { lastEventId: 0 });
     }
     analysisStreamController.connect(analysisTaskUrls(task));
     refreshAnalysisViews(task.code, task.period);
@@ -1135,10 +1135,9 @@ function restoreAnalysisTasks() {
   analysisTaskRegistry.active().forEach(function (task) {
     STATE.analysisCache[analysisKey(task.code, task.period)] = {
       status: 'running', taskId: task.taskId,
-      data: { stage: task.stage || 'pending', activeTab: 'quick', sections: [],
-        lastEventId: task.lastEventId || 0 },
+      data: { stage: 'pending', activeTab: 'quick', sections: [], lastEventId: 0 },
     };
-    analysisStreamController.connect(analysisTaskUrls(task));
+    analysisStreamController.connect(analysisTaskUrls(Object.assign({}, task, { lastEventId: 0 })));
   });
 }
 

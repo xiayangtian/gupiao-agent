@@ -1004,3 +1004,48 @@ def test_legacy_history_displays_financial_recheck_notice():
     """)
     assert '最新财务核验规则' in result['html']
     assert '旧报告内容' in result['html']
+
+
+def test_restored_analysis_replays_events_when_cached_content_was_lost():
+    result = _run_node(f"""
+      const fs = require('fs'), vm = require('vm');
+      const source = fs.readFileSync({json.dumps(str(APP_JS))}, 'utf8');
+      const start = source.indexOf('function restoreAnalysisTasks()');
+      const end = source.indexOf('\\nfunction refreshAnalysisViews(', start);
+      const calls = [];
+      const task = {{taskId:'t', code:'600900', period:'2025-12-31', lastEventId:42, stage:'deep_processing'}};
+      const sandbox = {{
+        STATE: {{analysisCache: {{}}}}, analysisKey: (c,p) => c+':'+p,
+        analysisTaskRegistry: {{active: () => [task]}},
+        analysisTaskUrls: t => t, analysisStreamController: {{connect: t => calls.push({{...t}})}}
+      }};
+      vm.runInNewContext(source.slice(start, end)+';restoreAnalysisTasks();', sandbox);
+      console.log(JSON.stringify({{cache:sandbox.STATE.analysisCache['600900:2025-12-31'], calls, task}}));
+    """)
+    assert result['calls'][0]['lastEventId'] == 0
+    assert result['cache']['data']['lastEventId'] == 0
+    assert result['task']['lastEventId'] == 42
+
+
+def test_other_tab_restores_missing_analysis_from_first_event():
+    result = _run_node(f"""
+      const fs = require('fs'), vm = require('vm');
+      const source = fs.readFileSync({json.dumps(str(APP_JS))}, 'utf8');
+      const start = source.indexOf("window.addEventListener('storage'");
+      const end = source.indexOf('\\nconst TYPE_LABEL', start);
+      let handler, calls = [];
+      const task = {{taskId:'t',code:'600900',period:'2025-12-31',lastEventId:42,stage:'deep_processing'}};
+      const sandbox = {{
+        window: {{addEventListener: (_type, fn) => handler = fn}},
+        STATE: {{analysisCache: {{}}}}, analysisKey: (c,p) => c+':'+p,
+        analysisTaskRegistry: {{applyStorageEvent: () => true, active: () => [task]}},
+        analysisTaskUrls: t => t, analysisStreamController: {{connect: t => calls.push({{...t}})}},
+        refreshAnalysisViews: () => {{}}
+      }};
+      vm.runInNewContext(source.slice(start,end), sandbox);
+      handler({{}});
+      console.log(JSON.stringify({{cache:sandbox.STATE.analysisCache['600900:2025-12-31'], calls, task}}));
+    """)
+    assert result['calls'][0]['lastEventId'] == 0
+    assert result['cache']['data']['lastEventId'] == 0
+    assert result['task']['lastEventId'] == 42
