@@ -8,7 +8,7 @@ from decimal import Decimal, DecimalException
 import re
 from typing import Mapping, Sequence
 
-from .models import EntityScope, EvidenceRecord, VerificationState
+from .models import EntityScope, EvidenceRecord, VerificationState, has_known_measurement_metadata
 
 
 EvidenceKey = tuple[str, str, EntityScope, str | None, str | None, str, str | None, str, str | None]
@@ -206,7 +206,8 @@ class EvidenceResolver:
             sources = {_source_identity(record) for record in group}
             numeric = [record for record in group if record.value is not None]
             comparable_period = key[7] == "instant" or (key[7] != "unknown" and key[8] is not None)
-            comparable_scope = bool(key[4]) and key[4].lower() != "unknown" and key[6] in {"adjusted", "original"}
+            comparable_scope = (has_known_measurement_metadata(key[3]) and has_known_measurement_metadata(key[4])
+                                and key[6] in {"adjusted", "original"})
             cross_source_pairs = [
                 (left, right)
                 for index, left in enumerate(numeric)
@@ -251,7 +252,7 @@ class EvidenceResolver:
                 elif len(sources) > 1 and not comparable_period:
                     warnings.append(f"期间起点未知，不能交叉验证: {key[0]} {key[1]}")
                 elif len(sources) > 1 and not comparable_scope:
-                    warnings.append(f"币种或调整口径未知，不能交叉验证: {key[0]} {key[1]}")
+                    warnings.append(f"单位、币种或调整口径未知，不能交叉验证: {key[0]} {key[1]}")
             resolved_groups[key] = updated
 
         return ResolutionResult(

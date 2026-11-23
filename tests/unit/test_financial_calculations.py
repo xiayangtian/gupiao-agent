@@ -29,6 +29,15 @@ def test_incompatible_scope_period_and_conflicting_values_never_calculate():
     assert not derive_financial_ratios([revenue, profit, replace(profit, content_hash="other", value=Decimal("30"))])
 
 
+@pytest.mark.parametrize("field", ["currency", "unit"])
+@pytest.mark.parametrize("placeholder", ["unknown", " UNKNOWN ", "N/A", " "])
+def test_placeholder_currency_or_unit_cannot_support_ratio(field, placeholder):
+    revenue = replace(_comparable_record("revenue"), **{field: placeholder})
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"),
+                     **{field: placeholder})
+    assert derive_financial_ratios([revenue, profit]) == []
+
+
 def test_zero_revenue_and_loss_denominator_are_not_turned_into_ratios():
     revenue = replace(_record("revenue"), value=Decimal("0"))
     profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("-20"))

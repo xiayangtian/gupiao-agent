@@ -84,6 +84,18 @@ def test_generic_reported_label_does_not_prove_same_adjustment_state(second_valu
     assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
 
 
+@pytest.mark.parametrize("field", ["currency", "unit"])
+@pytest.mark.parametrize("placeholder", ["unknown", " UNKNOWN ", "N/A", " "])
+@pytest.mark.parametrize("other_value", ["100", "120"])
+def test_placeholder_unit_or_currency_cannot_cross_verify(field, placeholder, other_value):
+    records = [replace(_record(value, provider=provider), period_basis="cumulative",
+                       period_start="2025-01-01", **{field: placeholder})
+               for provider, value in (("akshare", "100"), ("other", other_value))]
+    result = EvidenceResolver().resolve(records)
+    assert not result.conflicts
+    assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
+
+
 def test_unknown_periods_are_not_cross_verified_or_compared():
     result = EvidenceResolver().resolve([_record("100", provider="akshare"), _record("120", provider="other")])
     assert not result.conflicts

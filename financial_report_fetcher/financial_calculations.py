@@ -4,7 +4,7 @@ from collections import defaultdict
 from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
 from typing import Sequence
 
-from .evidence.models import EntityScope, EvidenceRecord, VerificationState
+from .evidence.models import EntityScope, EvidenceRecord, VerificationState, has_known_measurement_metadata
 from .evidence.resolver import period_basis_for_record
 
 
@@ -14,7 +14,8 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
     allowed = {"revenue", "net_profit", "parent_net_profit", "operating_cash_flow"}
     for record in records:
         if (record.fact_name not in allowed or record.entity_scope is EntityScope.UNKNOWN
-                or not record.unit or not record.currency or record.value is None
+                or not has_known_measurement_metadata(record.unit)
+                or not has_known_measurement_metadata(record.currency) or record.value is None
                 or not record.value.is_finite() or period_basis_for_record(record) in {"invalid", "instant"}):
             continue
         provider = record.source_locator.provider

@@ -35,6 +35,13 @@ class VerificationState(str, Enum):
     UNKNOWN_SCOPE = "unknown_scope"
 
 
+def has_known_measurement_metadata(value: str | None) -> bool:
+    """占位符不能证明数值的单位或币种。"""
+    return isinstance(value, str) and value.strip().casefold() not in {
+        "", "unknown", "n/a", "na", "none", "null", "未披露", "未知", "--", "-",
+    }
+
+
 @dataclass(frozen=True)
 class SourceLocator:
     provider: str | None = None
