@@ -68,7 +68,7 @@ def _pool_count(rows: Sequence[Mapping[str, Any]] | None, pool_date: str | None,
     if rows is None or pool_date != trade_date or not rows:
         return None
     codes = {_code(row) for row in rows if isinstance(row, Mapping)}
-    if not codes or "" in codes or len(codes) != len(rows):
+    if not codes or any(not re.fullmatch(r"[0-9]{6}", code) for code in codes) or len(codes) != len(rows):
         return None
     return len(codes)
 
@@ -182,7 +182,7 @@ def summarize_market_snapshot(
     }
 
 
-def _frame_rows(value: Any) -> list[Mapping[str, Any]]:
+def _frame_rows(value: Any, *, strict: bool = False) -> list[Mapping[str, Any]]:
     if value is None:
         raise ValueError("empty_provider_data")
     if hasattr(value, "to_dict"):
@@ -194,6 +194,8 @@ def _frame_rows(value: Any) -> list[Mapping[str, Any]]:
         rows = value
     if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
         raise ValueError("unsupported_provider_data")
+    if strict and any(not isinstance(row, Mapping) for row in rows):
+        raise ValueError("invalid_provider_rows")
     return [row for row in rows if isinstance(row, Mapping)]
 
 
@@ -216,12 +218,12 @@ def load_market_snapshot(trade_date: str, *, akshare_module: Any = None,
         raise ValueError("snapshot_date_unverifiable")
     date_arg = trade_date.replace("-", "")
     try:
-        up_rows = _frame_rows(akshare_module.stock_zt_pool_em(date_arg))
+        up_rows = _frame_rows(akshare_module.stock_zt_pool_em(date_arg), strict=True)
         up_date = trade_date if up_rows else None
     except Exception:
         up_rows, up_date = None, None
     try:
-        down_rows = _frame_rows(akshare_module.stock_zt_pool_dtgc_em(date_arg))
+        down_rows = _frame_rows(akshare_module.stock_zt_pool_dtgc_em(date_arg), strict=True)
         down_date = trade_date if down_rows else None
     except Exception:
         down_rows, down_date = None, None

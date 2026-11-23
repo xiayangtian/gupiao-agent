@@ -325,3 +325,28 @@ def test_unknown_date_spot_snapshot_is_not_fetched_only_dated_pools():
     assert result['status'] == 'partial'
     assert result['limit_up_count'] == 1 and result['limit_down_count'] == 1
     assert result['advancing_count'] is None
+
+
+def test_dated_limit_pool_with_invalid_row_is_not_counted_as_complete():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    class FakeAkShare:
+        def stock_zt_pool_em(self, day): return [{'代码':'600001'}, None]
+        def stock_zt_pool_dtgc_em(self, day): return [{'代码':'600002'}]
+    result = load_market_snapshot('2026-10-15', akshare_module=FakeAkShare(),
+                                  now=lambda: datetime(2026,10,15,15,5,tzinfo=ZoneInfo('Asia/Shanghai')))
+    assert result['limit_up_count'] is None
+    assert result['limit_down_count'] == 1
+    assert '涨停池' in result['limitations']
+
+
+def test_dated_limit_pool_with_malformed_security_code_is_not_counted():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    class FakeAkShare:
+        def stock_zt_pool_em(self, day): return [{'代码':'not-a-code'}]
+        def stock_zt_pool_dtgc_em(self, day): return [{'代码':'600002'}]
+    result = load_market_snapshot('2026-10-15', akshare_module=FakeAkShare(),
+                                  now=lambda: datetime(2026,10,15,15,5,tzinfo=ZoneInfo('Asia/Shanghai')))
+    assert result['limit_up_count'] is None
+    assert result['limit_down_count'] == 1
