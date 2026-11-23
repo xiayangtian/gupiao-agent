@@ -641,3 +641,28 @@ def test_missing_ratio_citation_cannot_borrow_another_year_calculation():
     ai = FakeAi({'conclusions':[{'conclusion_id':'q', 'claim':'2024年净利率为20%',
                                  'evidence_ids':[profit.stable_id]}]})
     assert not AiQuickAnalyzer(ai).analyze([revenue, profit], ()).conclusions
+
+
+def test_fully_cited_ratio_cannot_use_different_years_calculation():
+    revenue = _comparable_record('revenue')
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'))
+    ids = [revenue.stable_id, profit.stable_id]
+    ai = FakeAi({'conclusions': [
+        {'conclusion_id':'wrong', 'claim':'2024年净利率为20%', 'evidence_ids':ids},
+        {'conclusion_id':'valid', 'claim':'2025年净利率为20%', 'evidence_ids':ids},
+    ]})
+    result = AiQuickAnalyzer(ai).analyze([revenue, profit], ())
+    assert [item.conclusion_id for item in result.conclusions] == ['valid']
+
+
+def test_detailed_fully_cited_ratio_cannot_use_different_years_calculation():
+    revenue = _comparable_record('revenue')
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'))
+    ids = (revenue.stable_id, profit.stable_id)
+    candidate = InsightCandidate('margin', '盈利质量', '摘要', (), ids, 18, 12)
+    ai = FakeAi({'findings': [
+        {'claim':'2024年净利率为20%', 'significance':'盈利水平', 'evidence_ids':list(ids)},
+        {'claim':'2025年净利率为20%', 'significance':'盈利水平', 'evidence_ids':list(ids)},
+    ]})
+    result = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate, [revenue, profit], ())
+    assert [item.claim for item in result.findings] == ['2025年净利率为20%']

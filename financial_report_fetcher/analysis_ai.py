@@ -165,6 +165,21 @@ def _safely_retained_missing_inputs(text: str, evidence_ids: Sequence[str], calc
     return (len(candidates) == 1
             and bool(set(evidence_ids) & set(candidates[0]["evidence_ids"]))
             and _missing_calculation_inputs(text, evidence_ids, candidates, evidence))
+
+
+def _ratio_calculation_year_mismatch(text: str, evidence_ids: Sequence[str], calculations: Sequence[dict]) -> bool:
+    """仅拦截单一年份、单指标直接比率与已引用公式期间明确不一致。"""
+    if any(word in text for word in ("同比", "环比", "增长", "下降", "提升", "下滑", "变化", "百分点")):
+        return False
+    years = set(re.findall(r"(\d{4})年", text))
+    ratios = list(_RATIO_PATTERN.finditer(text))
+    metrics = {metric for metric in _CALCULATION_LABELS if _has_calculation_label(text, metric)}
+    if len(years) != 1 or len(ratios) != 1 or len(metrics) != 1:
+        return False
+    unit = "%" if ratios[0].group(2) == "％" else ratios[0].group(2)
+    candidates = [item for item in calculations if item["metric"] in metrics and item["unit"] == unit
+                  and set(item["evidence_ids"]).issubset(evidence_ids)]
+    return bool(candidates) and all(item.get("period", "")[:4] not in years for item in candidates)
 STRUCTURE_VISUALIZATION_PROMPT = (
     "你是财报结构数据抽取器。仅根据输入的 PDF 原文页证据输出 JSON；"
     "禁止计算、估算、补全或使用未输入证据。每行必须是本报告期合并口径的原始披露，"
@@ -498,6 +513,7 @@ class AiQuickAnalyzer:
             statement = " ".join((claim, str(raw.get("key_data", "")), str(raw.get("significance", ""))))
             missing_inputs = _safely_retained_missing_inputs(statement, ids, calculations, evidence)
             if (single_quarter_statement_unmarked(statement, cited)
+                    or _ratio_calculation_year_mismatch(statement, ids, calculations)
                     or (_unsupported_single_ratio(statement, ids, calculations, evidence) and not missing_inputs)):
                 continue
             state = (
@@ -625,6 +641,7 @@ class AiInsightAnalyzer:
             statement = f"{claim} {significance}"
             missing_inputs = _safely_retained_missing_inputs(statement, ids, calculations, evidence)
             if (single_quarter_statement_unmarked(statement, [evidence[item] for item in ids])
+                    or _ratio_calculation_year_mismatch(statement, ids, calculations)
                     or (_unsupported_single_ratio(statement, ids, calculations, evidence) and not missing_inputs)):
                 continue
             verified_risk = (
