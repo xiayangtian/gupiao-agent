@@ -647,7 +647,7 @@ class ProgressiveAnalysisPipeline:
             company_name=request.company_name,
             period=request.period,
             source_file=request.pdf_path,
-            financial_validation_version=1,
+            financial_validation_version=2,
         )
 
     @staticmethod
@@ -741,7 +741,7 @@ class ProgressiveAnalysisPipeline:
     def _reconstructed_row_matches_sources(row, records):
         """重组指标只有与既有来源的原始字段语义一致时才允许交叉核验。"""
         fields = {
-            "revenue": {"total_revenue", "营业总收入"},
+            "total_revenue": {"total_revenue", "营业总收入"},
             "net_profit": {"n_income", "净利润"},
             "parent_net_profit": {"n_income_attr_p", "归属于母公司所有者的净利润", "归属于母公司的净利润"},
         }.get(row.fact_name, set())

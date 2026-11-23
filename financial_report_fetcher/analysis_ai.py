@@ -180,6 +180,18 @@ def _ratio_calculation_year_mismatch(text: str, evidence_ids: Sequence[str], cal
     candidates = [item for item in calculations if item["metric"] in metrics and item["unit"] == unit
                   and set(item["evidence_ids"]).issubset(evidence_ids)]
     return bool(candidates) and all(item.get("period", "")[:4] not in years for item in candidates)
+
+
+def _revenue_label_mismatch(text: str, records: Sequence[EvidenceRecord]) -> bool:
+    """仅在引用均为收入型结构化事实时检查营业收入和营业总收入口径。"""
+    if not records or any(record.source_type is not SourceType.STRUCTURED
+                          or record.fact_name not in {"revenue", "total_revenue"} for record in records):
+        return False
+    total = "营业总收入" in text
+    operating = bool(re.search(r"营业收入", text))
+    names = {record.fact_name for record in records}
+    return ((operating and not total and "revenue" not in names)
+            or (total and not operating and "total_revenue" not in names))
 STRUCTURE_VISUALIZATION_PROMPT = (
     "你是财报结构数据抽取器。仅根据输入的 PDF 原文页证据输出 JSON；"
     "禁止计算、估算、补全或使用未输入证据。每行必须是本报告期合并口径的原始披露，"
@@ -513,6 +525,7 @@ class AiQuickAnalyzer:
             statement = " ".join((claim, str(raw.get("key_data", "")), str(raw.get("significance", ""))))
             missing_inputs = _safely_retained_missing_inputs(statement, ids, calculations, evidence)
             if (single_quarter_statement_unmarked(statement, cited)
+                    or _revenue_label_mismatch(statement, cited)
                     or _ratio_calculation_year_mismatch(statement, ids, calculations)
                     or (_unsupported_single_ratio(statement, ids, calculations, evidence) and not missing_inputs)):
                 continue
@@ -641,6 +654,7 @@ class AiInsightAnalyzer:
             statement = f"{claim} {significance}"
             missing_inputs = _safely_retained_missing_inputs(statement, ids, calculations, evidence)
             if (single_quarter_statement_unmarked(statement, [evidence[item] for item in ids])
+                    or _revenue_label_mismatch(statement, [evidence[item] for item in ids])
                     or _ratio_calculation_year_mismatch(statement, ids, calculations)
                     or (_unsupported_single_ratio(statement, ids, calculations, evidence) and not missing_inputs)):
                 continue

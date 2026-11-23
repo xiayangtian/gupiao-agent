@@ -32,7 +32,7 @@ def test_reconstructs_only_explicit_current_quarter_row_with_auditable_origins()
     rows = reconstruct_ocr_financial_rows(records, report_id="r1", period="2025-12-31")
     assert len(rows) == 1
     row = rows[0]
-    assert row.fact_name == "revenue" and str(row.value) == "100"
+    assert row.fact_name == "total_revenue" and str(row.value) == "100"
     assert row.entity_scope is EntityScope.CONSOLIDATED
     assert row.period_basis == "single_quarter" and row.period_start == "2025-10-01"
     assert row.unit == "yuan" and row.currency == "CNY" and row.adjustment_state == "original"

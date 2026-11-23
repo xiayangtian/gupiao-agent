@@ -21,7 +21,7 @@ from ..models import (
 
 
 ENDPOINT_FIELDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
-    ("income", (("revenue", "total_revenue"), ("net_profit", "n_income"))),
+    ("income", (("revenue", "revenue"), ("total_revenue", "total_revenue"), ("net_profit", "n_income"))),
     ("balancesheet", (("total_assets", "total_assets"), ("total_liabilities", "total_liab"))),
     ("cashflow", (("operating_cash_flow", "n_cashflow_act"),)),
 )
@@ -122,7 +122,7 @@ def _content_hash(endpoint: str, row: Mapping[str, Any]) -> str:
 
 class TushareProvider:
     name = "tushare"
-    parser_version = "tushare-http-v3"
+    parser_version = "tushare-http-v4"
     base_url = "https://api.tushare.pro"
 
     def __init__(self, token: str, session=None, timeout: float = 30.0):

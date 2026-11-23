@@ -112,7 +112,7 @@ def has_incompatible_period_bases(records: Sequence[EvidenceRecord]) -> bool:
         if basis == "instant":
             continue
         if basis == "unknown" and record.fact_name not in {
-            "revenue", "net_profit", "parent_net_profit", "operating_cash_flow", "basic_eps", "diluted_eps",
+            "revenue", "total_revenue", "net_profit", "parent_net_profit", "operating_cash_flow", "basic_eps", "diluted_eps",
         }:
             continue
         by_period.setdefault(record.period, set()).add((basis, record.period_start))

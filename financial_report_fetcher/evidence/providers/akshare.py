@@ -22,7 +22,8 @@ STATEMENT_FIELDS: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], ...
     (
         "利润表",
         (
-            ("revenue", ("营业总收入", "营业收入")),
+            ("revenue", ("营业收入",)),
+            ("total_revenue", ("营业总收入",)),
             ("net_profit", ("净利润",)),
             ("parent_net_profit", ("归属于母公司所有者的净利润", "归属于母公司的净利润")),
             ("operating_profit", ("营业利润",)),
@@ -158,7 +159,7 @@ def _content_hash(statement: str, row: Mapping[str, Any]) -> str:
 
 class AkshareProvider:
     name = "akshare"
-    parser_version = "akshare-sina-v2"
+    parser_version = "akshare-sina-v3"
 
     def __init__(self, client=None):
         self._client = client

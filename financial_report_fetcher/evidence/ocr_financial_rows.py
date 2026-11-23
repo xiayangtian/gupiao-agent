@@ -15,7 +15,7 @@ from .models import EntityScope, EvidenceRecord, SourceLocator, SourceType, Veri
 
 _CELL_ID = re.compile(r"^(table-\d+)-cell-\d+$")
 _RANGE = re.compile(r"^(\d{4})年(\d{1,2})月(\d{1,2})日(?:至|到|-)(\d{4})年(\d{1,2})月(\d{1,2})日$")
-_METRICS = {"营业总收入": "revenue", "净利润": "net_profit", "归属于母公司所有者的净利润": "parent_net_profit"}
+_METRICS = {"营业总收入": "total_revenue", "净利润": "net_profit", "归属于母公司所有者的净利润": "parent_net_profit"}
 
 
 def _valid_box(record: EvidenceRecord) -> bool:
@@ -146,7 +146,7 @@ def reconstruct_ocr_financial_rows(
                     extraction_confidence=min(item.extraction_confidence for item in origins),
                     verification_state=VerificationState.SINGLE_SOURCE,
                     content_hash=hashlib.sha256("|".join(origin_ids).encode()).hexdigest(),
-                    parser_version="ocr-financial-row-v1", text=f"{header.text}；{label.text}：{value.text}；单位：人民币元；{adjustment.text}",
+                    parser_version="ocr-financial-row-v2", text=f"{header.text}；{label.text}：{value.text}；单位：人民币元；{adjustment.text}",
                     adjustment_state="adjusted" if adjustment.text.strip() == "调整后" else "original", raw_field_name="ocr_reconstructed_financial_row",
                     period_start=start, period_basis="single_quarter", origin_evidence_ids=origin_ids,
                 ))

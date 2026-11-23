@@ -666,3 +666,25 @@ def test_detailed_fully_cited_ratio_cannot_use_different_years_calculation():
     ]})
     result = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate, [revenue, profit], ())
     assert [item.claim for item in result.findings] == ['2025年净利率为20%']
+
+
+def test_revenue_and_total_revenue_claims_must_use_matching_structured_fact():
+    operating = replace(_comparable_record('operating'), fact_name='revenue', value=Decimal('100'))
+    total = replace(_comparable_record('total'), fact_name='total_revenue', value=Decimal('120'))
+    ai = FakeAi({'conclusions': [
+        {'conclusion_id':'wrong_operating', 'claim':'营业收入120元', 'evidence_ids':[total.stable_id]},
+        {'conclusion_id':'wrong_total', 'claim':'营业总收入100元', 'evidence_ids':[operating.stable_id]},
+        {'conclusion_id':'correct', 'claim':'营业收入100元', 'evidence_ids':[operating.stable_id]},
+    ]})
+    assert [c.conclusion_id for c in AiQuickAnalyzer(ai).analyze([operating,total], ()).conclusions] == ['correct']
+
+
+def test_detailed_total_revenue_cannot_be_presented_as_operating_revenue():
+    total = replace(_comparable_record('total'), fact_name='total_revenue', value=Decimal('120'))
+    candidate = InsightCandidate('income', '收入', '摘要', (), (total.stable_id,), 18, 12)
+    ai = FakeAi({'findings': [
+        {'claim':'营业收入120元', 'significance':'经营情况', 'evidence_ids':[total.stable_id]},
+        {'claim':'营业总收入120元', 'significance':'经营情况', 'evidence_ids':[total.stable_id]},
+    ]})
+    result = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate, [total], ())
+    assert [item.claim for item in result.findings] == ['营业总收入120元']

@@ -124,10 +124,10 @@ def test_akshare_maps_three_statements_and_preserves_raw_provenance():
         ("sh600900", "现金流量表"),
     ]
     assert {record.fact_name for record in records} == {
-        "revenue", "net_profit", "total_assets", "total_liabilities",
+        "total_revenue", "net_profit", "total_assets", "total_liabilities",
         "operating_cash_flow",
     }
-    revenue = next(record for record in records if record.fact_name == "revenue")
+    revenue = next(record for record in records if record.fact_name == "total_revenue")
     assert revenue.value == Decimal("1000.50")
     assert revenue.entity_scope is EntityScope.CONSOLIDATED
     assert revenue.raw_field_name == "营业总收入"
@@ -235,7 +235,7 @@ def test_akshare_maps_manufacturing_only_columns_when_present():
     facts = {record.fact_name for record in records}
 
     assert {
-        "revenue", "operating_profit", "net_profit", "monetary_funds",
+        "total_revenue", "operating_profit", "net_profit", "monetary_funds",
         "inventory", "construction_in_progress", "fixed_assets", "capex_paid",
     } <= facts
     inventory = next(r for r in records if r.fact_name == "inventory")
@@ -309,7 +309,7 @@ def test_tushare_http_adapter_maps_report_type_and_financial_fields():
     assert all(call["json"]["params"] == {
         "ts_code": "600900.SH", "period": "20251231"
     } for call in session.calls)
-    assert next(r for r in records if r.fact_name == "revenue").entity_scope is EntityScope.CONSOLIDATED
+    assert next(r for r in records if r.fact_name == "total_revenue").entity_scope is EntityScope.CONSOLIDATED
     assets = next(r for r in records if r.fact_name == "total_assets")
     assert assets.entity_scope is EntityScope.PARENT
     cash = next(r for r in records if r.fact_name == "operating_cash_flow")
@@ -324,7 +324,7 @@ def test_tushare_marks_quarter_start_and_point_in_time_without_guessing_cumulati
     ])
     records = TushareProvider(token="secret", session=session).fetch("600900", "2025-12-31", "r1")
     by_name = {record.fact_name: record for record in records}
-    assert (by_name["revenue"].period_basis, by_name["revenue"].period_start) == ("single_quarter", "2025-10-01")
+    assert (by_name["total_revenue"].period_basis, by_name["total_revenue"].period_start) == ("single_quarter", "2025-10-01")
     assert (by_name["total_assets"].period_basis, by_name["total_assets"].period_start) == ("instant", None)
     assert (by_name["operating_cash_flow"].period_basis, by_name["operating_cash_flow"].period_start) == ("reported_period", None)
 
@@ -373,3 +373,38 @@ def test_gateway_builder_skips_tushare_without_token(monkeypatch):
     }))
 
     assert [provider.name for provider in gateway.providers] == ["akshare"]
+
+
+def test_akshare_keeps_revenue_and_total_revenue_distinct():
+    client = FakeAkshare({'利润表':[{'报告日':'20251231','营业收入':168838102514.79,
+        '营业总收入':172054171890.91,'类型':'合并','币种':'CNY'}], '资产负债表':[], '现金流量表':[]})
+    records = AkshareProvider(client=client).fetch('600519', '2025-12-31', '600519:2025-12-31:annual')
+    by_name = {item.fact_name:item for item in records}
+    assert by_name['revenue'].raw_field_name == '营业收入'
+    assert by_name['total_revenue'].raw_field_name == '营业总收入'
+    assert by_name['revenue'].value != by_name['total_revenue'].value
+
+
+def test_tushare_keeps_revenue_and_total_revenue_distinct():
+    session = FakeSession([
+        _tushare_payload(['ts_code','end_date','report_type','revenue','total_revenue'],
+                         ['600519.SH','20251231','1',168838102514.79,172054171890.91]),
+        _tushare_payload(['ts_code','end_date','report_type'], []),
+        _tushare_payload(['ts_code','end_date','report_type'], []),
+    ])
+    records = TushareProvider(token='fake', session=session).fetch('600519', '2025-12-31', '600519:2025-12-31:annual')
+    by_name = {item.fact_name:item for item in records}
+    assert by_name['revenue'].raw_field_name == 'revenue'
+    assert by_name['total_revenue'].raw_field_name == 'total_revenue'
+    assert by_name['revenue'].value != by_name['total_revenue'].value
+
+
+def test_profit_margin_uses_operating_revenue_not_total_revenue():
+    from financial_report_fetcher.financial_calculations import derive_financial_ratios
+    client = FakeAkshare({'利润表':[{'报告日':'20251231','营业收入':100, '营业总收入':125,
+        '净利润':20, '类型':'合并','币种':'CNY'}], '资产负债表':[], '现金流量表':[]})
+    records = AkshareProvider(client=client).fetch('600519', '2025-12-31', '600519:2025-12-31:annual')
+    ratios = derive_financial_ratios(records)
+    assert next(item for item in ratios if item['metric'] == 'net_profit_margin')['value'] == '20'
+    without_revenue = [item for item in records if item.fact_name != 'revenue']
+    assert not any(item['metric'] == 'net_profit_margin' for item in derive_financial_ratios(without_revenue))

@@ -47,6 +47,9 @@ def test_old_financial_rules_are_flagged_without_modifying_history_file(tmp_path
     assert path.read_text(encoding="utf-8") == original
     payload = {**_V3_DOCUMENT, "financial_validation_version": 1}
     path.write_text(json.dumps(payload), encoding="utf-8")
+    assert get_analysis_detail(str(tmp_path), path.name)["needs_financial_recheck"] is True
+    payload["financial_validation_version"] = 2
+    path.write_text(json.dumps(payload), encoding="utf-8")
     assert not get_analysis_detail(str(tmp_path), path.name).get("needs_financial_recheck", False)
 
 

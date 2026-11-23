@@ -699,8 +699,8 @@ def test_pipeline_close_releases_ocr_backend_and_executors(tmp_path):
 def test_new_analysis_persists_financial_validation_version(tmp_path):
     pipeline, _ = _pipeline(tmp_path)
     result = pipeline.run(_request(), lambda *_: None, Event())
-    assert result.to_dict()["financial_validation_version"] == 1
-    assert load_analysis_document(tmp_path / "analysis-1.json").to_dict()["financial_validation_version"] == 1
+    assert result.to_dict()["financial_validation_version"] == 2
+    assert load_analysis_document(tmp_path / "analysis-1.json").to_dict()["financial_validation_version"] == 2
 
 
 def test_ocr_page_failure_keeps_completed_sections_but_marks_report_partial(tmp_path):
@@ -1082,7 +1082,7 @@ def test_comparable_ocr_evidence_updates_only_affected_existing_topic(tmp_path, 
     stop = Event()
     class Gateway:
         def fetch(self, company_code, period, report_id):
-            records = [replace(_record("income"), raw_field_name="total_revenue", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported"),
+            records = [replace(_record("income"), fact_name="total_revenue", raw_field_name="total_revenue", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported"),
                        replace(_record("cash"), fact_name="operating_cash_flow", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")]
             return StructuredFetchResult(records, ["fake"], {})
     class Ocr:
@@ -1092,7 +1092,7 @@ def test_comparable_ocr_evidence_updates_only_affected_existing_topic(tmp_path, 
                                source_locator=SourceLocator(provider="ocr", page=pages[0], bbox=(i, i, i+10, i+10), record_id=f"block-{i}"))
                        for i in range(3)]
             return [*origins, replace(_record("ocr-income", source_type=SourceType.OCR_TABLE, page=pages[0]),
-                            period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported", raw_field_name="ocr_reconstructed_financial_row",
+                            fact_name="total_revenue", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported", raw_field_name="ocr_reconstructed_financial_row",
                             origin_evidence_ids=tuple(item.stable_id for item in origins),
                             source_locator=SourceLocator(provider="ocr", page=pages[0], bbox=(1, 2, 30, 40), record_id="row"))]
     class RecordingAnalyzer(FakeInsightAnalyzer):
@@ -1118,7 +1118,7 @@ def test_comparable_ocr_evidence_updates_only_affected_existing_topic(tmp_path, 
         {"candidate_id": name, "title": name, "summary": "摘要", "interest_tags": ["现金流"],
          "evidence_ids": [next(record.stable_id for record in evidence.values() if record.fact_name == metric)],
          "materiality_score": 20, "clarity_score": 15}
-        for name, metric in [("income", "revenue"), ("cash", "operating_cash_flow")]
+        for name, metric in [("income", "total_revenue"), ("cash", "operating_cash_flow")]
     ])
     events = []
     result = pipeline.run(_request(), lambda *args: events.append(args), stop)
@@ -1200,7 +1200,7 @@ def test_ocr_financial_row_reconstruction_drives_verified_topic_update(tmp_path,
     from tests.unit.test_ocr_financial_rows import _records
     class Gateway:
         def fetch(self, company_code, period, report_id):
-            record = replace(_record("income"), unit="yuan", raw_field_name=raw_name, period_basis="single_quarter", period_start="2025-10-01",
+            record = replace(_record("income"), fact_name="total_revenue", unit="yuan", raw_field_name=raw_name, period_basis="single_quarter", period_start="2025-10-01",
                              adjustment_state="adjusted", source_locator=SourceLocator(
                                  provider="tushare", section="income", record_id="income:600900.SH:20251231:3"))
             return StructuredFetchResult([record], ["tushare"], {})
@@ -1216,7 +1216,7 @@ def test_ocr_financial_row_reconstruction_drives_verified_topic_update(tmp_path,
     pipeline.ocr_engine = Ocr()
     events = []
     result = pipeline.run(_request(), lambda *args: events.append(args), Event())
-    rows = [ref for ref in result.evidence_catalog.values() if ref.fact_name == "revenue" and ref.source_type is SourceType.OCR_TABLE]
+    rows = [ref for ref in result.evidence_catalog.values() if ref.fact_name == "total_revenue" and ref.source_type is SourceType.OCR_TABLE]
     if mode == "ambiguous":
         assert not rows
         assert not any(kind == "section.updated" for kind, _ in events)

@@ -272,7 +272,7 @@ def get_analysis_detail(analysis_dir: str, filename: str) -> Optional[Dict[str, 
     result = _read_analysis(filepath)
     if result and (result.get("schema_version") in {3, 4} or isinstance(result.get("dimensions"), list)):
         version = result.get("financial_validation_version")
-        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        if isinstance(version, bool) or not isinstance(version, int) or version < 2:
             result["needs_financial_recheck"] = True
     if result and isinstance(result.get("visualizations"), dict):
         visuals = result["visualizations"]
