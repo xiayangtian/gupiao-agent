@@ -769,7 +769,9 @@
     }
     var oldRulesNotice = current.needs_financial_recheck
       ? '<p class="analysis-partial-notice" role="status">历史报告未应用最新财务核验规则，建议重新分析并核对原文。</p>' : '';
-    return oldRulesNotice + partialNotice + '<div class="analysis-result-tabs" role="tablist">'
+    var claimNotice = (quickItems.length || sections.length)
+      ? '<p class="hint">结论待核：来源核验不代表结论或计算已核验，请结合原文核对。</p>' : '';
+    return oldRulesNotice + partialNotice + claimNotice + '<div class="analysis-result-tabs" role="tablist">'
       + '<button type="button" class="analysis-result-tab' + (active === 'quick' ? ' active' : '')
       + '" data-analysis-tab="quick" role="tab" aria-selected="'
       + (active === 'quick' ? 'true' : 'false') + '">01 快速结论（' + quickItems.length + '）</button>'

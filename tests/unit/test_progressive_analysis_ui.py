@@ -1036,3 +1036,17 @@ def test_close_before_poll_microtask_does_not_start_request():
       }})();
     """)
     assert result == {"calls": 0}
+
+
+def test_analysis_explains_source_verification_does_not_verify_claim():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const state = {{stage:'completed',quick:{{conclusions:[{{claim:'营收100亿元',
+        verification_state:'verified', evidence_ids:['e1']}}]}},
+        evidence_catalog:{{e1:{{source_type:'structured', verification_state:'verified',
+          source_locator:{{provider:'tushare'}}}}}}, sections:[]}};
+      console.log(JSON.stringify({{html:workflow.renderProgressiveAnalysis(state)}}));
+    """)
+    assert '结论待核' in result['html']
+    assert '来源核验不代表结论或计算已核验' in result['html']
+    assert '营收100亿元' in result['html']
