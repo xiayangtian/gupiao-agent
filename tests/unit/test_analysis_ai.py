@@ -303,7 +303,7 @@ def test_wrong_explicit_profit_margin_is_removed_but_change_is_not_misread():
     assert [item.conclusion_id for item in result.conclusions] == ["change"]
 
 
-def test_uncomputed_ratio_needs_direct_disclosure_or_is_filtered():
+def test_uncomputed_ratio_with_relevant_sources_is_retained_as_pending():
     income = SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:1")
     cashflow = SourceLocator(provider="tushare", section="cashflow", record_id="cashflow:600900.SH:20251231:1")
     profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"), source_locator=income,
@@ -316,7 +316,10 @@ def test_uncomputed_ratio_needs_direct_disclosure_or_is_filtered():
         {"conclusion_id": "unproven", "claim": "现金流/净利润为1.5倍", "evidence_ids": [profit.stable_id, cash.stable_id]},
         {"conclusion_id": "disclosed", "claim": "现金流/净利润为1.5倍", "evidence_ids": [pdf.stable_id]},
     ]})
-    assert [item.conclusion_id for item in AiQuickAnalyzer(ai).analyze([profit, cash, pdf], ()).conclusions] == ["disclosed"]
+    conclusions = AiQuickAnalyzer(ai).analyze([profit, cash, pdf], ()).conclusions
+    assert [item.conclusion_id for item in conclusions] == ["unproven", "disclosed"]
+    assert conclusions[0].claim_verification_reason == "insufficient_inputs"
+    assert conclusions[1].claim_verification_reason == ""
 
 
 def test_ratio_from_prior_year_pdf_is_not_used_as_current_period_disclosure():
@@ -756,3 +759,30 @@ def test_detail_revenue_amount_conflict_is_filtered():
     candidate = InsightCandidate('income','收入','摘要',(),ids,18,12)
     ai = FakeAi({'findings':[{'claim':'营业收入120元，营业总收入100元','significance':'经营情况','evidence_ids':list(ids)}]})
     assert not AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate,[operating,total],()).findings
+
+
+def test_uncomputed_ratio_with_relevant_source_is_retained_as_pending():
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'))
+    ai = FakeAi({'conclusions':[{'conclusion_id':'q','claim':'净利率为20%',
+                                 'evidence_ids':[profit.stable_id]}]})
+    result = AiQuickAnalyzer(ai).analyze([profit], ())
+    assert [item.conclusion_id for item in result.conclusions] == ['q']
+    assert result.conclusions[0].claim_verification_reason == 'insufficient_inputs'
+
+
+def test_uncomputed_ratio_with_only_unrelated_source_is_not_retained():
+    assets = replace(_comparable_record('assets'), fact_name='total_assets', value=Decimal('100'))
+    ai = FakeAi({'conclusions':[{'conclusion_id':'q','claim':'净利率为20%',
+                                 'evidence_ids':[assets.stable_id]}]})
+    assert not AiQuickAnalyzer(ai).analyze([assets], ()).conclusions
+
+
+def test_uncomputed_detailed_ratio_is_retained_with_specific_pending_reason():
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'))
+    candidate = InsightCandidate('margin','盈利质量','摘要',(),(profit.stable_id,),18,12)
+    ai = FakeAi({'findings':[{'claim':'净利率20%','significance':'盈利表现',
+                              'evidence_ids':[profit.stable_id],'risk_state':'verified_risk'}]})
+    result = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate,[profit],())
+    assert len(result.findings) == 1
+    assert result.findings[0].claim_verification_reason == 'insufficient_inputs'
+    assert result.findings[0].risk_state == 'unverified'

@@ -160,6 +160,22 @@ def _safely_retained_missing_inputs(text: str, evidence_ids: Sequence[str], calc
         return False
     unit = "%" if ratios[0].group(2) == "％" else ratios[0].group(2)
     candidates = [item for item in calculations if item["metric"] == metric and item["unit"] == unit]
+    if not candidates:
+        required = {
+            "net_profit_margin": {"revenue", "net_profit"},
+            "parent_net_profit_margin": {"revenue", "parent_net_profit"},
+            "operating_cash_to_profit": {"operating_cash_flow", "net_profit"},
+        }[metric]
+        expected_unit = "倍" if metric == "operating_cash_to_profit" else "%"
+        cited = [evidence[item] for item in evidence_ids if item in evidence]
+        years = set(re.findall(r"(\d{4})年", text))
+        return (unit == expected_unit and bool(cited)
+                and all(item.source_type is SourceType.STRUCTURED for item in cited)
+                and all(item.entity_scope is not EntityScope.UNKNOWN for item in cited)
+                and len({(item.report_id, item.entity_scope, item.period) for item in cited}) == 1
+                and (not years or (len(years) == 1 and all(item.period[:4] in years for item in cited)))
+                and any(item.fact_name in required and item.value is not None and item.value.is_finite()
+                        and item.currency == "CNY" and item.unit in {"元", "yuan"} for item in cited))
     years = set(re.findall(r"(\d{4})年", text))
     if years and (len(candidates) != 1 or any(
         item not in evidence or evidence[item].period[:4] not in years
