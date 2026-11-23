@@ -14,7 +14,7 @@ def test_extracts_bounded_akshare_market_summary_facts_with_source_identity():
     from webapp.source_runtime import SourceCoverage, SourceResult
 
     summary = {
-        "status": "partial", "trade_date": "2026-10-15", "as_of": "2026-10-15T15:05:00+08:00", "snapshot_date_verified": True,
+        "status": "partial", "trade_date": "2026-10-15", "as_of": "2026-10-15T15:05:00+08:00", "snapshot_date_verified": True, "pool_totals_verified": True,
         "unique_security_rows": 5500, "classified_rows": 5400,
         "volume_sample_count": 5300, "turnover_sample_count": 5200,
         "volume_ratio_sample_count": 5000,
@@ -476,7 +476,7 @@ def test_tencent_quote_skips_boolean_and_non_finite_numeric_cells():
 def test_unverified_snapshot_date_does_not_become_daily_breadth_facts():
     from webapp.source_runtime import SourceCoverage, SourceResult
     summary = {'status':'partial', 'trade_date':'2026-10-15', 'as_of':'2026-10-15T15:05:00+08:00',
-               'snapshot_date_verified':False, 'advancing_count':3000, 'total_turnover':1000000,
+               'snapshot_date_verified':False, 'pool_totals_verified':True, 'advancing_count':3000, 'total_turnover':1000000,
                'limit_up_count':36, 'limit_down_count':3}
     result = SourceResult('source-1','akshare','a_share_market_snapshot','market','partial',
                           as_of=summary['as_of'],payload=(summary,),coverage=SourceCoverage(returned_rows=1))
@@ -494,3 +494,14 @@ def test_old_snapshot_without_date_verification_does_not_supply_breadth():
                           as_of=summary['as_of'],payload=(summary,),coverage=SourceCoverage(returned_rows=1))
     artifact = ToolArtifact('akshare','a_share_market_snapshot',as_of=summary['as_of'],status='partial',source_id='source-1')
     assert facts_from_market_result(result, artifact) == ()
+
+
+def test_pool_sample_without_verified_total_is_not_market_total_fact():
+    from webapp.source_runtime import SourceCoverage, SourceResult
+    summary = {'status':'partial','trade_date':'2026-10-15','as_of':'2026-10-15T15:05:00+08:00',
+               'snapshot_date_verified':False,'limit_up_count':36,'limit_down_count':3,
+               'pool_totals_verified':False}
+    result=SourceResult('source-1','akshare','a_share_market_snapshot','market','partial',
+                        as_of=summary['as_of'],payload=(summary,),coverage=SourceCoverage(returned_rows=1))
+    artifact=ToolArtifact('akshare','a_share_market_snapshot',as_of=summary['as_of'],status='partial',source_id='source-1')
+    assert facts_from_market_result(result,artifact) == ()

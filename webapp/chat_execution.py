@@ -329,7 +329,7 @@ def _source_result_summary(result: SourceResult) -> str:
         f"快照证券 {count('unique_security_rows')}/{count('universe_rows')} 行",
         f"涨跌分类 {count('classified_rows')}/{count('unique_security_rows')} 行",
         f"量比样本 {count('volume_ratio_sample_count')}/{count('volume_ratio_active_rows')} 只",
-        f"来源涨停池 {count('limit_up_count')} 家、跌停池 {count('limit_down_count')} 家",
+        f"来源涨停池样本 {count('limit_up_sample_count')} 家、跌停池样本 {count('limit_down_sample_count')} 家",
     ]
     limitation = row.get("limitations")
     if isinstance(limitation, str) and limitation.strip():

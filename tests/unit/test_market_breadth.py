@@ -92,7 +92,7 @@ def test_loader_uses_only_fixed_date_bounded_read_only_akshare_calls():
 
     assert result["status"] == "partial"
     assert result["trade_date"] == "2026-10-15"
-    assert result["limit_up_count"] == 1 and result["limit_down_count"] == 1
+    assert result["limit_up_sample_count"] == 1 and result["limit_down_sample_count"] == 1
     assert akshare.calls == [("up", "20261015"), ("down", "20261015")]
 
 
@@ -291,7 +291,7 @@ def test_live_snapshot_reports_that_provider_date_is_not_verified():
     assert result['snapshot_date_verified'] is False
     assert '未提供快照交易日期' in result['limitations']
     assert result['advancing_count'] is None and result['total_turnover'] is None
-    assert result['limit_up_count'] == 1 and result['limit_down_count'] == 1
+    assert result['limit_up_sample_count'] == 1 and result['limit_down_sample_count'] == 1
 
 
 def test_live_snapshot_rejects_date_change_while_fetching():
@@ -323,7 +323,7 @@ def test_unknown_date_spot_snapshot_is_not_fetched_only_dated_pools():
                                   now=lambda: datetime(2026,10,15,15,5,tzinfo=ZoneInfo('Asia/Shanghai')))
     assert source.calls == [('up','20261015'),('down','20261015')]
     assert result['status'] == 'partial'
-    assert result['limit_up_count'] == 1 and result['limit_down_count'] == 1
+    assert result['limit_up_sample_count'] == 1 and result['limit_down_sample_count'] == 1
     assert result['advancing_count'] is None
 
 
@@ -336,7 +336,7 @@ def test_dated_limit_pool_with_invalid_row_is_not_counted_as_complete():
     result = load_market_snapshot('2026-10-15', akshare_module=FakeAkShare(),
                                   now=lambda: datetime(2026,10,15,15,5,tzinfo=ZoneInfo('Asia/Shanghai')))
     assert result['limit_up_count'] is None
-    assert result['limit_down_count'] == 1
+    assert result['limit_down_sample_count'] == 1
     assert '涨停池' in result['limitations']
 
 
@@ -349,4 +349,17 @@ def test_dated_limit_pool_with_malformed_security_code_is_not_counted():
     result = load_market_snapshot('2026-10-15', akshare_module=FakeAkShare(),
                                   now=lambda: datetime(2026,10,15,15,5,tzinfo=ZoneInfo('Asia/Shanghai')))
     assert result['limit_up_count'] is None
-    assert result['limit_down_count'] == 1
+    assert result['limit_down_sample_count'] == 1
+
+
+def test_dated_limit_pool_without_provider_total_is_only_a_sample():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    class FakeAkShare:
+        def stock_zt_pool_em(self, day): return [{'代码':'600001'}]
+        def stock_zt_pool_dtgc_em(self, day): return [{'代码':'600002'}]
+    result = load_market_snapshot('2026-10-15', akshare_module=FakeAkShare(),
+                                  now=lambda: datetime(2026,10,15,15,5,tzinfo=ZoneInfo('Asia/Shanghai')))
+    assert result['limit_up_sample_count'] == 1 and result['limit_down_sample_count'] == 1
+    assert result['limit_up_count'] is None and result['limit_down_count'] is None
+    assert '不能代表全市场总数' in result['limitations']

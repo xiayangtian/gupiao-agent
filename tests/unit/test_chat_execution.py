@@ -84,7 +84,7 @@ def test_akshare_tool_artifact_exposes_row_coverage_and_specific_limitations():
         "status": "partial", "trade_date": "2026-10-15", "as_of": "2026-10-15T15:05:00+08:00",
         "universe_rows": 5500, "unique_security_rows": 5500, "classified_rows": 5500,
         "volume_ratio_sample_count": 5100, "volume_ratio_active_rows": 5200,
-        "limit_up_count": 36, "limit_down_count": None,
+        "limit_up_sample_count": 36, "limit_down_sample_count": None,
         "limitations": "跌停池缺失或日期校验不通过",
     }
     result = SourceResult(
@@ -97,7 +97,7 @@ def test_akshare_tool_artifact_exposes_row_coverage_and_specific_limitations():
 
     assert "快照证券 5,500/5,500 行" in artifact.result_summary
     assert "量比样本 5,100/5,200 只" in artifact.result_summary
-    assert "来源涨停池 36 家、跌停池 不可用 家" in artifact.result_summary
+    assert "来源涨停池样本 36 家、跌停池样本 不可用 家" in artifact.result_summary
     assert "跌停池缺失" in artifact.result_summary
 
 

@@ -239,6 +239,12 @@ def load_market_snapshot(trade_date: str, *, akshare_module: Any = None,
     result["status"] = "partial"
     result["snapshot_date_verified"] = False
     result["limitations"] = "；".join(filter(None, (result["limitations"], "行情源未提供快照交易日期，无法核实快照时效")))
+    # AkShare 丢弃了分页总数，返回行数只能作为来源样本量。
+    result["pool_totals_verified"] = False
+    result["limit_up_sample_count"] = result["limit_up_count"]
+    result["limit_down_sample_count"] = result["limit_down_count"]
+    result["limit_up_count"] = result["limit_down_count"] = None
+    result["limitations"] += "；涨跌停池未提供总量，样本数不能代表全市场总数"
     for field in ("advancing_count", "declining_count", "unchanged_count", "total_volume", "total_turnover",
                   "volume_ratio", "unique_security_rows", "classified_rows", "volume_sample_count",
                   "turnover_sample_count", "volume_ratio_sample_count", "volume_ratio_active_rows",
