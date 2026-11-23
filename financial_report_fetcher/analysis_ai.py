@@ -156,7 +156,9 @@ def _safely_retained_missing_inputs(text: str, evidence_ids: Sequence[str], calc
         return False
     unit = "%" if ratios[0].group(2) == "％" else ratios[0].group(2)
     candidates = [item for item in calculations if item["metric"] == metric and item["unit"] == unit]
-    return len(candidates) == 1 and _missing_calculation_inputs(text, evidence_ids, candidates, evidence)
+    return (len(candidates) == 1
+            and bool(set(evidence_ids) & set(candidates[0]["evidence_ids"]))
+            and _missing_calculation_inputs(text, evidence_ids, candidates, evidence))
 STRUCTURE_VISUALIZATION_PROMPT = (
     "你是财报结构数据抽取器。仅根据输入的 PDF 原文页证据输出 JSON；"
     "禁止计算、估算、补全或使用未输入证据。每行必须是本报告期合并口径的原始披露，"

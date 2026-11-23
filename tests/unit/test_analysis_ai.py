@@ -624,3 +624,12 @@ def test_missing_ratio_citation_does_not_hide_conflicting_computations():
                       source_locator=SourceLocator(provider='other', record_id='p'))
     ai = FakeAi({'conclusions': [{'conclusion_id':'q', 'claim':'净利率为20%', 'evidence_ids':[profit.stable_id]}]})
     assert not AiQuickAnalyzer(ai).analyze([revenue, profit, revenue2, profit2], ()).conclusions
+
+
+def test_uncited_ratio_inputs_cannot_be_retained_as_incomplete_citation():
+    revenue = _comparable_record('revenue')
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'))
+    unrelated = replace(_comparable_record('asset'), fact_name='total_assets', value=Decimal('1000'))
+    ai = FakeAi({'conclusions':[{'conclusion_id':'q', 'claim':'净利率为20%',
+                                 'evidence_ids':[unrelated.stable_id]}]})
+    assert not AiQuickAnalyzer(ai).analyze([revenue, profit, unrelated], ()).conclusions
