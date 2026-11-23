@@ -178,3 +178,18 @@ def test_ocr_operating_revenue_is_separate_from_total_revenue():
     assert len(rows) == 1
     assert rows[0].fact_name == 'revenue'
     assert rows[0].value == records[5].value
+
+
+@pytest.mark.parametrize('label,expected', [('一、营业总收入','total_revenue'),('其中：营业收入','revenue')])
+def test_ocr_income_row_preserves_exact_metric_with_common_prefix(label, expected):
+    records = _records()
+    records[4] = replace(records[4], text=label)
+    rows = reconstruct_ocr_financial_rows(records, report_id='r1', period='2025-12-31')
+    assert len(rows) == 1 and rows[0].fact_name == expected
+
+
+@pytest.mark.parametrize('label', ['其他营业收入','其中：营业收入合计','二、其他营业收入'])
+def test_ocr_income_label_does_not_overmatch_related_fields(label):
+    records = _records()
+    records[4] = replace(records[4], text=label)
+    assert reconstruct_ocr_financial_rows(records, report_id='r1', period='2025-12-31') == []

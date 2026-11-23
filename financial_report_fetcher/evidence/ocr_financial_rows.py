@@ -18,6 +18,12 @@ _RANGE = re.compile(r"^(\d{4})年(\d{1,2})月(\d{1,2})日(?:至|到|-)(\d{4})年
 _METRICS = {"营业收入": "revenue", "营业总收入": "total_revenue", "净利润": "net_profit", "归属于母公司所有者的净利润": "parent_net_profit"}
 
 
+def _metric_for_label(text: str | None) -> str | None:
+    label = re.sub(r"\s+", "", text or "")
+    label = re.sub(r"^(?:[一二三四五六七八九十]+[、.]|其中[:：])", "", label, count=1)
+    return _METRICS.get(label)
+
+
 def _valid_box(record: EvidenceRecord) -> bool:
     box = record.source_locator.bbox
     return bool(box and all(math.isfinite(value) for value in box) and box[0] < box[2] and box[1] < box[3])
@@ -114,10 +120,10 @@ def reconstruct_ocr_financial_rows(
                    and item.source_locator.bbox[2] > header_box[0] for item in cells):
                 continue
             for label in cells:
-                metric = _METRICS.get((label.text or "").strip())
+                metric = _metric_for_label(label.text)
                 if not metric:
                     continue
-                if sum(_METRICS.get((item.text or "").strip()) == metric for item in cells) != 1:
+                if sum(_metric_for_label(item.text) == metric for item in cells) != 1:
                     continue
                 label_box, header_box = label.source_locator.bbox, header.source_locator.bbox
                 if label_box[1] <= header_box[3]:
@@ -146,7 +152,7 @@ def reconstruct_ocr_financial_rows(
                     extraction_confidence=min(item.extraction_confidence for item in origins),
                     verification_state=VerificationState.SINGLE_SOURCE,
                     content_hash=hashlib.sha256("|".join(origin_ids).encode()).hexdigest(),
-                    parser_version="ocr-financial-row-v2", text=f"{header.text}；{label.text}：{value.text}；单位：人民币元；{adjustment.text}",
+                    parser_version="ocr-financial-row-v3", text=f"{header.text}；{label.text}：{value.text}；单位：人民币元；{adjustment.text}",
                     adjustment_state="adjusted" if adjustment.text.strip() == "调整后" else "original", raw_field_name="ocr_reconstructed_financial_row",
                     period_start=start, period_basis="single_quarter", origin_evidence_ids=origin_ids,
                 ))
