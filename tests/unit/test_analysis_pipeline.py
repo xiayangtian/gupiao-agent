@@ -841,9 +841,9 @@ def test_tushare_record_with_other_company_locator_is_excluded(tmp_path):
 def test_initial_conflicting_evidence_is_not_emitted_as_a_quick_conclusion(tmp_path):
     class ConflictingGateway:
         def fetch(self, company_code, period, report_id):
-            first = replace(_record("first"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")
+            first = replace(_record("first"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="adjusted")
             second = replace(_record("second"), value=Decimal("120"), period_basis="cumulative",
-                             period_start="2025-01-01", adjustment_state="reported", source_locator=SourceLocator(provider="other", record_id="other"))
+                             period_start="2025-01-01", adjustment_state="adjusted", source_locator=SourceLocator(provider="other", record_id="other"))
             return StructuredFetchResult([first, second], ["fake", "other"], {})
     pipeline, _ = _pipeline(tmp_path)
     pipeline.structured_gateway = ConflictingGateway()
@@ -1058,11 +1058,11 @@ def test_disqualified_generated_section_is_not_shown_as_observation(tmp_path):
 def test_ocr_conflict_removes_unsupported_quick_claim_and_marks_partial(tmp_path):
     class ComparableGateway:
         def fetch(self, company_code, period, report_id):
-            return StructuredFetchResult([replace(_record(), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")], ["fake"], {})
+            return StructuredFetchResult([replace(_record(), period_basis="cumulative", period_start="2025-01-01", adjustment_state="adjusted")], ["fake"], {})
     class ConflictOcr:
         def enrich(self, pdf_path, report_id, pages):
             return [replace(_record("ocr-1", source_type=SourceType.OCR_TEXT, page=pages[0]),
-                            value=Decimal("120"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported",
+                            value=Decimal("120"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="adjusted",
                             source_locator=SourceLocator(provider="ocr", page=pages[0]))]
 
     pipeline, _ = _pipeline(tmp_path)
@@ -1082,8 +1082,8 @@ def test_comparable_ocr_evidence_updates_only_affected_existing_topic(tmp_path, 
     stop = Event()
     class Gateway:
         def fetch(self, company_code, period, report_id):
-            records = [replace(_record("income"), fact_name="total_revenue", raw_field_name="total_revenue", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported"),
-                       replace(_record("cash"), fact_name="operating_cash_flow", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")]
+            records = [replace(_record("income"), fact_name="total_revenue", raw_field_name="total_revenue", period_basis="cumulative", period_start="2025-01-01", adjustment_state="adjusted"),
+                       replace(_record("cash"), fact_name="operating_cash_flow", period_basis="cumulative", period_start="2025-01-01", adjustment_state="adjusted")]
             return StructuredFetchResult(records, ["fake"], {})
     class Ocr:
         def enrich(self, pdf_path, report_id, pages):
@@ -1092,7 +1092,7 @@ def test_comparable_ocr_evidence_updates_only_affected_existing_topic(tmp_path, 
                                source_locator=SourceLocator(provider="ocr", page=pages[0], bbox=(i, i, i+10, i+10), record_id=f"block-{i}"))
                        for i in range(3)]
             return [*origins, replace(_record("ocr-income", source_type=SourceType.OCR_TABLE, page=pages[0]),
-                            fact_name="total_revenue", period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported", raw_field_name="ocr_reconstructed_financial_row",
+                            fact_name="total_revenue", period_basis="cumulative", period_start="2025-01-01", adjustment_state="adjusted", raw_field_name="ocr_reconstructed_financial_row",
                             origin_evidence_ids=tuple(item.stable_id for item in origins),
                             source_locator=SourceLocator(provider="ocr", page=pages[0], bbox=(1, 2, 30, 40), record_id="row"))]
     class RecordingAnalyzer(FakeInsightAnalyzer):

@@ -28,7 +28,7 @@ def _record(
         value=Decimal(value),
         unit="yuan",
         currency="CNY",
-        adjustment_state="reported",
+        adjustment_state="adjusted",
         period="2025-12-31",
         source_type=SourceType.STRUCTURED,
         source_locator=SourceLocator(provider=provider, record_id=f"{provider}:{fact_name}"),
@@ -70,6 +70,18 @@ def test_missing_metadata_does_not_hide_conflict_in_same_source_record():
     second = replace(_record("120"), adjustment_state=None)
     result = EvidenceResolver().resolve([first, second])
     assert len(result.conflicts) == 1
+
+
+@pytest.mark.parametrize("second_value", ["100", "120"])
+def test_generic_reported_label_does_not_prove_same_adjustment_state(second_value):
+    records = [
+        replace(_record(value, provider=provider), period_basis="cumulative",
+                period_start="2025-01-01", adjustment_state="reported")
+        for value, provider in [("100", "akshare"), (second_value, "other")]
+    ]
+    result = EvidenceResolver().resolve(records)
+    assert not result.conflicts
+    assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
 
 
 def test_unknown_periods_are_not_cross_verified_or_compared():

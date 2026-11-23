@@ -206,7 +206,7 @@ class EvidenceResolver:
             sources = {_source_identity(record) for record in group}
             numeric = [record for record in group if record.value is not None]
             comparable_period = key[7] == "instant" or (key[7] != "unknown" and key[8] is not None)
-            comparable_scope = bool(key[4]) and key[4].lower() != "unknown" and key[6] in {"reported", "adjusted", "original"}
+            comparable_scope = bool(key[4]) and key[4].lower() != "unknown" and key[6] in {"adjusted", "original"}
             cross_source_pairs = [
                 (left, right)
                 for index, left in enumerate(numeric)
