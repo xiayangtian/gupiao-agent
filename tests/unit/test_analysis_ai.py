@@ -339,6 +339,28 @@ def test_ratio_from_prior_year_pdf_is_not_used_as_current_period_disclosure():
     assert not AiQuickAnalyzer(ai).analyze([pdf], ()).conclusions
 
 
+def test_direct_ratio_disclosure_cannot_support_a_different_claim_year():
+    pdf = replace(_record("pdf", source_type=SourceType.PDF_TEXT, page=10),
+                  value=None, text="2025年净利率为20%。")
+    ai = FakeAi({"conclusions": [
+        {"conclusion_id": "wrong", "claim": "2024年净利率为20%", "evidence_ids": [pdf.stable_id]},
+        {"conclusion_id": "right", "claim": "2025年净利率为20%", "evidence_ids": [pdf.stable_id]},
+    ]})
+    assert [item.conclusion_id for item in AiQuickAnalyzer(ai).analyze([pdf], ()).conclusions] == ["right"]
+
+
+def test_topic_direct_ratio_disclosure_cannot_support_a_different_claim_year():
+    pdf = replace(_record("pdf", source_type=SourceType.PDF_TEXT, page=10),
+                  value=None, text="2025年净利率为20%。")
+    candidate = InsightCandidate("margin", "盈利质量", "摘要", (), (pdf.stable_id,), 18, 12)
+    ai = FakeAi({"findings": [
+        {"claim": "2024年净利率为20%", "significance": "盈利水平", "evidence_ids": [pdf.stable_id]},
+        {"claim": "2025年净利率为20%", "significance": "盈利水平", "evidence_ids": [pdf.stable_id]},
+    ]})
+    section = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate, [pdf], ())
+    assert [item.claim for item in section.findings] == ["2025年净利率为20%"]
+
+
 def test_direct_ratio_disclosure_can_be_cited_without_calculation_inputs():
     revenue = _comparable_record("revenue")
     profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))

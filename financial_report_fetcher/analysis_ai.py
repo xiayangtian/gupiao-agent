@@ -68,9 +68,12 @@ def _direct_ratio_disclosure(text: str, evidence_ids: Sequence[str], evidence: M
     stated = Decimal(ratios[0].group(1))
     unit = "%" if ratios[0].group(2) == "％" else ratios[0].group(2)
     quantum = Decimal(1).scaleb(stated.as_tuple().exponent)
+    claim_years = set(re.findall(r"(\d{4})年", text))
     for evidence_id in evidence_ids:
         record = evidence.get(evidence_id)
         if record is None or record.source_type not in {SourceType.PDF_TEXT, SourceType.OCR_TEXT}:
+            continue
+        if claim_years and claim_years != {record.period[:4]}:
             continue
         content = record.text or ""
         for disclosed in _RATIO_PATTERN.finditer(content):
