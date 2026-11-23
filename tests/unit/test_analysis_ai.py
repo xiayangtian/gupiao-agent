@@ -715,3 +715,44 @@ def test_ocr_reconstructed_total_revenue_cannot_be_relabelled():
                     source_type=SourceType.OCR_TABLE, raw_field_name='ocr_reconstructed_financial_row')
     ai = FakeAi({'conclusions':[{'conclusion_id':'q','claim':'营业收入120元', 'evidence_ids':[total.stable_id]}]})
     assert not AiQuickAnalyzer(ai).analyze([total], ()).conclusions
+
+
+def test_two_cited_revenue_types_cannot_swap_stated_amounts():
+    operating = replace(_comparable_record('operating'), fact_name='revenue', value=Decimal('100'))
+    total = replace(_comparable_record('total'), fact_name='total_revenue', value=Decimal('120'))
+    ids = [operating.stable_id, total.stable_id]
+    ai = FakeAi({'conclusions': [
+        {'conclusion_id':'wrong', 'claim':'营业收入120元，营业总收入100元', 'evidence_ids':ids},
+        {'conclusion_id':'right', 'claim':'营业收入100元，营业总收入120元', 'evidence_ids':ids},
+    ]})
+    result = AiQuickAnalyzer(ai).analyze([operating,total], ())
+    assert [item.conclusion_id for item in result.conclusions] == ['right']
+
+
+def test_revenue_amount_comparison_respects_display_units_and_rounding():
+    operating = replace(_comparable_record('operating'), fact_name='revenue', value=Decimal('168838102514.79'))
+    ai = FakeAi({'conclusions': [
+        {'conclusion_id':'right', 'claim':'营业收入约1688.38亿元', 'evidence_ids':[operating.stable_id]},
+        {'conclusion_id':'wrong', 'claim':'营业收入约1720.54亿元', 'evidence_ids':[operating.stable_id]},
+    ]})
+    result = AiQuickAnalyzer(ai).analyze([operating], ())
+    assert [item.conclusion_id for item in result.conclusions] == ['right']
+
+
+def test_revenue_amount_uses_explicit_nearby_year():
+    operating = replace(_comparable_record('operating'), fact_name='revenue', value=Decimal('100'))
+    ai = FakeAi({'conclusions': [
+        {'conclusion_id':'wrong', 'claim':'2024年营业收入100元', 'evidence_ids':[operating.stable_id]},
+        {'conclusion_id':'right', 'claim':'2025年营业收入100元', 'evidence_ids':[operating.stable_id]},
+    ]})
+    result = AiQuickAnalyzer(ai).analyze([operating], ())
+    assert [item.conclusion_id for item in result.conclusions] == ['right']
+
+
+def test_detail_revenue_amount_conflict_is_filtered():
+    operating = replace(_comparable_record('operating'), fact_name='revenue', value=Decimal('100'))
+    total = replace(_comparable_record('total'), fact_name='total_revenue', value=Decimal('120'))
+    ids = (operating.stable_id,total.stable_id)
+    candidate = InsightCandidate('income','收入','摘要',(),ids,18,12)
+    ai = FakeAi({'findings':[{'claim':'营业收入120元，营业总收入100元','significance':'经营情况','evidence_ids':list(ids)}]})
+    assert not AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate,[operating,total],()).findings

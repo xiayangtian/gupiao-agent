@@ -47,6 +47,10 @@ _CALCULATION_LABELS = {
     "operating_cash_to_profit": ("现金流与净利润", "现金流/净利润", "现金流净利润比"),
 }
 _RATIO_PATTERN = re.compile(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*([%％倍])")
+_REVENUE_AMOUNT_PATTERN = re.compile(
+    r"(营业总收入|营业收入)\s*(?:(?:为|约|达|达到|[:：])\s*){0,2}"
+    r"([-+]?(?:\d{1,3}(?:[,，]\d{3})+|\d+)(?:\.\d+)?)\s*(亿元|万元|元)"
+)
 
 
 def _has_calculation_label(text: str, metric: str) -> bool:
@@ -198,6 +202,42 @@ def _revenue_label_mismatch(text: str, records: Sequence[EvidenceRecord]) -> boo
         return False
     return ((operating and not total and "revenue" not in names)
             or (total and not operating and "total_revenue" not in names))
+
+
+def _revenue_amount_mismatch(text: str, records: Sequence[EvidenceRecord]) -> bool:
+    """只核对紧邻收入名称的单一明确金额，按显示精度比较人民币元。"""
+    if not records or any(
+        record.source_type is not SourceType.STRUCTURED
+        and not (record.source_type is SourceType.OCR_TABLE
+                 and record.raw_field_name == "ocr_reconstructed_financial_row")
+        for record in records
+    ):
+        return False
+    matches = list(_REVENUE_AMOUNT_PATTERN.finditer(text))
+    for match in matches:
+        label, raw, unit = match.groups()
+        years = set(re.findall(r"(\d{4})年", text[max(0, match.start() - 12):match.start()]))
+        if len(years) > 1:
+            continue
+        metric = "total_revenue" if label == "营业总收入" else "revenue"
+        if sum(item.group(1) == label for item in matches) != 1:
+            continue
+        comparable = [record for record in records if record.fact_name == metric and record.unit in {"yuan", "元"}
+                      and record.currency == "CNY" and record.value is not None and record.value.is_finite()]
+        if years and comparable and all(record.period[:4] not in years for record in comparable):
+            return True
+        candidates = [record for record in comparable if not years or record.period[:4] in years]
+        if not candidates:
+            continue
+        try:
+            stated = Decimal(raw.replace(",", "").replace("，", ""))
+            quantum = Decimal(1).scaleb(stated.as_tuple().exponent)
+            scale = {"亿元": Decimal("100000000"), "万元": Decimal("10000"), "元": Decimal("1")}[unit]
+            if all((record.value / scale).quantize(quantum, rounding=ROUND_HALF_UP) != stated for record in candidates):
+                return True
+        except (InvalidOperation, OverflowError):
+            continue
+    return False
 STRUCTURE_VISUALIZATION_PROMPT = (
     "你是财报结构数据抽取器。仅根据输入的 PDF 原文页证据输出 JSON；"
     "禁止计算、估算、补全或使用未输入证据。每行必须是本报告期合并口径的原始披露，"
@@ -534,6 +574,7 @@ class AiQuickAnalyzer:
             missing_inputs = _safely_retained_missing_inputs(statement, ids, calculations, evidence)
             if (single_quarter_statement_unmarked(statement, cited)
                     or _revenue_label_mismatch(statement, cited)
+                    or _revenue_amount_mismatch(statement, cited)
                     or _ratio_calculation_year_mismatch(statement, ids, calculations)
                     or (_unsupported_single_ratio(statement, ids, calculations, evidence) and not missing_inputs)):
                 continue
@@ -665,6 +706,7 @@ class AiInsightAnalyzer:
             missing_inputs = _safely_retained_missing_inputs(statement, ids, calculations, evidence)
             if (single_quarter_statement_unmarked(statement, [evidence[item] for item in ids])
                     or _revenue_label_mismatch(statement, [evidence[item] for item in ids])
+                    or _revenue_amount_mismatch(statement, [evidence[item] for item in ids])
                     or _ratio_calculation_year_mismatch(statement, ids, calculations)
                     or (_unsupported_single_ratio(statement, ids, calculations, evidence) and not missing_inputs)):
                 continue
