@@ -1,5 +1,6 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
+import pytest
 
 from webapp.chat_intent import ChatIntentAnalysis
 from webapp.chat_request_resolution import Clarification, ResolvedRequest, resolve_chat_request
@@ -732,6 +733,27 @@ def test_pending_subject_reply_overrides_unclear_intent_without_losing_original_
     assert result.consumed_pending_version == "pending-haier"
     assert "再分析下海尔的今日行情" in result.effective_question
     assert "海尔智家" in result.effective_question
+
+
+@pytest.mark.parametrize("analysis", [
+    _analysis("market_analysis", "broad_market", "大盘", "recap"),
+    _analysis("unclear", needs_clarification=True, clarification_question="请说明具体请求。"),
+])
+def test_broad_market_subject_reply_retains_pending_today_and_uses_recap(analysis):
+    pending = {
+        "version": "pending-market", "created_at": NOW.isoformat(),
+        "missing_field": "subject", "intent": "market_trend", "company_code": None,
+        "market_window": {"kind": "explicit", "label": "今日", "start_date": "2026-10-09",
+                          "end_date": "2026-10-09", "trading_days": None,
+                          "timezone": "Asia/Shanghai"},
+        "financial_period": None, "question": "分析下今日行情",
+    }
+    result = resolve_chat_request("大盘", ScopeRequest.auto(), pending, NOW, analysis=analysis)
+    assert isinstance(result, ResolvedRequest)
+    assert result.route.intent == "market_recap"
+    assert result.market_window.label == "今日"
+    assert result.consumed_pending_version == "pending-market"
+    assert "分析下今日行情" in result.effective_question
 
 
 def test_market_assets_without_stock_identity_are_not_blocked_by_company_scope():

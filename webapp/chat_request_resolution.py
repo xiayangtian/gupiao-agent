@@ -154,6 +154,9 @@ def _pending_reply_matches(question: str, route: QuestionRoute, pending: Mapping
             return bool((period_only and resolve_financial_period(question)) or _pending_short_financial_year(question, pending, now))
         return resolve_market_window(question, now) is not None
     if missing == "subject":
+        if (pending.get("intent") in {"market_quote", "market_trend", "market_recap"}
+                and _is_broad_market_subject_reply(question)):
+            return True
         return route.intent in {
             "general_knowledge", "clarification", "market_quote", "market_trend",
             "report_fact", "financial_trend",
@@ -161,6 +164,11 @@ def _pending_reply_matches(question: str, route: QuestionRoute, pending: Mapping
     if missing == "kind":
         return route.intent not in {"general_knowledge", "clarification"}
     return False
+
+
+def _is_broad_market_subject_reply(question: str) -> bool:
+    """仅将简短的大盘范围答复视为对待澄清主体的补充。"""
+    return bool(re.fullmatch(r"\s*(?:A股)?(?:大盘|全市场|市场整体|两市|沪深市场)\s*[。？?！!]?\s*", question, re.IGNORECASE))
 
 
 def _clarification_for(
@@ -552,6 +560,10 @@ def resolve_chat_request(
         pending_route = _route_for_pending(str(pending.get("intent") or ""))
         if pending_route and _pending_reply_matches(text, route, pending, now):
             route = pending_route
+            if (pending.get("missing_field") == "subject"
+                    and pending.get("intent") in {"market_quote", "market_trend", "market_recap"}
+                    and _is_broad_market_subject_reply(text)):
+                route = QuestionRoute("market_recap", False, True)
             short_year = _pending_short_financial_year(text, pending, now)
             effective_question = f"{str(pending.get('question') or '').strip()} {short_year or text}".strip()
             consumed_version = str(pending.get("version") or "") or None

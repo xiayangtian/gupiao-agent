@@ -893,6 +893,41 @@ def test_chat_stream_keeps_explicit_stock_request_slots_across_unclear_subject_r
     assert "clarification" in [name for name, _ in second]
 
 
+def test_chat_stream_preserves_today_when_broad_market_subject_is_supplied(client, env, monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+    from webapp.chat_store import ChatStore
+    from webapp.chat_request_resolution import serialize_market_window
+    from webapp.chat_time import resolve_market_window
+
+    store = ChatStore(str(tmp_path / "market-followup.json"))
+    monkeypatch.setattr(server, "chat_store", store)
+    sid = store.create_session()["id"]
+    now = datetime.now(timezone.utc)
+    store.append_clarification(sid, "分析下今日行情", "请问标的是大盘还是个股？", {
+        "version": "pending-market", "created_at": now.isoformat(), "missing_field": "subject",
+        "intent": "market_trend", "company_code": None,
+        "market_window": serialize_market_window(resolve_market_window("今日", now)),
+        "financial_period": None, "question": "分析下今日行情",
+    })
+    monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_args: ChatIntentAnalysis(
+        "market_analysis", "broad_market", "大盘", "", "recap", "", False, "",
+    ))
+    captured = []
+
+    def capture_scope(body, run_id="", *, requires_company=False, question=None):
+        captured.append((question, requires_company))
+        return server.ScopeResolution(None, "测试结束")
+
+    monkeypatch.setattr(server, "_resolve_scope", capture_scope)
+    _read_sse(client.post("/api/chat/stream", json={
+        "question": "大盘", "session_id": sid, "use_mcp": False,
+    }))
+
+    assert captured == [("分析下今日行情 大盘", False)]
+    saved = store.get_session(sid)
+    assert saved["pending_clarification"]["market_window"]["label"] == "今日"
+
+
 def test_chat_stream_merges_company_reply_with_pending_today_market_quote(client, env, monkeypatch, tmp_path):
     from datetime import datetime
     from zoneinfo import ZoneInfo
