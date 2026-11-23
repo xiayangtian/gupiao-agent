@@ -183,13 +183,14 @@ def _ratio_calculation_year_mismatch(text: str, evidence_ids: Sequence[str], cal
 
 
 def _revenue_label_mismatch(text: str, records: Sequence[EvidenceRecord]) -> bool:
-    """仅在引用均为收入型结构化事实时检查营业收入和营业总收入口径。"""
-    if not records or any(record.source_type is not SourceType.STRUCTURED
-                          or record.fact_name not in {"revenue", "total_revenue"} for record in records):
+    """仅在全为结构化事实且引用了收入字段时检查两种收入的口径。"""
+    if not records or any(record.source_type is not SourceType.STRUCTURED for record in records):
         return False
     total = "营业总收入" in text
     operating = bool(re.search(r"营业收入", text))
     names = {record.fact_name for record in records}
+    if not names.intersection({"revenue", "total_revenue"}):
+        return False
     return ((operating and not total and "revenue" not in names)
             or (total and not operating and "total_revenue" not in names))
 STRUCTURE_VISUALIZATION_PROMPT = (

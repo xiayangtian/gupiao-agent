@@ -688,3 +688,11 @@ def test_detailed_total_revenue_cannot_be_presented_as_operating_revenue():
     ]})
     result = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate, [total], ())
     assert [item.claim for item in result.findings] == ['营业总收入120元']
+
+
+def test_total_revenue_cannot_be_relabelled_when_other_structured_facts_are_cited():
+    total = replace(_comparable_record('total'), fact_name='total_revenue', value=Decimal('120'))
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'))
+    ai = FakeAi({'conclusions':[{'conclusion_id':'q', 'claim':'营业收入120元，净利润20元',
+                                 'evidence_ids':[total.stable_id,profit.stable_id]}]})
+    assert not AiQuickAnalyzer(ai).analyze([total, profit], ()).conclusions
