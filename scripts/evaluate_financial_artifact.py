@@ -4,6 +4,8 @@ import argparse
 import calendar
 import hashlib
 import json
+import math
+import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -18,6 +20,43 @@ def _number(value: Any) -> Decimal | None:
     except (InvalidOperation, ValueError):
         return None
     return result if result.is_finite() else None
+
+
+def _linked_pdf_page_matches(fact: dict, anchor: dict, catalog: dict) -> bool:
+    """仅计入可独立复查的期末资产负债表对照，不把关联本身当成核验。"""
+    label = {"total_assets": "资产总计", "total_liabilities": "负债合计"}.get(fact["metric"])
+    ids = anchor.get("pdf_support_ids")
+    if not label or anchor.get("source_type") != "structured" or not isinstance(ids, list):
+        return False
+    for evidence_id in ids:
+        cell = catalog.get(evidence_id) if isinstance(evidence_id, str) else None
+        if not isinstance(cell, dict):
+            continue
+        loc = cell.get("source_locator") or {}
+        if not isinstance(loc, dict):
+            continue
+        bbox = loc.get("bbox")
+        if (cell.get("source_type") != "pdf_text" or loc.get("provider") != "pdf"
+                or loc.get("page") != fact["page"] or isinstance(loc.get("page"), bool)
+                or cell.get("period") != fact["period"] or cell.get("entity_scope") != fact["scope"]
+                or cell.get("unit") != fact["unit"] or cell.get("currency") != "CNY"
+                or _number(cell.get("value")) != _number(fact["value"])
+                or not isinstance(bbox, (list, tuple)) or len(bbox) != 4
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in bbox)
+                or bbox[0] >= bbox[2] or bbox[1] >= bbox[3]):
+            continue
+        excerpt = cell.get("excerpt") or ""
+        if not isinstance(excerpt, str):
+            continue
+        match = re.fullmatch(r"本期表头(?:（第\d+页）)?：([^\n]+?)\s+数据行：\s*(?:[一二三四五六七八九十]+[、.])?\s*"
+                             + re.escape(label) + r"\s+([-−]?\d[\d,，]*(?:\.\d+)?)\s*", excerpt)
+        if not match:
+            continue
+        digits = re.sub(r"\D", "", match.group(1))
+        value = _number(match.group(2).replace(",", "").replace("，", "").replace("−", "-"))
+        if digits == fact["period"].replace("-", "") and value == _number(fact["value"]):
+            return True
+    return False
 
 
 def evaluate_document(gold: dict, document: dict) -> dict:
@@ -96,8 +135,12 @@ def evaluate_document(gold: dict, document: dict) -> dict:
         fact_matches += bool(matches)
         if fact.get("page") is not None:
             page_total += 1
-            page_matches += any(row.get("source_type") in {"pdf_text", "ocr_text", "ocr_table"}
-                                and (row.get("source_locator") or {}).get("page") == page for row in matches)
+            page_matches += any(
+                (row.get("source_type") in {"pdf_text", "ocr_text", "ocr_table"}
+                 and (row.get("source_locator") or {}).get("page") == page)
+                or _linked_pdf_page_matches(fact, row, catalog)
+                for row in matches
+            )
     return {"facts": {"matched": fact_matches, "total": len(annotations)},
             "pages": {"matched": page_matches, "total": page_total}}
 

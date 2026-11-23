@@ -144,3 +144,41 @@ def test_conflict_marker_blocks_matching_single_source_for_same_fact():
     row = {"fact_name": "revenue", "period": "2025", "entity_scope": "consolidated", "unit": "元", "value": "100", "verification_state": "single_source"}
     document = {"report_id": "demo", "stage": "completed", "evidence_catalog": {"a": row, "b": {**row, "verification_state": "conflict"}}}
     assert evaluate_document({"report_id": "demo", "facts": [fact]}, document)["facts"] == {"matched": 0, "total": 1}
+
+
+def test_page_score_counts_linked_pdf_support_only_when_value_and_scope_match():
+    fact = {'metric':'total_assets','period':'2025-12-31','scope':'consolidated',
+            'unit':'yuan','value':'100','page':81}
+    anchor = {'fact_name':'total_assets','period':'2025-12-31','entity_scope':'consolidated',
+              'unit':'yuan','value':'100','verification_state':'single_source',
+              'source_type':'structured','pdf_support_ids':['p']}
+    pdf = {'fact_name':'pdf_current_period_cell_81_1','period':'2025-12-31','entity_scope':'consolidated',
+           'unit':'yuan','value':'100','currency':'CNY','source_type':'pdf_text',
+           'excerpt':'本期表头：2025年12月31日 数据行：资产总计 100',
+           'source_locator':{'provider':'pdf','page':81,'bbox':[1,2,3,4]}}
+    doc = {'report_id':'demo','stage':'completed','evidence_catalog':{'a':anchor,'p':pdf}}
+    assert evaluate_document({'report_id':'demo','facts':[fact]},doc)['pages'] == {'matched':1,'total':1}
+    pdf['value'] = '200'
+    assert evaluate_document({'report_id':'demo','facts':[fact]},doc)['pages'] == {'matched':0,'total':1}
+
+
+@pytest.mark.parametrize('field,value', [
+    ('excerpt','本期表头：2024年12月31日 数据行：资产总计 100'),
+    ('excerpt','本期表头：2025年12月31日 数据行：负债合计 100'),
+    ('entity_scope','parent'), ('period','2024-12-31'), ('currency','USD'),
+    ('source_locator',{'provider':'pdf','page':81,'bbox':[1,2,1,4]}),
+    ('source_locator',{'provider':'other','page':81,'bbox':[1,2,3,4]}),
+])
+def test_linked_pdf_support_rejects_ambiguous_page_evidence(field, value):
+    fact = {'metric':'total_assets','period':'2025-12-31','scope':'consolidated',
+            'unit':'yuan','value':'100','page':81}
+    anchor = {'fact_name':'total_assets','period':'2025-12-31','entity_scope':'consolidated',
+              'unit':'yuan','value':'100','verification_state':'single_source',
+              'source_type':'structured','pdf_support_ids':['p']}
+    pdf = {'fact_name':'pdf_current_period_cell_81_1','period':'2025-12-31','entity_scope':'consolidated',
+           'unit':'yuan','value':'100','currency':'CNY','source_type':'pdf_text',
+           'excerpt':'本期表头：2025年12月31日 数据行：资产总计 100',
+           'source_locator':{'provider':'pdf','page':81,'bbox':[1,2,3,4]}}
+    pdf[field] = value
+    doc = {'report_id':'demo','stage':'completed','evidence_catalog':{'a':anchor,'p':pdf}}
+    assert evaluate_document({'report_id':'demo','facts':[fact]},doc)['pages']['matched'] == 0
