@@ -93,7 +93,7 @@ def test_loader_uses_only_fixed_date_bounded_read_only_akshare_calls():
     assert result["status"] == "partial"
     assert result["trade_date"] == "2026-10-15"
     assert result["limit_up_count"] == 1 and result["limit_down_count"] == 1
-    assert akshare.calls == [("spot",), ("up", "20261015"), ("down", "20261015")]
+    assert akshare.calls == [("up", "20261015"), ("down", "20261015")]
 
 
 def test_load_a_share_index_kline_normalizes_only_fixed_daily_symbol_and_window():
@@ -304,3 +304,24 @@ def test_live_snapshot_rejects_date_change_while_fetching():
         def stock_zh_a_spot_em(self): return [{'代码':'600001'}]
     with pytest.raises(ValueError, match='snapshot_date_unverifiable'):
         load_market_snapshot('2026-10-15', akshare_module=FakeAkShare(), now=lambda: next(times))
+
+
+def test_unknown_date_spot_snapshot_is_not_fetched_only_dated_pools():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    class FakeAkShare:
+        def __init__(self): self.calls = []
+        def stock_zh_a_spot_em(self):
+            self.calls.append('spot')
+            raise AssertionError('不应请求无法核实交易日期的实时快照')
+        def stock_zt_pool_em(self, day):
+            self.calls.append(('up', day)); return [{'代码':'600001'}]
+        def stock_zt_pool_dtgc_em(self, day):
+            self.calls.append(('down', day)); return [{'代码':'600002'}]
+    source = FakeAkShare()
+    result = load_market_snapshot('2026-10-15', akshare_module=source,
+                                  now=lambda: datetime(2026,10,15,15,5,tzinfo=ZoneInfo('Asia/Shanghai')))
+    assert source.calls == [('up','20261015'),('down','20261015')]
+    assert result['status'] == 'partial'
+    assert result['limit_up_count'] == 1 and result['limit_down_count'] == 1
+    assert result['advancing_count'] is None

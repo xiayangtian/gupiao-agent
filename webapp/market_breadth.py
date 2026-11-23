@@ -199,7 +199,7 @@ def _frame_rows(value: Any) -> list[Mapping[str, Any]]:
 
 def load_market_snapshot(trade_date: str, *, akshare_module: Any = None,
                          now: Callable[[], datetime] | None = None) -> dict[str, Any]:
-    """Read the fixed, read-only AkShare snapshot and both date-bounded limit pools."""
+    """读取带日期参数的涨跌停池；无可验证日期的现货快照不请求。"""
     if not _valid_date(trade_date):
         raise ValueError("trade_date must be an ISO date")
     if akshare_module is None:
@@ -214,12 +214,6 @@ def load_market_snapshot(trade_date: str, *, akshare_module: Any = None,
     # 即时报价没有逐行交易日期，不能将今天取到的快照标为其他日期的市场数据。
     if current_time().date().isoformat() != trade_date:
         raise ValueError("snapshot_date_unverifiable")
-    quote_rows = _frame_rows(akshare_module.stock_zh_a_spot_em())
-    if not quote_rows:
-        raise ValueError("empty_provider_data")
-    fetched_at = current_time()
-    if fetched_at.date().isoformat() != trade_date:
-        raise ValueError("snapshot_date_unverifiable")
     date_arg = trade_date.replace("-", "")
     try:
         up_rows = _frame_rows(akshare_module.stock_zt_pool_em(date_arg))
@@ -231,8 +225,11 @@ def load_market_snapshot(trade_date: str, *, akshare_module: Any = None,
         down_date = trade_date if down_rows else None
     except Exception:
         down_rows, down_date = None, None
+    fetched_at = current_time()
+    if fetched_at.date().isoformat() != trade_date:
+        raise ValueError("snapshot_date_unverifiable")
     result = summarize_market_snapshot(
-        quote_rows, trade_date=trade_date, as_of=fetched_at.isoformat(timespec="seconds"),
+        [], trade_date=trade_date, as_of=fetched_at.isoformat(timespec="seconds"),
         limit_up_rows=up_rows, limit_down_rows=down_rows,
         limit_up_date=up_date, limit_down_date=down_date,
     )
