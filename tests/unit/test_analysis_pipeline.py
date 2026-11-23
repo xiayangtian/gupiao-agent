@@ -1496,3 +1496,17 @@ def test_legacy_analysis_document_loads_without_rewriting(tmp_path):
     assert loaded.legacy is True
     assert loaded.to_dict() == raw
     assert json.loads(path.read_text(encoding="utf-8")) == raw
+
+
+def test_ocr_operating_revenue_matches_only_operating_revenue_source():
+    from tests.unit.test_ocr_financial_rows import _records
+    from financial_report_fetcher.evidence.ocr_financial_rows import reconstruct_ocr_financial_rows
+    records = _records()
+    records[4] = replace(records[4], text='营业收入')
+    row = reconstruct_ocr_financial_rows(records, report_id='r1', period='2025-12-31')[0]
+    source = replace(row, source_type=SourceType.STRUCTURED, raw_field_name='revenue',
+                     origin_evidence_ids=(), source_locator=SourceLocator(provider='tushare', section='income',
+                         record_id='income:600900.SH:20251231:2'), report_id='600900:2025-12-31:annual')
+    row = replace(row, report_id=source.report_id)
+    assert ProgressiveAnalysisPipeline._reconstructed_row_matches_sources(row, [source])
+    assert not ProgressiveAnalysisPipeline._reconstructed_row_matches_sources(row, [replace(source, raw_field_name='total_revenue')])

@@ -73,7 +73,6 @@ def test_paddle_result_normalization_preserves_scored_metadata_for_reconstructio
     (3, {"text": "2025年12月31日"}),
     (3, {"text": "2024年10月1日至2024年12月31日"}),
     (4, {"text": "其他收入"}),
-    (4, {"text": "营业收入"}),
     (5, {"value": None, "extraction_confidence": 0.4}),
     (5, {"text": "100%", "unit": "percent"}),
     (5, {"text": "200"}),
@@ -170,3 +169,12 @@ def test_explicit_adjusted_current_column_is_preserved():
     records[2] = replace(records[2], text="调整后")
     rows = reconstruct_ocr_financial_rows(records, report_id="r1", period="2025-12-31")
     assert len(rows) == 1 and rows[0].adjustment_state == "adjusted"
+
+
+def test_ocr_operating_revenue_is_separate_from_total_revenue():
+    records = _records()
+    records[4] = replace(records[4], text='营业收入')
+    rows = reconstruct_ocr_financial_rows(records, report_id='r1', period='2025-12-31')
+    assert len(rows) == 1
+    assert rows[0].fact_name == 'revenue'
+    assert rows[0].value == records[5].value
