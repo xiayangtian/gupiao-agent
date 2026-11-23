@@ -134,7 +134,10 @@ def _missing_calculation_inputs(text: str, evidence_ids: Sequence[str], calculat
         for match in _RATIO_PATTERN.finditer(text):
             unit = "%" if match.group(2) == "％" else match.group(2)
             try:
-                same = unit == calculation["unit"] and Decimal(match.group(1)) == Decimal(calculation["value"])
+                stated = Decimal(match.group(1))
+                quantum = Decimal(1).scaleb(stated.as_tuple().exponent)
+                same = (unit == calculation["unit"]
+                        and Decimal(calculation["value"]).quantize(quantum, rounding=ROUND_HALF_UP) == stated)
             except InvalidOperation:
                 same = False
             if same:

@@ -291,6 +291,16 @@ def test_equal_ratios_from_two_providers_need_only_one_complete_lineage():
     assert [item.conclusion_id for item in result.conclusions] == ["valid"]
 
 
+def test_topic_rounded_ratio_with_missing_input_is_retained_unverified():
+    revenue = replace(_comparable_record("revenue"), value=Decimal("300"))
+    profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("100"))
+    candidate = InsightCandidate("margin", "盈利质量", "摘要", (), (revenue.stable_id, profit.stable_id), 18, 12)
+    ai = FakeAi({"findings": [{"claim": "净利率约33.3%", "significance": "盈利水平", "evidence_ids": [profit.stable_id]}]})
+    section = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate, [revenue, profit], ())
+    assert len(section.findings) == 1
+    assert section.findings[0].claim_verification_reason == "insufficient_inputs"
+
+
 def test_wrong_explicit_profit_margin_is_removed_but_change_is_not_misread():
     revenue = _comparable_record("revenue")
     profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
@@ -350,7 +360,8 @@ def test_profit_margin_accepts_consistent_display_rounding_and_complete_lineage(
          "evidence_ids": [profit.stable_id]},
     ]})
     result = AiQuickAnalyzer(ai).analyze([revenue, profit], ())
-    assert [item.conclusion_id for item in result.conclusions] == ["valid"]
+    assert [item.conclusion_id for item in result.conclusions] == ["valid", "missing"]
+    assert result.conclusions[1].claim_verification_reason == "insufficient_inputs"
 
 
 def test_margin_beside_parent_profit_requires_explicit_scope():
