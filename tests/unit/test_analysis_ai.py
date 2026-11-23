@@ -696,3 +696,15 @@ def test_total_revenue_cannot_be_relabelled_when_other_structured_facts_are_cite
     ai = FakeAi({'conclusions':[{'conclusion_id':'q', 'claim':'营业收入120元，净利润20元',
                                  'evidence_ids':[total.stable_id,profit.stable_id]}]})
     assert not AiQuickAnalyzer(ai).analyze([total, profit], ()).conclusions
+
+
+def test_model_inputs_explicitly_distinguish_operating_and_total_revenue():
+    operating = replace(_comparable_record('operating'), fact_name='revenue')
+    total = replace(_comparable_record('total'), fact_name='total_revenue')
+    ai = FakeAi({'conclusions':[]})
+    AiQuickAnalyzer(ai).analyze([operating,total], ())
+    facts = {item['fact_name']:item for item in json.loads(ai.last_prompt)['evidence']}
+    assert facts['revenue']['fact_label'] == '营业收入'
+    assert facts['total_revenue']['fact_label'] == '营业总收入'
+    assert '不得混用' in ai.last_kwargs['system']
+    assert '营业总收入' in ai.last_kwargs['system']

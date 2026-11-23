@@ -328,6 +328,7 @@ def _evidence_payload(
         {
             "evidence_id": record.stable_id,
             "fact_name": record.fact_name,
+            "fact_label": {"revenue": "营业收入", "total_revenue": "营业总收入"}.get(record.fact_name, ""),
             "value": None if record.value is None else str(record.value),
             "unit": record.unit,
             "currency": record.currency,
@@ -484,6 +485,7 @@ class AiQuickAnalyzer:
                 "格式为 conclusions 数组，每项包含 conclusion_id、claim、key_data、"
                 "significance、evidence_ids。使用程序计算值时必须引用该计算的全部 evidence_ids；"
                 "净利润与归母净利润及其比率必须区分，明确各自口径，不得混用。"
+                "营业收入与营业总收入为不同指标，不得混用。"
                 "单季度与报告期数据不得混同，引用单季度数值时必须写明季度；"
                 "period_basis 为 unknown 时不得推断累计或单季口径。"
                 "优先用户关注方向，最多输出指定数量。"
@@ -565,6 +567,7 @@ class AiTopicGenerator:
             self.ai_client,
             system=(
                 "你是财报主题规划器。不要使用固定主题模板；根据本次证据动态提出候选。"
+                "营业收入与营业总收入为不同指标，不得混用。"
                 "输出 candidates 数组，每项包含 candidate_id、title、summary、interest_tags、"
                 "evidence_ids、tab_label(最多 6 个汉字，不含编号与标点)、"
                 "materiality_score(0-20)、clarity_score(0-15)。"
@@ -623,6 +626,7 @@ class AiInsightAnalyzer:
                 "你是财报深度分析器。只分析给定动态主题并引用证据 ID。"
                 "使用程序计算值时必须引用该计算的全部 evidence_ids。"
                 "净利润与归母净利润及其比率必须区分，明确各自口径，不得混用。"
+                "营业收入与营业总收入为不同指标，不得混用。"
                 "单季度与报告期数据不得混同，引用单季度数值时必须写明季度；"
                 "period_basis 为 unknown 时不得推断累计或单季口径。"
                 "输出 findings 数组，每项包含 claim、significance、evidence_ids、"
