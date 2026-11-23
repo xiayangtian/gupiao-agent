@@ -156,6 +156,12 @@ def _safely_retained_missing_inputs(text: str, evidence_ids: Sequence[str], calc
         return False
     unit = "%" if ratios[0].group(2) == "％" else ratios[0].group(2)
     candidates = [item for item in calculations if item["metric"] == metric and item["unit"] == unit]
+    years = set(re.findall(r"(\d{4})年", text))
+    if years and (len(candidates) != 1 or any(
+        item not in evidence or evidence[item].period[:4] not in years
+        for item in candidates[0]["evidence_ids"]
+    ) or len(years) != 1):
+        return False
     return (len(candidates) == 1
             and bool(set(evidence_ids) & set(candidates[0]["evidence_ids"]))
             and _missing_calculation_inputs(text, evidence_ids, candidates, evidence))

@@ -633,3 +633,11 @@ def test_uncited_ratio_inputs_cannot_be_retained_as_incomplete_citation():
     ai = FakeAi({'conclusions':[{'conclusion_id':'q', 'claim':'净利率为20%',
                                  'evidence_ids':[unrelated.stable_id]}]})
     assert not AiQuickAnalyzer(ai).analyze([revenue, profit, unrelated], ()).conclusions
+
+
+def test_missing_ratio_citation_cannot_borrow_another_year_calculation():
+    revenue = _comparable_record('revenue')
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'))
+    ai = FakeAi({'conclusions':[{'conclusion_id':'q', 'claim':'2024年净利率为20%',
+                                 'evidence_ids':[profit.stable_id]}]})
+    assert not AiQuickAnalyzer(ai).analyze([revenue, profit], ()).conclusions
