@@ -708,3 +708,10 @@ def test_model_inputs_explicitly_distinguish_operating_and_total_revenue():
     assert facts['total_revenue']['fact_label'] == '营业总收入'
     assert '不得混用' in ai.last_kwargs['system']
     assert '营业总收入' in ai.last_kwargs['system']
+
+
+def test_ocr_reconstructed_total_revenue_cannot_be_relabelled():
+    total = replace(_comparable_record('total'), fact_name='total_revenue', value=Decimal('120'),
+                    source_type=SourceType.OCR_TABLE, raw_field_name='ocr_reconstructed_financial_row')
+    ai = FakeAi({'conclusions':[{'conclusion_id':'q','claim':'营业收入120元', 'evidence_ids':[total.stable_id]}]})
+    assert not AiQuickAnalyzer(ai).analyze([total], ()).conclusions
