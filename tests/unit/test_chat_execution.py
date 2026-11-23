@@ -97,7 +97,7 @@ def test_akshare_tool_artifact_exposes_row_coverage_and_specific_limitations():
 
     assert "快照证券 5,500/5,500 行" in artifact.result_summary
     assert "量比样本 5,100/5,200 只" in artifact.result_summary
-    assert "来源涨停池样本 36 家、跌停池样本 不可用 家" in artifact.result_summary
+    assert "来源涨停池样本 36 家、来源跌停池样本 不可用 家" in artifact.result_summary
     assert "跌停池缺失" in artifact.result_summary
 
 
@@ -858,3 +858,14 @@ def test_source_coverage_is_projected_into_bounded_tool_artifact_summary():
     assert "50 条" in summary
     assert "总量未知" in summary
     assert "2026-10-05" in summary
+
+
+def test_market_source_summary_distinguishes_verified_total_and_unverified_sample():
+    from webapp.chat_execution import _source_result_summary
+    from webapp.source_runtime import SourceResult
+    summary={'pool_up_total_verified':True,'pool_down_total_verified':False,'limit_up_count':36,
+             'limit_down_count':None,'limit_up_sample_count':36,'limit_down_sample_count':3}
+    result=SourceResult('s','akshare','a_share_market_snapshot','market','partial',payload=(summary,))
+    text=_source_result_summary(result)
+    assert '来源涨停总数 36 家' in text
+    assert '来源跌停池样本 3 家' in text

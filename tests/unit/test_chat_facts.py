@@ -505,3 +505,14 @@ def test_pool_sample_without_verified_total_is_not_market_total_fact():
                         as_of=summary['as_of'],payload=(summary,),coverage=SourceCoverage(returned_rows=1))
     artifact=ToolArtifact('akshare','a_share_market_snapshot',as_of=summary['as_of'],status='partial',source_id='source-1')
     assert facts_from_market_result(result,artifact) == ()
+
+
+def test_only_individually_verified_pool_total_becomes_fact():
+    from webapp.source_runtime import SourceCoverage, SourceResult
+    summary={'status':'partial','trade_date':'2026-10-15','as_of':'2026-10-15T15:05:00+08:00',
+             'snapshot_date_verified':False,'pool_totals_verified':False,'pool_up_total_verified':True,
+             'pool_down_total_verified':False,'limit_up_count':36,'limit_down_count':3}
+    result=SourceResult('source-1','akshare','a_share_market_snapshot','market','partial',
+                        as_of=summary['as_of'],payload=(summary,),coverage=SourceCoverage(returned_rows=1))
+    artifact=ToolArtifact('akshare','a_share_market_snapshot',as_of=summary['as_of'],status='partial',source_id='source-1')
+    assert {fact.metric for fact in facts_from_market_result(result,artifact)} == {'market_limit_up_count'}

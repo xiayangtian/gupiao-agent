@@ -199,14 +199,43 @@ def _frame_rows(value: Any, *, strict: bool = False) -> list[Mapping[str, Any]]:
     return [row for row in rows if isinstance(row, Mapping)]
 
 
+def _fetch_eastmoney_limit_pool(trade_date: str, direction: str, *, http_get: Any = None) -> tuple[int | None, int | None]:
+    """固定接口；仅在日期、数量和证券代码均可验证时返回总数。"""
+    if not _valid_date(trade_date) or direction not in {"up", "down"}:
+        raise ValueError("invalid_pool_request")
+    if http_get is None:
+        import requests
+        http_get = requests.get
+    kind = "ZT" if direction == "up" else "DT"
+    response = http_get(f"https://push2ex.eastmoney.com/getTopic{kind}Pool", params={
+        "ut": "7eea3edcaed734bea9cbfc24409ed989", "dpt": "wz.ztzt", "Pageindex": "0",
+        "pagesize": "10000", "sort": "fbt:asc" if direction == "up" else "fund:asc",
+        "date": trade_date.replace("-", ""),
+    }, timeout=8)
+    response.raise_for_status()
+    payload = response.json()
+    data = payload.get("data") if isinstance(payload, Mapping) else None
+    if not isinstance(data, Mapping):
+        return None, None
+    date_value, total, rows = data.get("qdate"), data.get("tc"), data.get("pool")
+    if isinstance(date_value, bool) or str(date_value) != trade_date.replace("-", "") or not isinstance(rows, list):
+        return None, None
+    codes = [row.get("c") if isinstance(row, Mapping) else None for row in rows]
+    if (any(not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code) for code in codes)
+            or len(set(codes)) != len(codes)):
+        return None, None
+    sample = len(codes)
+    if not isinstance(total, bool) and isinstance(total, int) and total < sample:
+        return None, None
+    verified = (not isinstance(total, bool) and isinstance(total, int) and total >= 0 and total == sample)
+    return sample, total if verified else None
+
+
 def load_market_snapshot(trade_date: str, *, akshare_module: Any = None,
-                         now: Callable[[], datetime] | None = None) -> dict[str, Any]:
+                         now: Callable[[], datetime] | None = None, http_get: Any = None) -> dict[str, Any]:
     """读取带日期参数的涨跌停池；无可验证日期的现货快照不请求。"""
     if not _valid_date(trade_date):
         raise ValueError("trade_date must be an ISO date")
-    if akshare_module is None:
-        import akshare as akshare_module  # type: ignore[no-redef]
-
     def current_time() -> datetime:
         value = (now or (lambda: datetime.now(_SHANGHAI)))()
         if not isinstance(value, datetime):
@@ -217,16 +246,30 @@ def load_market_snapshot(trade_date: str, *, akshare_module: Any = None,
     if current_time().date().isoformat() != trade_date:
         raise ValueError("snapshot_date_unverifiable")
     date_arg = trade_date.replace("-", "")
-    try:
-        up_rows = _frame_rows(akshare_module.stock_zt_pool_em(date_arg), strict=True)
-        up_date = trade_date if up_rows else None
-    except Exception:
-        up_rows, up_date = None, None
-    try:
-        down_rows = _frame_rows(akshare_module.stock_zt_pool_dtgc_em(date_arg), strict=True)
-        down_date = trade_date if down_rows else None
-    except Exception:
-        down_rows, down_date = None, None
+    up_sample = down_sample = up_total = down_total = None
+    if akshare_module is None:
+        for direction in ("up", "down"):
+            try:
+                sample, total = _fetch_eastmoney_limit_pool(trade_date, direction, http_get=http_get)
+            except Exception:
+                sample, total = None, None
+            if direction == "up":
+                up_sample, up_total = sample, total
+            else:
+                down_sample, down_total = sample, total
+        up_rows = down_rows = None
+        up_date = down_date = None
+    else:
+        try:
+            up_rows = _frame_rows(akshare_module.stock_zt_pool_em(date_arg), strict=True)
+            up_date = trade_date if up_rows else None
+        except Exception:
+            up_rows, up_date = None, None
+        try:
+            down_rows = _frame_rows(akshare_module.stock_zt_pool_dtgc_em(date_arg), strict=True)
+            down_date = trade_date if down_rows else None
+        except Exception:
+            down_rows, down_date = None, None
     fetched_at = current_time()
     if fetched_at.date().isoformat() != trade_date:
         raise ValueError("snapshot_date_unverifiable")
@@ -240,11 +283,21 @@ def load_market_snapshot(trade_date: str, *, akshare_module: Any = None,
     result["snapshot_date_verified"] = False
     result["limitations"] = "；".join(filter(None, (result["limitations"], "行情源未提供快照交易日期，无法核实快照时效")))
     # AkShare 丢弃了分页总数，返回行数只能作为来源样本量。
-    result["pool_totals_verified"] = False
-    result["limit_up_sample_count"] = result["limit_up_count"]
-    result["limit_down_sample_count"] = result["limit_down_count"]
-    result["limit_up_count"] = result["limit_down_count"] = None
-    result["limitations"] += "；涨跌停池未提供总量，样本数不能代表全市场总数"
+    if akshare_module is not None:
+        up_sample, down_sample = result["limit_up_count"], result["limit_down_count"]
+    result["pool_up_total_verified"] = up_total is not None
+    result["pool_down_total_verified"] = down_total is not None
+    result["pool_totals_verified"] = up_total is not None and down_total is not None
+    result["limit_up_sample_count"], result["limit_down_sample_count"] = up_sample, down_sample
+    result["limit_up_count"], result["limit_down_count"] = up_total, down_total
+    limitations = result["limitations"].split("；")
+    if up_total is not None:
+        limitations = [item for item in limitations if item != "涨停池缺失、为空或日期/代码校验不通过"]
+    if down_total is not None:
+        limitations = [item for item in limitations if item != "跌停池缺失、为空或日期/代码校验不通过"]
+    result["limitations"] = "；".join(limitations)
+    if up_total is None or down_total is None:
+        result["limitations"] += "；部分涨跌停池总量不可核实，样本数不能代表全市场总数"
     for field in ("advancing_count", "declining_count", "unchanged_count", "total_volume", "total_turnover",
                   "volume_ratio", "unique_security_rows", "classified_rows", "volume_sample_count",
                   "turnover_sample_count", "volume_ratio_sample_count", "volume_ratio_active_rows",

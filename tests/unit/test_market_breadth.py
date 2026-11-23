@@ -363,3 +363,65 @@ def test_dated_limit_pool_without_provider_total_is_only_a_sample():
     assert result['limit_up_sample_count'] == 1 and result['limit_down_sample_count'] == 1
     assert result['limit_up_count'] is None and result['limit_down_count'] is None
     assert '不能代表全市场总数' in result['limitations']
+
+
+def test_raw_limit_pool_confirms_date_total_and_complete_unique_rows():
+    from webapp.market_breadth import _fetch_eastmoney_limit_pool
+    class Response:
+        def raise_for_status(self): pass
+        def json(self): return {'data': {'qdate':20261015,'tc':2,'pool':[{'c':'600001'},{'c':'000002'}]}}
+    calls=[]
+    def get(url, *, params, timeout):
+        calls.append((url,params,timeout)); return Response()
+    assert _fetch_eastmoney_limit_pool('2026-10-15','up',http_get=get) == (2,2)
+    assert calls[0][1]['date'] == '20261015'
+    assert calls[0][2] > 0
+
+
+def test_raw_limit_pool_rejects_wrong_date_and_never_promotes_partial_total():
+    from webapp.market_breadth import _fetch_eastmoney_limit_pool
+    class Response:
+        def __init__(self, data): self.data=data
+        def raise_for_status(self): pass
+        def json(self): return {'data':self.data}
+    def check(data): return _fetch_eastmoney_limit_pool('2026-10-15','up',http_get=lambda *a,**k:Response(data))
+    assert check({'qdate':20261014,'tc':1,'pool':[{'c':'600001'}]}) == (None,None)
+    assert check({'qdate':20261015,'tc':2,'pool':[{'c':'600001'}]}) == (1,None)
+    assert check({'qdate':20261015,'tc':0,'pool':[{'c':'600001'}]}) == (None,None)
+    assert check({'qdate':20261015,'tc':2,'pool':[{'c':'600001'},{'c':'600001'}]}) == (None,None)
+    assert check({'qdate':20261015,'tc':0,'pool':[]}) == (0,0)
+
+
+def test_production_pool_uses_verified_eastmoney_metadata():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    class Response:
+        def __init__(self, direction): self.direction = direction
+        def raise_for_status(self): pass
+        def json(self):
+            return {'data': {'qdate':20261015,'tc':1,'pool':[{'c':'600001' if self.direction=='up' else '600002'}]}}
+    calls=[]
+    def get(url, *, params, timeout):
+        direction = 'up' if 'ZTPool' in url else 'down'; calls.append(direction); return Response(direction)
+    result=load_market_snapshot('2026-10-15', http_get=get,
+                                now=lambda:datetime(2026,10,15,15,5,tzinfo=ZoneInfo('Asia/Shanghai')))
+    assert calls == ['up','down']
+    assert result['pool_totals_verified'] is True
+    assert result['limit_up_count'] == result['limit_down_count'] == 1
+    assert result['snapshot_date_verified'] is False and result['advancing_count'] is None
+    assert '涨停池缺失' not in result['limitations'] and '跌停池缺失' not in result['limitations']
+
+
+def test_production_pool_can_verify_one_side_without_promoting_truncated_other():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    class Response:
+        def __init__(self, up): self.up=up
+        def raise_for_status(self): pass
+        def json(self): return {'data':{'qdate':20261015,'tc':1 if self.up else 3,'pool':[{'c':'600001'}]}}
+    result=load_market_snapshot('2026-10-15', http_get=lambda url,**kw:Response('ZTPool' in url),
+                                now=lambda:datetime(2026,10,15,15,5,tzinfo=ZoneInfo('Asia/Shanghai')))
+    assert result['pool_up_total_verified'] is True and result['limit_up_count'] == 1
+    assert result['pool_down_total_verified'] is False and result['limit_down_count'] is None
+    assert result['limit_down_sample_count'] == 1
+    assert '不能代表全市场总数' in result['limitations']

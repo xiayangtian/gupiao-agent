@@ -348,3 +348,22 @@ def test_baostock_access_is_opt_in_and_restricted_to_fixed_daily_index_calls():
     assert not access.permits(SourceCall("baostock", "a_share_index_kline", "market", {
         **call.arguments, "adjust": "qfq",
     }))
+
+
+def test_verified_limit_pool_metadata_survives_normalization_and_fact_projection():
+    from webapp.chat_facts import facts_from_market_result
+    from webapp.chat_models import ToolArtifact
+    from webapp.source_adapters import normalize_source
+    from webapp.source_runtime import SourceCall
+    raw={'status':'partial','trade_date':'2026-10-15','as_of':'2026-10-15T15:00:00+08:00',
+         'snapshot_date_verified':False,'pool_up_total_verified':True,'pool_down_total_verified':False,
+         'pool_totals_verified':False,'limit_up_count':36,'limit_down_count':None,'limit_down_sample_count':3,
+         'limitations':'部分涨跌停池总量不可核实'}
+    source=normalize_source(SourceCall('akshare','a_share_market_snapshot','market',{'trade_date':'2026-10-15'}),raw,
+                            fetched_at='2026-10-15T15:00:00+08:00')
+    from dataclasses import replace
+    source=replace(source,call_id='source-1')
+    artifact=ToolArtifact('akshare','a_share_market_snapshot',as_of=source.as_of,status=source.status,source_id='source-1')
+    facts=facts_from_market_result(source,artifact)
+    assert {item.metric for item in facts} == {'market_limit_up_count'}
+    assert facts[0].value == 36

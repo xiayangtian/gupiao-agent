@@ -325,11 +325,17 @@ def _source_result_summary(result: SourceResult) -> str:
         value = row.get(name)
         return f"{value:,}" if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else "不可用"
 
+    def pool_summary(direction: str) -> str:
+        label = "涨停" if direction == "up" else "跌停"
+        if row.get(f"pool_{direction}_total_verified") is True or row.get("pool_totals_verified") is True:
+            return f"{label}总数 {count(f'limit_{direction}_count')} 家"
+        return f"{label}池样本 {count(f'limit_{direction}_sample_count')} 家"
+
     parts = [
         f"快照证券 {count('unique_security_rows')}/{count('universe_rows')} 行",
         f"涨跌分类 {count('classified_rows')}/{count('unique_security_rows')} 行",
         f"量比样本 {count('volume_ratio_sample_count')}/{count('volume_ratio_active_rows')} 只",
-        f"来源涨停池样本 {count('limit_up_sample_count')} 家、跌停池样本 {count('limit_down_sample_count')} 家",
+        "来源" + pool_summary("up") + "、来源" + pool_summary("down"),
     ]
     limitation = row.get("limitations")
     if isinstance(limitation, str) and limitation.strip():
