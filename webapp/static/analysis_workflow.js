@@ -498,18 +498,20 @@
     var citations = renderEvidenceCitationLinks(finding.evidence_ids, catalog);
     var keyData = readableSupplement(finding.key_data) ? finding.key_data : '';
     var significance = readableSupplement(finding.significance) ? finding.significance : '';
+    var reason = finding.claim_verification_reason === 'insufficient_inputs'
+      ? ' <span class="hint">计算依据不完整，待核对</span>' : '';
     if (isCompactFinding(finding, claim)) {
       // 紧凑段落只保留结论本身：key_data 无法可靠判定是重述还是新数据，
       // 任何自动去重都可能误删（“营业成本100亿元” vs “营业收入100亿元”）。
       return '<p class="analysis-compact-finding">' + emphasizedText(claim, finding.highlight_spans)
-        + (citations ? ' <span class="analysis-inline-citations">' + citations + '</span>' : '') + '</p>';
+        + reason + (citations ? ' <span class="analysis-inline-citations">' + citations + '</span>' : '') + '</p>';
     }
     var tone = findingTone(finding);
     return '<article class="analysis-report-finding'
       + (tone ? ' analysis-tone-' + tone.key : '') + '">'
       + (tone ? '<span class="analysis-finding-label">' + tone.label + '</span>' : '')
       + (finding.title ? '<h3>' + escapeMarkup(finding.title) + '</h3>' : '')
-      + '<p>' + emphasizedText(claim, finding.highlight_spans) + '</p>'
+      + '<p>' + emphasizedText(claim, finding.highlight_spans) + reason + '</p>'
       + (keyData ? '<p class="analysis-key-data">' + escapeMarkup(keyData) + '</p>' : '')
       + (significance ? '<p class="analysis-significance">' + escapeMarkup(significance) + '</p>' : '')
       + (citations ? '<span class="analysis-inline-citations">' + citations + '</span>' : '')

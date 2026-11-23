@@ -27,6 +27,7 @@ class QuickConclusion:
     significance: str
     evidence_ids: tuple[str, ...]
     verification_state: VerificationState
+    claim_verification_reason: str = ""
     claim_verification: str = field(default="unverified", init=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +39,7 @@ class QuickConclusion:
             "evidence_ids": list(self.evidence_ids),
             "verification_state": self.verification_state.value,
             "claim_verification": self.claim_verification,
+            "claim_verification_reason": self.claim_verification_reason,
         }
 
     @classmethod
@@ -46,6 +48,7 @@ class QuickConclusion:
             str(data["conclusion_id"]), str(data["claim"]), str(data.get("key_data", "")),
             str(data.get("significance", "")), tuple(data.get("evidence_ids", ())),
             VerificationState(data["verification_state"]),
+            "insufficient_inputs" if data.get("claim_verification_reason") == "insufficient_inputs" else "",
         )
 
 
@@ -343,6 +346,7 @@ def _section_to_dict(section: InsightSection) -> dict[str, Any]:
                 "risk_state": item.risk_state,
                 "has_disclosed_content": item.has_disclosed_content,
                 "claim_verification": item.claim_verification,
+                "claim_verification_reason": item.claim_verification_reason,
             }
             for item in section.findings
         ],
@@ -361,6 +365,7 @@ def _section_from_dict(data: Mapping[str, Any]) -> InsightSection:
             str(item["claim"]), str(item.get("significance", "")),
             tuple(item.get("evidence_ids", ())), tuple(item.get("highlight_spans", ())),
             str(item.get("risk_state", "neutral")), bool(item.get("has_disclosed_content", True)),
+            "insufficient_inputs" if item.get("claim_verification_reason") == "insufficient_inputs" else "",
         ) for item in data.get("findings", ())),
         InsightScore(**score), VerificationState(data["verification_state"]),
         data.get("tab_label", ""),

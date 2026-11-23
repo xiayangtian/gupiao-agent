@@ -138,6 +138,25 @@ def _missing_calculation_inputs(text: str, evidence_ids: Sequence[str], calculat
                 matched.setdefault(key, []).append(calculation)
     return any(not any(set(item["evidence_ids"]).issubset(evidence_ids) for item in candidates)
                for candidates in matched.values())
+
+
+def _safely_retained_missing_inputs(text: str, evidence_ids: Sequence[str], calculations: Sequence[dict],
+                                    evidence: Mapping[str, EvidenceRecord]) -> bool:
+    """仅保留唯一可复算且数值相符、但引用缺失输入的简单比率。"""
+    if any(word in text for word in ("同比", "环比", "增长", "下降", "提升", "下滑", "变化", "百分点")):
+        return False
+    ratios = list(_RATIO_PATTERN.finditer(text))
+    metrics = {metric for metric in _CALCULATION_LABELS if _has_calculation_label(text, metric)}
+    if len(ratios) != 1 or len(metrics) != 1:
+        return False
+    metric = next(iter(metrics))
+    if metric == "net_profit_margin" and "归母净利润" in text and not any(
+        label in text for label in ("全部净利润", "总净利润")
+    ):
+        return False
+    unit = "%" if ratios[0].group(2) == "％" else ratios[0].group(2)
+    candidates = [item for item in calculations if item["metric"] == metric and item["unit"] == unit]
+    return len(candidates) == 1 and _missing_calculation_inputs(text, evidence_ids, candidates, evidence)
 STRUCTURE_VISUALIZATION_PROMPT = (
     "你是财报结构数据抽取器。仅根据输入的 PDF 原文页证据输出 JSON；"
     "禁止计算、估算、补全或使用未输入证据。每行必须是本报告期合并口径的原始披露，"
@@ -469,9 +488,9 @@ class AiQuickAnalyzer:
             if not conclusion_id or not claim:
                 continue
             statement = " ".join((claim, str(raw.get("key_data", "")), str(raw.get("significance", ""))))
+            missing_inputs = _safely_retained_missing_inputs(statement, ids, calculations, evidence)
             if (single_quarter_statement_unmarked(statement, cited)
-                    or _missing_calculation_inputs(statement, ids, calculations, evidence)
-                    or _unsupported_single_ratio(statement, ids, calculations, evidence)):
+                    or (_unsupported_single_ratio(statement, ids, calculations, evidence) and not missing_inputs)):
                 continue
             state = (
                 VerificationState.VERIFIED
@@ -485,6 +504,7 @@ class AiQuickAnalyzer:
                 significance=str(raw.get("significance", "")).strip(),
                 evidence_ids=ids,
                 verification_state=state,
+                claim_verification_reason="insufficient_inputs" if missing_inputs else "",
             ))
             if len(conclusions) == self.max_conclusions:
                 break
@@ -594,12 +614,14 @@ class AiInsightAnalyzer:
             significance = str(raw.get("significance", "")).strip()
             if not ids or not claim or not significance:
                 continue
-            if (single_quarter_statement_unmarked(f"{claim} {significance}", [evidence[item] for item in ids])
-                    or _missing_calculation_inputs(f"{claim} {significance}", ids, calculations, evidence)
-                    or _unsupported_single_ratio(f"{claim} {significance}", ids, calculations, evidence)):
+            statement = f"{claim} {significance}"
+            missing_inputs = _safely_retained_missing_inputs(statement, ids, calculations, evidence)
+            if (single_quarter_statement_unmarked(statement, [evidence[item] for item in ids])
+                    or (_unsupported_single_ratio(statement, ids, calculations, evidence) and not missing_inputs)):
                 continue
             verified_risk = (
                 raw.get("risk_state") == "verified_risk"
+                and not missing_inputs
                 and all(evidence[item].verification_state is VerificationState.VERIFIED for item in ids)
             )
             findings.append(InsightFinding(
@@ -610,7 +632,8 @@ class AiInsightAnalyzer:
                     str(item).strip() for item in raw.get("highlight_spans", ())
                     if str(item).strip()
                 )[:2],
-                risk_state="verified_risk" if verified_risk else "neutral",
+                risk_state="unverified" if missing_inputs else ("verified_risk" if verified_risk else "neutral"),
+                claim_verification_reason="insufficient_inputs" if missing_inputs else "",
             ))
         return InsightSection(
             section_id=candidate.candidate_id,

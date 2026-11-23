@@ -179,3 +179,20 @@ def test_stored_or_model_supplied_claim_status_cannot_self_verify():
     payload = {'conclusion_id':'q', 'claim':'收入为100', 'evidence_ids':['e1'],
                'verification_state':'verified', 'claim_verification':'verified'}
     assert QuickConclusion.from_dict(payload).to_dict()['claim_verification'] == 'unverified'
+
+
+def test_insufficient_inputs_reason_round_trips_for_quick_and_detailed_claims():
+    from financial_report_fetcher.analysis_result import QuickConclusion
+    quick = QuickConclusion('q', '净利率20%', '', '', ('e1',), VerificationState.VERIFIED,
+                            'insufficient_inputs')
+    assert QuickConclusion.from_dict(quick.to_dict()).claim_verification_reason == 'insufficient_inputs'
+    payload = copy.deepcopy(_V3_DOCUMENT)
+    payload['sections'] = [{
+        'section_id':'s', 'title':'盈利', 'summary':'',
+        'findings':[{'claim':'净利率20%', 'significance':'盈利', 'evidence_ids':['e1'],
+                     'claim_verification_reason':'insufficient_inputs'}],
+        'score':{'evidence_sufficiency':1,'source_reliability':1,'materiality':1,'clarity':1,'interest_relevance':1},
+        'verification_state':'verified',
+    }]
+    result = AnalysisDocument.from_dict(payload).to_dict()
+    assert result['sections'][0]['findings'][0]['claim_verification_reason'] == 'insufficient_inputs'

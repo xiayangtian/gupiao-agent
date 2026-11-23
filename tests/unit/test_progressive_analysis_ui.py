@@ -1050,3 +1050,15 @@ def test_analysis_explains_source_verification_does_not_verify_claim():
     assert '结论待核' in result['html']
     assert '来源核验不代表结论或计算已核验' in result['html']
     assert '营收100亿元' in result['html']
+
+
+def test_insufficient_ratio_inputs_show_specific_pending_notice():
+    result = _run_node(f"""
+      const workflow = require({json.dumps(str(WORKFLOW_JS))});
+      const html = workflow.renderProgressiveAnalysis({{stage:'completed', quick:{{conclusions:[
+        {{claim:'净利率为20%', claim_verification:'unverified', claim_verification_reason:'insufficient_inputs'}}
+      ]}},sections:[]}});
+      console.log(JSON.stringify({{html}}));
+    """)
+    assert '计算依据不完整，待核对' in result['html']
+    assert '净利率为20%' in result['html']

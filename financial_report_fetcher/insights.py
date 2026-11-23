@@ -89,6 +89,7 @@ class InsightFinding:
     highlight_spans: tuple[str, ...]
     risk_state: str = "neutral"
     has_disclosed_content: bool = True
+    claim_verification_reason: str = ""
     claim_verification: str = field(default="unverified", init=False)
 
 
@@ -262,7 +263,7 @@ def sanitize_section(section: InsightSection) -> InsightSection:
             significance=significance,
             evidence_ids=tuple(dict.fromkeys(finding.evidence_ids)),
             highlight_spans=tuple(item for item in finding.highlight_spans if item.strip())[:2],
-            risk_state="verified_risk" if finding.risk_state == "verified_risk" else "neutral",
+            risk_state=finding.risk_state if finding.risk_state in {"verified_risk", "unverified"} else "neutral",
         ))
         if len(findings) == 5:
             break

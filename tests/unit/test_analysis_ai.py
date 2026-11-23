@@ -240,7 +240,7 @@ def test_quick_analyzer_receives_computed_ratio_with_input_lineage():
     assert set(calculations[0]["evidence_ids"]) == {revenue.stable_id, profit.stable_id}
 
 
-def test_quick_calculated_ratio_requires_both_input_evidence_ids():
+def test_quick_calculated_ratio_marks_missing_input_evidence():
     revenue = _comparable_record("revenue")
     profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
     ai = FakeAi({"conclusions": [
@@ -248,10 +248,12 @@ def test_quick_calculated_ratio_requires_both_input_evidence_ids():
         {"conclusion_id": "supported", "claim": "净利率为 20%", "key_data": "", "significance": "利润水平", "evidence_ids": [profit.stable_id, revenue.stable_id]},
     ]})
     result = AiQuickAnalyzer(ai).analyze([revenue, profit], interests=())
-    assert [item.conclusion_id for item in result.conclusions] == ["supported"]
+    assert [item.conclusion_id for item in result.conclusions] == ["incomplete", "supported"]
+    assert result.conclusions[0].claim_verification_reason == "insufficient_inputs"
+    assert not result.conclusions[1].claim_verification_reason
 
 
-def test_topic_calculated_ratio_requires_both_input_evidence_ids():
+def test_topic_calculated_ratio_marks_missing_input_evidence():
     revenue = _comparable_record("revenue")
     profit = replace(_comparable_record("profit"), fact_name="net_profit", value=Decimal("20"))
     candidate = InsightCandidate("margin", "盈利质量", "摘要", (), (revenue.stable_id, profit.stable_id), 18, 12)
@@ -260,8 +262,9 @@ def test_topic_calculated_ratio_requires_both_input_evidence_ids():
         {"claim": "净利率为 20%", "significance": "盈利水平", "evidence_ids": [profit.stable_id, revenue.stable_id]},
     ]})
     section = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate, [revenue, profit], ())
-    assert len(section.findings) == 1
-    assert set(section.findings[0].evidence_ids) == {profit.stable_id, revenue.stable_id}
+    assert len(section.findings) == 2
+    assert section.findings[0].claim_verification_reason == "insufficient_inputs"
+    assert set(section.findings[1].evidence_ids) == {profit.stable_id, revenue.stable_id}
 
 
 def test_parent_margin_does_not_require_total_profit_evidence():
@@ -585,3 +588,39 @@ def test_insight_analyzer_limits_highlight_and_risk_to_verified_evidence():
     assert section.verification_state is VerificationState.SINGLE_SOURCE
     assert all(item.risk_state == "neutral" for item in section.findings)
     assert all(len(item.highlight_spans) == 2 for item in section.findings)
+
+
+def test_missing_ratio_input_is_retained_as_unverified_not_conflict():
+    revenue = _comparable_record('revenue')
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'))
+    ai = FakeAi({'conclusions': [
+        {'conclusion_id': 'partial', 'claim': '净利率为20%', 'evidence_ids': [profit.stable_id]},
+        {'conclusion_id': 'wrong', 'claim': '净利率为21%', 'evidence_ids': [profit.stable_id, revenue.stable_id]},
+    ]})
+    result = AiQuickAnalyzer(ai).analyze([revenue, profit], ())
+    assert [item.conclusion_id for item in result.conclusions] == ['partial']
+    assert result.conclusions[0].claim_verification == 'unverified'
+    assert result.conclusions[0].claim_verification_reason == 'insufficient_inputs'
+
+
+def test_detailed_ratio_missing_input_is_retained_without_verified_risk():
+    revenue = _comparable_record('revenue')
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'))
+    candidate = InsightCandidate('margin', '盈利质量', '摘要', (), (revenue.stable_id, profit.stable_id), 18, 12)
+    ai = FakeAi({'findings': [
+        {'claim': '净利率为20%', 'significance': '盈利水平', 'evidence_ids': [profit.stable_id], 'risk_state': 'verified_risk'}
+    ]})
+    section = AiInsightAnalyzer(ai, InsightScorer()).analyze(candidate, [revenue, profit], ())
+    assert len(section.findings) == 1
+    assert section.findings[0].claim_verification_reason == 'insufficient_inputs'
+    assert section.findings[0].risk_state == 'unverified'
+
+
+def test_missing_ratio_citation_does_not_hide_conflicting_computations():
+    revenue = _comparable_record('revenue')
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'))
+    revenue2 = replace(_comparable_record('revenue2'), source_locator=SourceLocator(provider='other', record_id='r'))
+    profit2 = replace(_comparable_record('profit2'), fact_name='net_profit', value=Decimal('30'),
+                      source_locator=SourceLocator(provider='other', record_id='p'))
+    ai = FakeAi({'conclusions': [{'conclusion_id':'q', 'claim':'净利率为20%', 'evidence_ids':[profit.stable_id]}]})
+    assert not AiQuickAnalyzer(ai).analyze([revenue, profit, revenue2, profit2], ()).conclusions

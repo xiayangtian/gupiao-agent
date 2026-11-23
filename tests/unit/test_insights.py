@@ -213,3 +213,12 @@ def test_section_with_fewer_than_three_findings_is_not_a_valid_detail_tab():
         verification_state=VerificationState.SINGLE_SOURCE,
     )
     assert not sanitize_section(section).is_detailed_eligible
+
+
+def test_sanitize_does_not_highlight_unverified_finding():
+    section = InsightSection('s', '标题', '', (
+        InsightFinding('净利率20%', '盈利', ('e1',), (), risk_state='unverified',
+                       claim_verification_reason='insufficient_inputs'),), _score(40), VerificationState.VERIFIED)
+    result = sanitize_section(section)
+    assert result.findings[0].risk_state == 'unverified'
+    assert result.findings[0].claim_verification_reason == 'insufficient_inputs'
