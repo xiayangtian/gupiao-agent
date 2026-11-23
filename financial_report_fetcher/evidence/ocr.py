@@ -162,6 +162,9 @@ class IsolatedPaddleBackend:
                     if stop_event is not None and stop_event.is_set():
                         raise OcrCancelled("OCR 页面识别已停止")
                     if response.get("ok") is not True:
+                        if partial is not None:
+                            self._close_unlocked()
+                            return [*partial, OcrBlock(page_number, "chart_unavailable", "图表解析未完成", 0.0, None, "chart-unavailable")]
                         message = str(response.get("message") or "OCR 页面识别失败")[:300]
                         if response.get("kind") == "unavailable":
                             raise OcrUnavailable(message)

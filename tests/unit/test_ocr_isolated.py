@@ -195,3 +195,22 @@ def test_queued_page_can_cancel_without_waiting_for_another_request(tmp_path):
         assert len(outcomes) == 1 and isinstance(outcomes[0], OcrCancelled)
     finally:
         backend._lock.release()
+
+
+def test_worker_failure_after_partial_preserves_text_and_marks_chart_incomplete(tmp_path):
+    script = _worker(tmp_path, '''
+import json, sys
+for line in sys.stdin:
+    page = json.loads(line)["page"]
+    block = {"page_number":page,"label":"text","text":"已识别正文","confidence":0.9,"bbox":None,"block_id":"b1"}
+    print(json.dumps({"ok":True,"partial":True,"blocks":[block]}), flush=True)
+    print(json.dumps({"ok":False,"kind":"failed","message":"内部错误"}), flush=True)
+''')
+    backend = IsolatedPaddleBackend(sys.executable, worker_path=script, cache_dir=tmp_path / 'cache', timeout=5)
+    try:
+        blocks = backend.extract_page('sample.pdf', 1)
+        assert [(block.label, block.text) for block in blocks] == [
+            ('text', '已识别正文'), ('chart_unavailable', '图表解析未完成')]
+        assert backend.process_id is None
+    finally:
+        backend.close()
