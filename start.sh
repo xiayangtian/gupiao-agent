@@ -51,6 +51,25 @@ if [[ -f "$PID_FILE" ]]; then
   rm -f "$PID_FILE"
 fi
 
+# 未归本工作区管理的已有服务不能作为新进程的启动成功凭据。
+if curl -fsS -m 2 "$HEALTH_URL" >/dev/null 2>&1; then
+  echo "端口已有服务响应，请先确认其归属和运行状态：http://${HOST}:${PORT}" >&2
+  exit 1
+fi
+
+remove_own_pid_file() {
+  if [[ -f "$PID_FILE" ]] && [[ "$(cat "$PID_FILE" 2>/dev/null)" == "$PID" ]]; then
+    rm -f "$PID_FILE"
+  fi
+}
+
+health_matches_own_process() {
+  local body actual_pid
+  body="$(curl -fsS -m 2 "$HEALTH_URL" 2>/dev/null)" || return 1
+  actual_pid="$(printf '%s' "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("process_id", ""))' 2>/dev/null)" || return 1
+  [[ "$actual_pid" == "$PID" ]] && kill -0 "$PID" 2>/dev/null
+}
+
 # ── 前台模式：适配「命令结束后回收后台子进程」的环境 ─────────────
 # 脚本本身不退出，直到服务停止（Ctrl+C 或 ./stop.sh），因此进程可常驻；
 # 日志直接输出到当前终端/会话；PID 落盘供 stop.sh 使用。
@@ -64,13 +83,13 @@ if [[ "$FOREGROUND" == "1" ]]; then
 
   READY=0
   for _ in $(seq 1 "$START_TIMEOUT"); do
-    if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then
+    if health_matches_own_process; then
       READY=1
       break
     fi
     if ! kill -0 "$PID" 2>/dev/null; then
       echo "服务进程已退出（请查看上方终端日志）" >&2
-      rm -f "$PID_FILE"
+      remove_own_pid_file
       exit 1
     fi
     sleep 1
@@ -79,14 +98,14 @@ if [[ "$FOREGROUND" == "1" ]]; then
   if [[ "$READY" != "1" ]]; then
     echo "服务在 ${START_TIMEOUT} 秒内未就绪（请查看上方终端日志）" >&2
     kill "$PID" 2>/dev/null || true     # 启动失败则回滚
-    rm -f "$PID_FILE"
+    remove_own_pid_file
     exit 1
   fi
 
   echo "服务就绪：$HEALTH_URL"
   # 保持前台运行；等待服务进程退出（Ctrl+C / ./stop.sh / 异常退出）
   if wait "$PID"; then RC=0; else RC=$?; fi
-  rm -f "$PID_FILE"
+  remove_own_pid_file
   exit "$RC"
 fi
 
@@ -100,7 +119,7 @@ echo "已启动服务：http://${HOST}:${PORT} (PID $PID)"
 
 # 健康检查：等待服务就绪
 for _ in $(seq 1 "$START_TIMEOUT"); do
-  if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then
+  if health_matches_own_process; then
     echo "服务就绪：$HEALTH_URL"
     exit 0
   fi
@@ -110,5 +129,5 @@ done
 echo "服务在 ${START_TIMEOUT} 秒内未就绪，请查看日志：$LOG_FILE" >&2
 tail -n 20 "$LOG_FILE" 2>/dev/null || true
 kill "$PID" 2>/dev/null || true     # 启动失败则回滚
-rm -f "$PID_FILE"
+remove_own_pid_file
 exit 1

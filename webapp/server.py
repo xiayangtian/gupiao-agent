@@ -1810,6 +1810,7 @@ def health() -> Dict[str, Any]:
         "index_ready": stock_index.is_ready,
         "started_at": SERVER_STARTED_AT.isoformat(timespec="seconds"),
         "started_ts": SERVER_STARTED_AT.timestamp(),
+        "process_id": os.getpid(),
     }
 
 

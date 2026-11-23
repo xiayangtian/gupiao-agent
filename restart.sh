@@ -16,5 +16,8 @@ case "${1:-}" in
     ;;
 esac
 
-"$SCRIPT_DIR/stop.sh"
+if ! "$SCRIPT_DIR/stop.sh"; then
+  echo "停止服务失败，已取消启动" >&2
+  exit 1
+fi
 "$SCRIPT_DIR/start.sh" $MODE
