@@ -28,6 +28,7 @@ def _record(
         value=Decimal(value),
         unit="yuan",
         currency="CNY",
+        adjustment_state="reported",
         period="2025-12-31",
         source_type=SourceType.STRUCTURED,
         source_locator=SourceLocator(provider=provider, record_id=f"{provider}:{fact_name}"),
@@ -49,6 +50,26 @@ def test_matching_independent_sources_become_verified():
         VerificationState.VERIFIED
     }
     assert result.conflicts == ()
+
+
+@pytest.mark.parametrize("missing", ["currency", "adjustment_state"])
+@pytest.mark.parametrize("second_value", ["100", "120"])
+def test_missing_scope_metadata_does_not_validate_or_conflict_independent_sources(missing, second_value):
+    records = [
+        replace(_record(value, provider=provider), period_basis="cumulative",
+                period_start="2025-01-01", **{missing: None})
+        for value, provider in [("100", "akshare"), (second_value, "other")]
+    ]
+    result = EvidenceResolver().resolve(records)
+    assert not result.conflicts
+    assert all(record.verification_state is VerificationState.SINGLE_SOURCE for record in result.records)
+
+
+def test_missing_metadata_does_not_hide_conflict_in_same_source_record():
+    first = replace(_record("100"), adjustment_state=None)
+    second = replace(_record("120"), adjustment_state=None)
+    result = EvidenceResolver().resolve([first, second])
+    assert len(result.conflicts) == 1
 
 
 def test_unknown_periods_are_not_cross_verified_or_compared():

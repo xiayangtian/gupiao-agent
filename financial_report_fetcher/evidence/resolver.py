@@ -206,6 +206,7 @@ class EvidenceResolver:
             sources = {_source_identity(record) for record in group}
             numeric = [record for record in group if record.value is not None]
             comparable_period = key[7] == "instant" or (key[7] != "unknown" and key[8] is not None)
+            comparable_scope = bool(key[4]) and key[4].lower() != "unknown" and key[6] in {"reported", "adjusted", "original"}
             cross_source_pairs = [
                 (left, right)
                 for index, left in enumerate(numeric)
@@ -216,7 +217,7 @@ class EvidenceResolver:
                 (left, right)
                 for index, left in enumerate(numeric)
                 for right in numeric[index + 1:]
-                if comparable_period or (
+                if (comparable_period and comparable_scope) or (
                     _source_identity(left) == _source_identity(right)
                     and left.source_locator.record_id
                     and left.source_locator.record_id == right.source_locator.record_id
@@ -235,7 +236,7 @@ class EvidenceResolver:
                     evidence_ids=tuple(record.stable_id for record in group),
                     reason="同口径证据数值超出允许容差，未自动选择任一值",
                 ))
-            elif comparable_period and len(sources) >= 2 and cross_source_pairs and len(numeric) == len(group):
+            elif comparable_period and comparable_scope and len(sources) >= 2 and cross_source_pairs and len(numeric) == len(group):
                 updated = tuple(
                     replace(record, verification_state=VerificationState.VERIFIED)
                     for record in group
@@ -249,6 +250,8 @@ class EvidenceResolver:
                     warnings.append(f"缺少独立来源，不能交叉验证: {key[0]} {key[1]}")
                 elif len(sources) > 1 and not comparable_period:
                     warnings.append(f"期间起点未知，不能交叉验证: {key[0]} {key[1]}")
+                elif len(sources) > 1 and not comparable_scope:
+                    warnings.append(f"币种或调整口径未知，不能交叉验证: {key[0]} {key[1]}")
             resolved_groups[key] = updated
 
         return ResolutionResult(

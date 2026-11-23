@@ -841,9 +841,9 @@ def test_tushare_record_with_other_company_locator_is_excluded(tmp_path):
 def test_initial_conflicting_evidence_is_not_emitted_as_a_quick_conclusion(tmp_path):
     class ConflictingGateway:
         def fetch(self, company_code, period, report_id):
-            first = replace(_record("first"), period_basis="cumulative", period_start="2025-01-01")
+            first = replace(_record("first"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")
             second = replace(_record("second"), value=Decimal("120"), period_basis="cumulative",
-                             period_start="2025-01-01", source_locator=SourceLocator(provider="other", record_id="other"))
+                             period_start="2025-01-01", adjustment_state="reported", source_locator=SourceLocator(provider="other", record_id="other"))
             return StructuredFetchResult([first, second], ["fake", "other"], {})
     pipeline, _ = _pipeline(tmp_path)
     pipeline.structured_gateway = ConflictingGateway()
@@ -1058,11 +1058,11 @@ def test_disqualified_generated_section_is_not_shown_as_observation(tmp_path):
 def test_ocr_conflict_removes_unsupported_quick_claim_and_marks_partial(tmp_path):
     class ComparableGateway:
         def fetch(self, company_code, period, report_id):
-            return StructuredFetchResult([replace(_record(), period_basis="cumulative", period_start="2025-01-01")], ["fake"], {})
+            return StructuredFetchResult([replace(_record(), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")], ["fake"], {})
     class ConflictOcr:
         def enrich(self, pdf_path, report_id, pages):
             return [replace(_record("ocr-1", source_type=SourceType.OCR_TEXT, page=pages[0]),
-                            value=Decimal("120"), period_basis="cumulative", period_start="2025-01-01",
+                            value=Decimal("120"), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported",
                             source_locator=SourceLocator(provider="ocr", page=pages[0]))]
 
     pipeline, _ = _pipeline(tmp_path)
