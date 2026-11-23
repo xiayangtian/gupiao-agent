@@ -193,3 +193,20 @@ def test_ocr_income_label_does_not_overmatch_related_fields(label):
     records = _records()
     records[4] = replace(records[4], text=label)
     assert reconstruct_ocr_financial_rows(records, report_id='r1', period='2025-12-31') == []
+
+
+def test_ocr_annual_header_yields_cumulative_year_only_for_year_end():
+    records = _records()
+    records[3] = replace(records[3], text='2025年度')
+    rows = reconstruct_ocr_financial_rows(records, report_id='r1', period='2025-12-31')
+    assert len(rows) == 1
+    assert rows[0].period_basis == 'cumulative'
+    assert rows[0].period_start == '2025-01-01'
+    assert reconstruct_ocr_financial_rows(records, report_id='r1', period='2025-09-30') == []
+
+
+@pytest.mark.parametrize('header', ['2024年度', '2025年前9个月', '2025年度（上年同期）'])
+def test_ocr_annual_header_rejects_other_or_ambiguous_periods(header):
+    records = _records()
+    records[3] = replace(records[3], text=header)
+    assert reconstruct_ocr_financial_rows(records, report_id='r1', period='2025-12-31') == []

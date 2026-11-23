@@ -60,10 +60,25 @@ def _quarter_range(text: str, period: str) -> tuple[str, str] | None:
     return start.isoformat(), end.isoformat()
 
 
+def _period_range(text: str, period: str) -> tuple[str, str, str] | None:
+    quarter = _quarter_range(text, period)
+    if quarter:
+        return (*quarter, "single_quarter")
+    normalized = re.sub(r"\s+", "", text)
+    annual = re.fullmatch(r"(\d{4})年度", normalized)
+    if annual and period == f"{annual.group(1)}-12-31":
+        try:
+            year = int(annual.group(1))
+            return date(year, 1, 1).isoformat(), date(year, 12, 31).isoformat(), "cumulative"
+        except ValueError:
+            return None
+    return None
+
+
 def reconstruct_ocr_financial_rows(
     records: Sequence[EvidenceRecord], *, report_id: str, period: str,
 ) -> list[EvidenceRecord]:
-    """保守支持明确标注人民币元和调整口径的单季度合并利润表。
+    """保守支持明确标注人民币元和调整口径的单季度或年度合并利润表。
 
     所有片段必须是同一页、同一提供方的高置信度定位结果；不猜测缺失的表头、单位或口径。
     """
@@ -104,11 +119,11 @@ def reconstruct_ocr_financial_rows(
         if len(groups) != 1 or any(len(cells) > 500 for cells in groups.values()):
             continue
         for table_id, cells in groups.items():
-            headers = [(item, _quarter_range(item.text or "", period)) for item in cells]
+            headers = [(item, _period_range(item.text or "", period)) for item in cells]
             headers = [(item, dates) for item, dates in headers if dates]
             if len(headers) != 1:
                 continue
-            header, (start, end) = headers[0]
+            header, (start, end, basis) = headers[0]
             if any(item.source_locator.bbox[3] > header.source_locator.bbox[1] for item in (title, unit, adjustment, *currency_notes)):
                 continue
             header_box = header.source_locator.bbox
@@ -152,8 +167,8 @@ def reconstruct_ocr_financial_rows(
                     extraction_confidence=min(item.extraction_confidence for item in origins),
                     verification_state=VerificationState.SINGLE_SOURCE,
                     content_hash=hashlib.sha256("|".join(origin_ids).encode()).hexdigest(),
-                    parser_version="ocr-financial-row-v3", text=f"{header.text}；{label.text}：{value.text}；单位：人民币元；{adjustment.text}",
+                    parser_version="ocr-financial-row-v4", text=f"{header.text}；{label.text}：{value.text}；单位：人民币元；{adjustment.text}",
                     adjustment_state="adjusted" if adjustment.text.strip() == "调整后" else "original", raw_field_name="ocr_reconstructed_financial_row",
-                    period_start=start, period_basis="single_quarter", origin_evidence_ids=origin_ids,
+                    period_start=start, period_basis=basis, origin_evidence_ids=origin_ids,
                 ))
     return rows

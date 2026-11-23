@@ -1510,3 +1510,16 @@ def test_ocr_operating_revenue_matches_only_operating_revenue_source():
     row = replace(row, report_id=source.report_id)
     assert ProgressiveAnalysisPipeline._reconstructed_row_matches_sources(row, [source])
     assert not ProgressiveAnalysisPipeline._reconstructed_row_matches_sources(row, [replace(source, raw_field_name='total_revenue')])
+
+
+def test_annual_ocr_income_row_only_matches_independent_same_period_source():
+    from tests.unit.test_ocr_financial_rows import _records
+    from financial_report_fetcher.evidence.ocr_financial_rows import reconstruct_ocr_financial_rows
+    parts = _records()
+    parts[3] = replace(parts[3], text='2025年度')
+    row = reconstruct_ocr_financial_rows(parts, report_id='r1', period='2025-12-31')[0]
+    independent = replace(row, source_type=SourceType.STRUCTURED, raw_field_name='营业总收入',
+                          origin_evidence_ids=(), source_locator=SourceLocator(provider='akshare', section='利润表', record_id='row'))
+    assert ProgressiveAnalysisPipeline._reconstructed_row_matches_sources(row, [independent])
+    assert not ProgressiveAnalysisPipeline._reconstructed_row_matches_sources(row, [replace(independent, period_basis="reported_period", period_start=None)])
+    assert not ProgressiveAnalysisPipeline._reconstructed_row_matches_sources(row, [replace(independent, adjustment_state='adjusted')])
