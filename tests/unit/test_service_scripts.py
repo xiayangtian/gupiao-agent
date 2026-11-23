@@ -116,3 +116,31 @@ def test_start_rejects_health_response_from_different_process(tmp_path):
     assert result.returncode != 0
     assert '服务就绪' not in result.stdout
     assert not (tmp_path / 'logs/app.pid').exists()
+
+
+def test_status_does_not_claim_other_instances_code_is_current(tmp_path):
+    import os
+    import subprocess
+    script = tmp_path / 'status.sh'
+    script.write_text((ROOT/'status.sh').read_text()); script.chmod(0o755)
+    bins = tmp_path / 'bin'; bins.mkdir()
+    curl = bins / 'curl'
+    curl.write_text('#!/bin/sh\nprintf \'{"process_id":999999,"started_ts":4102444800,"started_at":"future"}\'\n')
+    curl.chmod(0o755)
+    result = subprocess.run([str(script)], env={**os.environ,'PATH':f'{bins}:/usr/bin:/bin'},
+                            text=True,capture_output=True,timeout=5)
+    assert result.returncode != 0
+    assert '无法确认' in result.stdout
+    assert '服务为最新代码' not in result.stdout
+
+
+def test_status_accepts_matching_managed_process(tmp_path):
+    import os
+    import subprocess
+    script=tmp_path/'status.sh';script.write_text((ROOT/'status.sh').read_text());script.chmod(0o755)
+    (tmp_path/'logs').mkdir();(tmp_path/'logs/app.pid').write_text('12345\n')
+    bins=tmp_path/'bin';bins.mkdir();curl=bins/'curl'
+    curl.write_text('#!/bin/sh\nprintf \'{"process_id":12345,"started_ts":4102444800,"started_at":"future"}\'\n');curl.chmod(0o755)
+    result=subprocess.run([str(script)],env={**os.environ,'PATH':f'{bins}:/usr/bin:/bin'},text=True,capture_output=True,timeout=5)
+    assert result.returncode == 0
+    assert '服务为最新代码' in result.stdout

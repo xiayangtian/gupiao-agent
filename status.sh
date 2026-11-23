@@ -51,6 +51,11 @@ echo "$HEALTH_JSON" | python3 -c "
 import json, os, sys, time
 
 d = json.load(sys.stdin)
+expected_pid = sys.argv[1]
+actual_pid = d.get('process_id')
+if not expected_pid or isinstance(actual_pid, bool) or str(actual_pid) != expected_pid:
+    print('⚠️ 健康响应的进程归属无法确认，无法确认本工作区代码已加载')
+    sys.exit(1)
 started_ts = d.get('started_ts') or 0
 started_at = d.get('started_at') or '未知（旧版本服务）'
 print('启动时间:', started_at)
@@ -78,4 +83,4 @@ elif latest > started_ts + 1:
     print('⚠️ 代码比服务新，建议 ./restart.sh 重启')
 else:
     print('✅ 服务为最新代码')
-"
+" "$PID"
