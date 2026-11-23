@@ -49,8 +49,8 @@ def derive_financial_ratios(records: Sequence[EvidenceRecord]) -> list[dict]:
         ):
             if not numerator or not denominator or denominator.value <= 0:
                 continue
-            # 起点未知时，仅同一来源同一原始报表行能证明两个指标使用同一期间。
-            if (key[9] is None
+            # 起点或调整口径未知时，仅同一来源的同一原始报表行可证明口径一致。
+            if ((key[9] is None or key[5] in (None, "", "unknown"))
                     and (not numerator.source_locator.section
                          or numerator.source_locator.section != denominator.source_locator.section
                          or not numerator.source_locator.record_id

@@ -80,7 +80,7 @@ def _record(
 
 
 def _comparable_record(*args, **kwargs):
-    return replace(_record(*args, **kwargs), period_basis="cumulative", period_start="2025-01-01")
+    return replace(_record(*args, **kwargs), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")
 
 
 def test_evidence_payload_keeps_structured_and_samples_oversized_text_records():

@@ -7,7 +7,7 @@ from tests.unit.test_analysis_pipeline import _record
 
 
 def _comparable_record(*args, **kwargs):
-    return replace(_record(*args, **kwargs), period_basis="cumulative", period_start="2025-01-01")
+    return replace(_record(*args, **kwargs), period_basis="cumulative", period_start="2025-01-01", adjustment_state="reported")
 
 
 def test_ratios_use_comparable_facts_and_keep_exact_evidence_ids():
@@ -53,10 +53,10 @@ def test_different_providers_or_tushare_report_types_do_not_mix():
 def test_single_quarter_ratio_exposes_its_period_basis():
     revenue = replace(_record("revenue"), source_locator=SourceLocator(
         provider="tushare", section="income", record_id="income:600900.SH:20251231:2"),
-        period_basis="single_quarter", period_start="2025-10-01")
+        period_basis="single_quarter", period_start="2025-10-01", adjustment_state="reported")
     profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"),
                      source_locator=SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2"),
-                     period_basis="single_quarter", period_start="2025-10-01")
+                     period_basis="single_quarter", period_start="2025-10-01", adjustment_state="reported")
     assert derive_financial_ratios([revenue, profit])[0]["period_basis"] == "single_quarter"
 
 
@@ -109,9 +109,9 @@ def test_known_equal_period_starts_allow_cross_statement_ratio():
     income = SourceLocator(provider="tushare", section="income", record_id="income:600900.SH:20251231:2")
     cashflow = SourceLocator(provider="tushare", section="cashflow", record_id="cashflow:600900.SH:20251231:2")
     profit = replace(_record("profit"), fact_name="net_profit", value=Decimal("20"), source_locator=income,
-                     period_basis="single_quarter", period_start="2025-10-01")
+                     period_basis="single_quarter", period_start="2025-10-01", adjustment_state="reported")
     cash = replace(_record("cash"), fact_name="operating_cash_flow", value=Decimal("30"), source_locator=cashflow,
-                   period_basis="single_quarter", period_start="2025-10-01")
+                   period_basis="single_quarter", period_start="2025-10-01", adjustment_state="reported")
     assert [item["metric"] for item in derive_financial_ratios([profit, cash])] == ["operating_cash_to_profit"]
 
 
@@ -125,3 +125,13 @@ def test_parent_profit_margin_is_separate_from_total_profit_margin():
     assert results["net_profit_margin"]["label"] == "净利率（全部净利润）"
     assert results["parent_net_profit_margin"]["label"] == "归母净利率"
     assert set(results["parent_net_profit_margin"]["evidence_ids"]) == {revenue.stable_id, parent.stable_id}
+
+
+def test_unknown_adjustment_cannot_mix_unrelated_source_records():
+    revenue = replace(_comparable_record('rev'), adjustment_state=None)
+    profit = replace(_comparable_record('profit'), fact_name='net_profit', value=Decimal('20'), adjustment_state=None)
+    assert derive_financial_ratios([revenue,profit]) == []
+    locator = SourceLocator(provider='fake',section='income',record_id='same-row')
+    revenue = replace(revenue, source_locator=locator, content_hash='same')
+    profit = replace(profit, source_locator=locator, content_hash='same')
+    assert [item['metric'] for item in derive_financial_ratios([revenue,profit])] == ['net_profit_margin']
