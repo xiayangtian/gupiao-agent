@@ -27,6 +27,7 @@ class QuickConclusion:
     significance: str
     evidence_ids: tuple[str, ...]
     verification_state: VerificationState
+    claim_verification: str = field(default="unverified", init=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -36,6 +37,7 @@ class QuickConclusion:
             "significance": self.significance,
             "evidence_ids": list(self.evidence_ids),
             "verification_state": self.verification_state.value,
+            "claim_verification": self.claim_verification,
         }
 
     @classmethod
@@ -340,6 +342,7 @@ def _section_to_dict(section: InsightSection) -> dict[str, Any]:
                 "highlight_spans": list(item.highlight_spans),
                 "risk_state": item.risk_state,
                 "has_disclosed_content": item.has_disclosed_content,
+                "claim_verification": item.claim_verification,
             }
             for item in section.findings
         ],

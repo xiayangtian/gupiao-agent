@@ -140,3 +140,42 @@ def test_tab_label_planner_prompt_and_candidate_parsing_contract():
     candidates = planner.plan({"e1": object()}, interests=())
 
     assert [candidate.tab_label for candidate in candidates] == ["现金流202", ""]
+
+
+def test_claim_status_is_independent_of_evidence_status_and_round_trips():
+    from financial_report_fetcher.analysis_result import QuickConclusion, QuickResult
+    from financial_report_fetcher.insights import InsightFinding
+
+    conclusion = QuickConclusion('q', '收入为100', '', '', ('e1',), VerificationState.VERIFIED)
+    assert conclusion.to_dict()['claim_verification'] == 'unverified'
+    assert QuickResult.from_dict({'conclusions': [conclusion.to_dict()]}).conclusions[0].claim_verification == 'unverified'
+    assert InsightFinding('收入为100', '', ('e1',), ()).claim_verification == 'unverified'
+
+
+def test_legacy_claim_without_claim_status_is_unverified():
+    from financial_report_fetcher.analysis_result import QuickConclusion
+    legacy = {'conclusion_id':'q', 'claim':'收入为100', 'evidence_ids':['e1'], 'verification_state':'verified'}
+    assert QuickConclusion.from_dict(legacy).claim_verification == 'unverified'
+
+
+def test_detailed_claim_status_survives_document_round_trip():
+    from financial_report_fetcher.insights import InsightFinding
+    payload = copy.deepcopy(_V3_DOCUMENT)
+    payload['sections'] = [{
+        'section_id': 's', 'title': '经营', 'summary': '',
+        'findings': [{'claim': '收入增加', 'significance': '', 'evidence_ids': ['e1']}],
+        'score': {'evidence_sufficiency': 1, 'source_reliability': 1, 'materiality': 1,
+                  'clarity': 1, 'interest_relevance': 1},
+        'verification_state': 'verified',
+    }]
+    document = AnalysisDocument.from_dict(payload)
+    assert isinstance(document.sections[0].findings[0], InsightFinding)
+    assert document.sections[0].findings[0].claim_verification == 'unverified'
+    assert document.to_dict()['sections'][0]['findings'][0]['claim_verification'] == 'unverified'
+
+
+def test_stored_or_model_supplied_claim_status_cannot_self_verify():
+    from financial_report_fetcher.analysis_result import QuickConclusion
+    payload = {'conclusion_id':'q', 'claim':'收入为100', 'evidence_ids':['e1'],
+               'verification_state':'verified', 'claim_verification':'verified'}
+    assert QuickConclusion.from_dict(payload).to_dict()['claim_verification'] == 'unverified'

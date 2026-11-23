@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import re
 from typing import Any, Callable, Mapping, Sequence
 
@@ -89,6 +89,7 @@ class InsightFinding:
     highlight_spans: tuple[str, ...]
     risk_state: str = "neutral"
     has_disclosed_content: bool = True
+    claim_verification: str = field(default="unverified", init=False)
 
 
 @dataclass(frozen=True)

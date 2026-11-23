@@ -135,9 +135,9 @@ def test_interest_score_matches_user_ids_with_model_chinese_tags():
 
 def test_scorer_rejects_mixed_single_quarter_and_report_period():
     candidate = replace(_candidate("topic"), evidence_ids=("e1", "e2"))
-    single = replace(_evidence("e1"), period="2025-12-31", source_locator=SourceLocator(
+    single = replace(_evidence("e1"), report_id="600900:2025-12-31:annual", period="2025-12-31", source_locator=SourceLocator(
         provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
-    full = replace(_evidence("e2"), period="2025-12-31", source_locator=SourceLocator(
+    full = replace(_evidence("e2"), report_id="600900:2025-12-31:annual", period="2025-12-31", source_locator=SourceLocator(
         provider="tushare", section="income", record_id="income:600900.SH:20251231:1"))
     score = InsightScorer().score(candidate, {"e1": single, "e2": full})
     assert "期间口径混用" in score.disqualifiers
@@ -145,7 +145,7 @@ def test_scorer_rejects_mixed_single_quarter_and_report_period():
 
 def test_scorer_rejects_unmarked_single_quarter_candidate_summary():
     candidate = replace(_candidate("topic"), summary="2025年全年收入100元")
-    single = replace(_evidence("e1"), period="2025-12-31", source_locator=SourceLocator(
+    single = replace(_evidence("e1"), report_id="600900:2025-12-31:annual", period="2025-12-31", source_locator=SourceLocator(
         provider="tushare", section="income", record_id="income:600900.SH:20251231:2"))
     score = InsightScorer().score(candidate, {"e1": single})
     assert "单季度表述不明确" in score.disqualifiers
