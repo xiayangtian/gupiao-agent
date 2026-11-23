@@ -341,6 +341,9 @@ def facts_from_market_result(result: SourceResult, artifact: ToolArtifact) -> tu
         )
         facts = []
         for source_key, metric, unit, scale in fields:
+            # 仅涨跌停池带显式日期请求；其余实时快照字段缺少可验证的交易日期时不能变成按日事实。
+            if source_key not in {"limit_up_count", "limit_down_count"} and row.get("snapshot_date_verified") is not True:
+                continue
             value = row.get(source_key)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value < 0:
                 continue

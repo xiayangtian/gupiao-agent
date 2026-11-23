@@ -205,16 +205,21 @@ def load_market_snapshot(trade_date: str, *, akshare_module: Any = None,
     if akshare_module is None:
         import akshare as akshare_module  # type: ignore[no-redef]
 
+    def current_time() -> datetime:
+        value = (now or (lambda: datetime.now(_SHANGHAI)))()
+        if not isinstance(value, datetime):
+            raise ValueError("now must return datetime")
+        return value.replace(tzinfo=_SHANGHAI) if value.tzinfo is None else value.astimezone(_SHANGHAI)
+
+    # 即时报价没有逐行交易日期，不能将今天取到的快照标为其他日期的市场数据。
+    if current_time().date().isoformat() != trade_date:
+        raise ValueError("snapshot_date_unverifiable")
     quote_rows = _frame_rows(akshare_module.stock_zh_a_spot_em())
     if not quote_rows:
         raise ValueError("empty_provider_data")
-    fetched_at = (now or (lambda: datetime.now(_SHANGHAI)))()
-    if not isinstance(fetched_at, datetime):
-        raise ValueError("now must return datetime")
-    if fetched_at.tzinfo is None:
-        fetched_at = fetched_at.replace(tzinfo=_SHANGHAI)
-    else:
-        fetched_at = fetched_at.astimezone(_SHANGHAI)
+    fetched_at = current_time()
+    if fetched_at.date().isoformat() != trade_date:
+        raise ValueError("snapshot_date_unverifiable")
     date_arg = trade_date.replace("-", "")
     try:
         up_rows = _frame_rows(akshare_module.stock_zt_pool_em(date_arg))
@@ -226,11 +231,21 @@ def load_market_snapshot(trade_date: str, *, akshare_module: Any = None,
         down_date = trade_date if down_rows else None
     except Exception:
         down_rows, down_date = None, None
-    return summarize_market_snapshot(
+    result = summarize_market_snapshot(
         quote_rows, trade_date=trade_date, as_of=fetched_at.isoformat(timespec="seconds"),
         limit_up_rows=up_rows, limit_down_rows=down_rows,
         limit_up_date=up_date, limit_down_date=down_date,
     )
+    # 即使本机日期相同，提供方也未返回可供验证的快照交易日期。
+    result["status"] = "partial"
+    result["snapshot_date_verified"] = False
+    result["limitations"] = "；".join(filter(None, (result["limitations"], "行情源未提供快照交易日期，无法核实快照时效")))
+    for field in ("advancing_count", "declining_count", "unchanged_count", "total_volume", "total_turnover",
+                  "volume_ratio", "unique_security_rows", "classified_rows", "volume_sample_count",
+                  "turnover_sample_count", "volume_ratio_sample_count", "volume_ratio_active_rows",
+                  "volume_ratio_coverage", "universe_rows"):
+        result[field] = None
+    return result
 
 
 def load_a_share_index_kline(symbol: str, *, start_date: str, end_date: str,
