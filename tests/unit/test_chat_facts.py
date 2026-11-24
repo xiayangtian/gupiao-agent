@@ -170,14 +170,35 @@ def test_extracts_pdf_facts_only_from_literal_in_scope_metric_and_page_evidence(
     assert facts[0].value == 4108.71
     assert facts[0].source_category == "local_pdf"
     assert facts[0].evidence_ids[0] == "601288:2025-06-30:semi_annual#p40"
-    assert facts[1].metric == "net_profit"
-    assert facts[1].entity_scope == "parent"
+    assert facts[1].metric == "parent_net_profit"
+    assert facts[1].entity_scope == "unknown"
     assert FactNormalizer().facts_from_pdf_evidence(artifact, Scope.company_only("600900", "长江电力", ())) == ()
     missing = EvidenceArtifact.pdf(
         "601288:2025-06-30:semi_annual", "report.pdf", 40,
         "营业收入 4,108.71 亿元", availability="missing_file",
     )
     assert FactNormalizer().facts_from_pdf_evidence(missing, scope) == ()
+
+
+def test_pdf_profit_attribution_is_distinct_from_statement_entity():
+    artifact = EvidenceArtifact.pdf(
+        "601288:2025-06-30:semi_annual", "report.pdf", 40,
+        "合并归母净利润 20 亿元。合并净利润 50 亿元。母公司净利润 30 亿元。",
+    )
+    scope = Scope.company_only("601288", "农业银行", [artifact.report_id])
+    facts = FactNormalizer().facts_from_pdf_evidence(artifact, scope)
+    assert [(item.metric, item.entity_scope, item.value) for item in facts] == [
+        ("parent_net_profit", "consolidated", 20), ("net_profit", "consolidated", 50),
+        ("net_profit", "parent", 30),
+    ]
+
+
+def test_profit_attributable_to_listed_company_is_not_total_profit():
+    artifact = EvidenceArtifact.pdf("601288:2025-06-30:semi_annual", "report.pdf", 40,
+                                    "归属于上市公司股东的净利润 20 亿元。")
+    scope = Scope.company_only("601288", "农业银行", [artifact.report_id])
+    fact, = FactNormalizer().facts_from_pdf_evidence(artifact, scope)
+    assert (fact.metric, fact.entity_scope) == ("parent_net_profit", "unknown")
 
 
 def test_pdf_numeric_extraction_preserves_unicode_minus_sign():

@@ -121,7 +121,7 @@ class FactNormalizer:
         number_pattern = re.compile(rf"(?<![\d.])([-−－]?(?:\d{{1,3}}(?:,\d{{3}})+|\d+)(?:\.\d+)?)\s*{unit_pattern}")
         metric_aliases = {
             "revenue": ("营业收入", "营收"),
-            "net_profit": ("归母净利润", "净利润"),
+            "net_profit": ("净利润",),
             "operating_cash_flow": ("经营活动现金流", "经营现金流"),
             "roe": ("净资产收益率", "ROE"),
             "gross_margin": ("毛利率",),
@@ -143,11 +143,17 @@ class FactNormalizer:
             if len(metric_matches) != 1:
                 continue
             metric = metric_matches[0]
+            parent_attributable = bool(re.search(
+                r"归母净利润|归属于(?:(?:上市公司)?母公司(?:所有者|股东)?|上市公司股东)(?:的)?净利润", clause,
+            ))
+            if metric == "net_profit" and parent_attributable:
+                metric = "parent_net_profit"
             unit = match.group(2)
             if unit in {"%", "％", "百分比"} and any(word in clause for word in ("同比", "环比", "增长率", "增幅")):
                 metric += "_growth"
             value = float(match.group(1).replace(",", "").replace("−", "-").replace("－", "-"))
-            entity_scope = "parent" if any(word in clause for word in ("归母", "母公司")) else ("consolidated" if "合并" in clause else "unknown")
+            entity_scope = ("consolidated" if "合并" in clause else
+                            "parent" if "母公司" in clause and not parent_attributable else "unknown")
             raw = {
                 "metric": metric, "value": value, "unit": unit, "period": period,
                 "period_kind": period_kind, "entity_scope": entity_scope,

@@ -75,14 +75,16 @@ _CLAUSE_SEP_RE = re.compile(r"(?<!\d)[，,、：:]|(?<=\d)[，,、：:](?!\d)")
 # model to use an internal metric key in Chinese prose.
 _METRIC_ALIASES = {
     "revenue": ("revenue", "营业收入", "营收"),
-    "net_profit": ("net_profit", "净利润", "归母净利润"),
+    "net_profit": ("net_profit", "净利润"),
+    "parent_net_profit": ("parent_net_profit", "归母净利润", "归属于母公司股东的净利润", "归属于母公司股东净利润", "归属于上市公司股东的净利润"),
     "operating_cash_flow": ("operating_cash_flow", "经营活动现金流", "经营现金流"),
     "price": ("price", "价格", "股价", "现价"),
     "previous_close": ("previous_close", "昨收", "前收"),
     "price_change": ("price_change", "涨跌额", "涨跌金额"),
     "price_change_pct": ("price_change_pct", "涨跌幅"),
     "revenue_growth": ("revenue_growth", "revenue_yoy_growth", "营业收入", "营收"),
-    "net_profit_growth": ("net_profit_growth", "净利润", "归母净利润"),
+    "net_profit_growth": ("net_profit_growth", "净利润"),
+    "parent_net_profit_growth": ("parent_net_profit_growth", "归母净利润", "归属于母公司股东的净利润", "归属于母公司股东净利润", "归属于上市公司股东的净利润"),
     "gross_margin": ("gross_margin", "毛利率"),
     "roe": ("roe", "净资产收益率", "ROE"),
     "index_close": ("index_close", "指数", "上证指数", "深证成指", "创业板指"),
@@ -117,6 +119,9 @@ def _metric_terms(metric: str) -> tuple[str, ...]:
 
 def _mentions_metric(metric: str, claim_text: str) -> bool:
     text = (claim_text or "").casefold()
+    parent_attributable = bool(re.search(r"归母|归属于(?:(?:上市公司)?母公司|上市公司股东)|parent_net_profit", text))
+    if metric in {"net_profit", "net_profit_growth"} and parent_attributable:
+        return False
     return any(term.casefold() in text for term in _metric_terms(metric) if term)
 
 
@@ -309,7 +314,8 @@ def _claim_matches(
         matches = [fact for fact in matches if fact.period == date_match.group(1)]
     elif target_year:
         matches = [fact for fact in matches if fact.period.startswith(target_year)]
-    if "归母" in clause or "母公司" in clause:
+    parent_attributable = bool(re.search(r"归母|归属于(?:(?:上市公司)?母公司|上市公司股东)|parent_net_profit", clause, re.IGNORECASE))
+    if "母公司" in clause and not parent_attributable:
         matches = [fact for fact in matches if fact.entity_scope == "parent"]
     elif "合并" in clause:
         matches = [fact for fact in matches if fact.entity_scope == "consolidated"]

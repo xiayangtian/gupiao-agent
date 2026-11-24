@@ -340,6 +340,17 @@ def test_claim_entity_scope_must_match_fact_or_be_unambiguous():
     assert verifier.verify("合并净利润为 100 亿元", _scope(), [consolidated, parent], (), ()).status == "passed"
 
 
+def test_parent_attributable_profit_is_distinct_from_parent_company_profit():
+    attributed = Fact("parent_net_profit", 20, "亿元", "2025-12-31", "annual", "consolidated",
+                      "601288", "pdf", ("attributed",), "verified", source_category="local_pdf")
+    parent = Fact("net_profit", 30, "亿元", "2025-12-31", "annual", "parent",
+                  "601288", "pdf", ("parent",), "verified", source_category="local_pdf")
+    verifier = ClaimVerifier()
+    assert verifier.verify("归母净利润为 20 亿元", _scope(), [attributed, parent], (), ()).status == "passed"
+    assert verifier.verify("母公司净利润为 30 亿元", _scope(), [attributed, parent], (), ()).status == "passed"
+    assert verifier.verify("归母净利润为 30 亿元", _scope(), [parent], (), ()).status == "blocked"
+
+
 def test_verifier_requires_requested_period_and_financial_source_category():
     local = Fact("revenue", 100, "亿元", "2025-12-31", "annual", "consolidated", "601288", "pdf", ("pdf_2025",), "verified", source_category="local_pdf")
     earlier = Fact("revenue", 100, "亿元", "2024-12-31", "annual", "consolidated", "601288", "pdf", ("pdf_2024",), "verified", source_category="local_pdf")
