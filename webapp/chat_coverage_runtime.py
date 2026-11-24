@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from webapp.chat_analysis_coverage import AnalysisCoverage, AnalysisCoverageItem, AnalysisTaskKind
 from webapp.chat_models import AnswerRun
-from webapp.chat_verifier import _scoped_facts
+from webapp.chat_verifier import _claim_matches, _iter_claims, _scoped_facts
 from webapp.evidence_identity import make_fact_id
 
 _LABELS = {
@@ -45,7 +45,11 @@ def _supported_quote_ids(run: AnswerRun) -> tuple[str, ...]:
             for evidence in fact.evidence_ids
         )]
         if len(matching) == 1:
-            result.append(fact.id)
+            # Evidence IDs can be shared by several facts.  A supported source
+            # alone does not prove that this particular quote appears in the answer.
+            if any(_claim_matches(number, unit, clause, (fact,), answer_intent='market_quote')
+                   for _span, number, unit, clause, _sentence, _claim_span in _iter_claims(run.content)):
+                result.append(fact.id)
     return tuple(dict.fromkeys(result))
 
 

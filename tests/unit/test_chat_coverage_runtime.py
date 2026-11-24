@@ -61,3 +61,17 @@ def test_legacy_single_task_knowledge_or_failed_run_is_untouched():
     assert finalize_multi_task_coverage(original, ('risk', 'valuation'), category='financial_knowledge') == original
     failed = replace(original, status='failed')
     assert finalize_multi_task_coverage(failed, ('quote', 'risk'), category='market_analysis') == failed
+
+
+def test_shared_evidence_id_does_not_make_unanswered_quote_complete():
+    original = quote_run()
+    # A verifier may cite the same source for a different claim in the answer.
+    original = replace(original, content='外部参考：本次仅分析公司风险。')
+    run = finalize_multi_task_coverage(original, ('quote', 'risk'), category='market_analysis')
+    assert run.analysis_coverage.items[0].status.value == 'partial'
+
+
+def test_unrelated_number_does_not_make_quote_complete():
+    original = replace(quote_run(), content='外部参考：每股分红10元/股。')
+    run = finalize_multi_task_coverage(original, ('quote', 'risk'), category='market_analysis')
+    assert run.analysis_coverage.items[0].status.value == 'partial'
