@@ -29,7 +29,7 @@ from fastapi.testclient import TestClient
 from webapp.chat_models import CompanyRef, Scope
 from webapp.chat_runtime_eval_cases import RuntimeCase
 
-HARNESS_VERSION = "chat-runtime-offline-v3"
+HARNESS_VERSION = "chat-runtime-offline-v4"
 
 # Frozen evaluation clock: the baseline must not change with the wall clock.
 FROZEN_NOW = dt.datetime(2026, 10, 8, 15, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
@@ -284,7 +284,7 @@ class _FixtureAI:
             task_kind = "research" if expected == "research" else (
                 "report_trend" if is_trend_followup else "report_fact"
             )
-        time_pattern = r"(?:近\s*\d+\s*(?:年|月|日)|\d{4}(?:年|[-/.]\d{1,2}月?)?(?:半年报|年报|季报)?|今天|今日|近期|最近)"
+        time_pattern = r"(?:近\s*\d+\s*(?:年|月|日)|(?<!\d)\d{4}(?!\d)(?:年|[-/.]\d{1,2}月?)?(?:半年报|年报|季报)?|今天|今日|近期|最近)"
         time_match = re.search(time_pattern, user_text) or re.search(time_pattern, context_text)
         if (time_match is None or "年" not in time_match.group(0)) and is_trend_followup:
             period = str(self._case.scope.get("period") or "")
@@ -413,8 +413,18 @@ class _FixtureAI:
                 "arguments": json.dumps({"query": "农业银行 2026 半年报 经营情况"}, ensure_ascii=False),
             }]}
             return
-        yield {"type": "delta", "text": self._answer, "reasoning": ""}
-        yield {"type": "done", "answer": self._answer, "reasoning": "",
+        answer = self._answer
+        if self._case.id == "market-quote-only" and _kwargs.get("response_format") == {"type": "json_object"}:
+            context = "\n".join(str(item.get("content") or "") for item in (messages or ())
+                                if isinstance(item, Mapping))
+            shared = re.search(r"公共字段适用于以下每条Fact：(\{[^\n]+\})", context)
+            fact = re.search(r'(?m)^(\{"fact_id":"fact_[^\n]+\})$', context)
+            if shared and fact:
+                fields = json.loads(shared.group(1))
+                fields.update(json.loads(fact.group(1)))
+                answer = json.dumps({"answer": answer, "claims": [fields]}, ensure_ascii=False)
+        yield {"type": "delta", "text": answer, "reasoning": ""}
+        yield {"type": "done", "answer": answer, "reasoning": "",
                "model": self._model, "usage": {}}
 
 
@@ -565,6 +575,24 @@ class OfflineChatHarness:
         store = _FixtureStore(initial_documents, self.fixture,
                               unavailable=self._retrieval_unavailable(), gap_documents=gap_documents)
         ai = _FixtureAI(self.case, self.fixture)
+        fixture = self.fixture
+
+        class FixtureGraphModel:
+            def stream(self, messages: Any):
+                from langchain_core.messages import AIMessageChunk
+                fixture.record_attempt("model")
+                system = next((getattr(message, "content", "") for message in messages
+                               if getattr(message, "type", "") == "system"), "")
+                ai._record_prompt([], system)
+                ai._record_answer_contract(system)
+                yield AIMessageChunk(content=ai._answer)
+
+            def bind_tools(self, _tools: Any):
+                return self
+
+            def invoke(self, messages: Any):
+                from langchain_core.messages import AIMessage
+                return AIMessage(content="".join(chunk.content for chunk in self.stream(messages)))
         def fixture_tool_executor(name: str, arguments: Mapping[str, Any]) -> str:
             if name != "web_search":
                 raise AssertionError(f"unexpected offline tool: {name}")
@@ -635,14 +663,21 @@ class OfflineChatHarness:
             from webapp.chat_time import resolve_market_window
             return resolve_market_window(question, now=FROZEN_NOW)
 
+        original_resolve_request = server.resolve_chat_request
+
+        def frozen_request(question: str, scope_request: Any, pending: Any, _now: Any, **kwargs: Any):
+            return original_resolve_request(question, scope_request, pending, FROZEN_NOW, **kwargs)
+
         patches = {
             "DATA_DIR": self.workspace,
             "chat_store": _isolated_store(self.workspace),
             "ai_client": ai,
+            "create_chat_model": lambda **_kwargs: FixtureGraphModel(),
             "rag_qa": rag_qa,
             "tencent_quote": _FixtureQuote(self.fixture, market_rows),
             "_resolve_scope": frozen_scope,
             "resolve_market_window": frozen_window,
+            "resolve_chat_request": frozen_request,
             "EvidenceNormalizer": _FixtureEvidenceNormalizer,
             "RagConfig": case_rag_config,
             "market_data_mcp": _FixtureMarketMcp(self.fixture),

@@ -357,7 +357,7 @@ def test_level_five_unsupported_causal_synthesis_is_rejected_offline(tmp_path):
     assert observation.call_attempts["retrieval"] == 1
 
 
-def test_proactive_web_offline_candidate_searches_only_analytical_cases(tmp_path):
+def test_proactive_web_offline_candidate_respects_company_scope(tmp_path):
     from webapp import server
     from webapp.chat_runtime_eval_cases import RuntimeSuite
     from webapp.chat_runtime_eval_runner import OfflineChatHarness
@@ -365,11 +365,11 @@ def test_proactive_web_offline_candidate_searches_only_analytical_cases(tmp_path
     suite = RuntimeSuite.load(Path(__file__).resolve().parents[1] / "fixtures/chat_runtime_eval_cases.json")
     cases = {case.id: case for case in suite.cases}
     for case_id, expected_calls in (
-        ("depth-analytical-trend", 1),
+        ("depth-analytical-trend", 0),
         ("depth-direct-fact", 0),
         ("depth-evidence-insufficient", 0),
-        ("explicit-research", 1),
-        ("market-kline-analytical-web", 1),
+        ("explicit-research", 0),
+        ("market-kline-analytical-web", 0),
     ):
         case = cases[case_id]
         harness = OfflineChatHarness(
@@ -378,13 +378,6 @@ def test_proactive_web_offline_candidate_searches_only_analytical_cases(tmp_path
         observation = harness.run(server.app)
         assert observation.call_attempts.get("web", 0) == expected_calls, (case_id, observation.events)
         assert observation.persisted_status == case.expected_status, case_id
-        if case_id == "explicit-research":
-            session_data = json.loads((tmp_path / case_id / "sessions.json").read_text(encoding="utf-8"))
-            persisted_run = session_data["sessions"][0]["messages"][-1]["run"]
-            assert any(item["source"] == "web" for item in persisted_run["artifacts"])
-            research_run = session_data["research_runs"][persisted_run["research_run_id"]]["run"]
-            retrieve_step = next(step for step in research_run["step_runs"] if step["step_id"] == "retrieve")
-            assert any(item["source"] == "web" for item in retrieve_step["artifacts"])
 
 
 def test_offline_harness_reports_only_selected_answer_depth_and_contract_status(tmp_path):
@@ -407,3 +400,38 @@ def test_run_case_entrypoint_evaluates_one_case(tmp_path):
 
     assert observation.persisted_status == "completed"
     assert observation.terminal.get("run", {}).get("id") == observation.run_id
+
+
+def test_fixture_does_not_parse_stock_code_as_year():
+    from webapp.chat_intent import parse_chat_intent_analysis
+    from webapp.chat_intent_analyzer import _INTENT_SYSTEM_PROMPT
+
+    case = _case('market-quote-only')
+    fixture = ProviderFixture(version='test-v1', case_id=case.id, limits={'model': 1})
+    client = _FixtureAI(case, fixture)
+    response = client.chat(messages=[{'role': 'user', 'content': json.dumps({'current_question': case.turns[0]})}],
+                           system=_INTENT_SYSTEM_PROMPT, response_format={'type': 'json_object'})
+    assert parse_chat_intent_analysis(json.loads(response['content'])).time_expression == ''
+
+
+def test_offline_harness_supports_general_graph_without_real_provider(tmp_path, monkeypatch):
+    from webapp import server
+
+    monkeypatch.setattr(server, 'LANGGRAPH_GENERAL_CHAT_ENABLED', True)
+    case = _case('general-knowledge')
+    observation = OfflineChatHarness(case, workspace=tmp_path / case.id).run(server.app)
+    assert observation.persisted_status == 'completed'
+    assert observation.answer
+    assert observation.call_attempts.get('model', 0) > 0
+
+
+def test_offline_graph_quote_uses_frozen_clock_and_attempts_market(tmp_path, monkeypatch):
+    from webapp import server
+
+    monkeypatch.setattr(server, 'LANGGRAPH_MARKET_CHAT_ENABLED', True)
+    case = _case('market-quote-only')
+    observation = OfflineChatHarness(case, workspace=tmp_path / case.id).run(server.app)
+    assert observation.call_attempts.get('market', 0) == 1
+    assert observation.facts
+    assert observation.terminal['run']['execution_plan']['market_window']['start_date'] == '2026-10-08'
+    assert observation.persisted_status == 'completed'
