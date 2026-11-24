@@ -170,7 +170,14 @@ def _source_category(provider: str) -> str:
     return "unknown"
 
 
+def _market_source_ids(fact: Fact) -> set[str]:
+    return {identifier.split(":", 1)[0].split("#", 1)[0] for identifier in fact.evidence_ids
+            if (":" in identifier or "#" in identifier)}
+
+
 def _compatible_inputs(current: Fact, baseline: Fact) -> bool:
+    current_sources = _market_source_ids(current)
+    baseline_sources = _market_source_ids(baseline)
     return (
         current.metric == baseline.metric
         and current.company_code == baseline.company_code
@@ -182,6 +189,10 @@ def _compatible_inputs(current: Fact, baseline: Fact) -> bool:
         and isinstance(baseline.id, str) and baseline.id.startswith("fact_")
         and current.verification in {"verified", "reference"}
         and baseline.verification in {"verified", "reference"}
+        and (current.source_category != "market" or (
+            len(current_sources) == 1 and current_sources == baseline_sources
+            and "tool" not in current_sources
+        ))
     )
 
 
@@ -277,14 +288,25 @@ def derive_available_facts(
     percentage_points: bool = False, index_delta: bool = False,
 ) -> tuple[Fact, ...]:
     """Derive only explicitly requested comparisons from adjacent, sourced facts."""
-    groups: dict[tuple[str, str, str, str, str, str], dict[str, Fact]] = defaultdict(dict)
+    conflicted_groups = {
+        (fact.company_code, fact.metric, fact.unit, fact.entity_scope, fact.period_kind)
+        for conflict in detect_conflicts(facts)
+        for fact in conflict.facts
+    }
+    groups: dict[tuple[str, str, str, str, str, str, str], dict[str, Fact]] = defaultdict(dict)
     for fact in facts:
-        if fact.source_category in {"local_pdf", "market"}:
+        if (fact.source_category in {"local_pdf", "market"}
+                and (fact.company_code, fact.metric, fact.unit, fact.entity_scope, fact.period_kind)
+                not in conflicted_groups):
+            sources = _market_source_ids(fact) if fact.source_category == "market" else set()
+            if fact.source_category == "market" and (len(sources) != 1 or "tool" in sources):
+                continue
+            source_id = next(iter(sources)) if sources else ""
             key = (fact.source_category, fact.company_code, fact.metric,
-                   fact.unit, fact.entity_scope, fact.period_kind)
+                   fact.unit, fact.entity_scope, fact.period_kind, source_id)
             groups[key].setdefault(fact.period, fact)
     derived: dict[str, Fact] = {}
-    for (category, _code, _metric, unit, _entity, _kind), periods in groups.items():
+    for (category, _code, _metric, unit, _entity, _kind, _source), periods in groups.items():
         ordered = [periods[period] for period in sorted(periods)]
         if category == "local_pdf":
             for current, baseline in zip(ordered[1:], ordered):

@@ -82,12 +82,28 @@ def test_derived_comparison_with_different_source_id_is_not_inherited():
     prior = previous_run()
     baseline = reidentify(replace(prior.facts[0], evidence_ids=("source-2:sh000001:2026-11-11",)))
     current = prior.facts[1]
-    derived = derive_index_change_pct(current, baseline)
+    derived = reidentify(replace(prior.facts[2], derived_from_ids=(current.id, baseline.id),
+                                 evidence_ids=current.evidence_ids + baseline.evidence_ids))
     extra = ToolArtifact("tencent", "kline", as_of="2026-11-12", status="success", source_id="source-2")
     selected = select(replace(prior, facts=(baseline, current, derived),
                               tool_artifacts=prior.tool_artifacts + (extra,)))
     assert all(not fact.derived_from_ids for fact in selected.facts)
     assert baseline.id not in {fact.id for fact in selected.facts}
+
+
+def test_tampered_derived_value_is_not_inherited_even_with_recomputed_id():
+    prior = previous_run()
+    altered = reidentify(replace(prior.facts[2], value=99))
+    result = select(replace(prior, facts=prior.facts[:2] + (altered,)))
+    assert altered.id not in {fact.id for fact in result.facts}
+    assert prior.facts[1].id in {fact.id for fact in result.facts}
+
+
+def test_derived_fact_with_falsified_formula_is_not_inherited():
+    prior = previous_run()
+    altered = reidentify(replace(prior.facts[2], formula='incorrect formula'))
+    result = select(replace(prior, facts=prior.facts[:2] + (altered,)))
+    assert altered.id not in {fact.id for fact in result.facts}
 
 
 def test_session_selection_never_loads_a_run_from_another_session():

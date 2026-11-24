@@ -61,6 +61,66 @@ def _state(*, mode="external_market", budget=1):
     }
 
 
+def test_multi_period_recap_provides_window_bounded_index_comparison_before_generation():
+    source_policy = SourcePolicy(local_pdf=False, market_data=True)
+    scope = Scope.whole_corpus(source_policy=source_policy)
+    window = MarketWindow("区间", "explicit", date(2026, 10, 1), date(2026, 10, 28), None)
+    source = SourceResult(
+        "source-index", "tencent", "kline", "market", "success", as_of="2026-10-28",
+        payload=tuple({"symbol": "sh000001", "date": day, "close": price}
+                      for day, price in ([(f"2026-09-{day:02d}", 2000) for day in range(1, 25)]
+                                         + [("2026-10-01", 3000), ("2026-10-28", 3300)])),
+        coverage=SourceCoverage(data_window="2026-09-01至2026-10-28"),
+        request_context={"symbol": "sh000001"},
+    )
+    seen = []
+
+    class CaptureQA:
+        def answer_from_context(self, _question, **kwargs):
+            seen.extend(fact for item in kwargs["context"].sources for fact in item.facts)
+            yield {"type": "done", "answer": "外部参考", "market_claims": [], "market_draft_error": "", "model": "fixture"}
+
+    synthesize, _ = server._market_graph_callbacks(
+        chat_qa=CaptureQA(), scope=scope, question="分析区间大盘走势", market_intent="market_recap",
+        market_window=window, history=[], personal_background="", answer_depth="analytical", brief_requested=False,
+    )
+    synthesize({"market_step_results": [{"result": {"sources": [source_result_to_state(source)]}}]})
+    changes = [fact for fact in seen if fact.metric == "index_close_pct_change"]
+    assert len(changes) == 1 and changes[0].value == 10
+    inputs = {fact.id: fact.period for fact in seen}
+    assert {inputs[identifier] for identifier in changes[0].derived_from_ids} == {"2026-10-01", "2026-10-28"}
+
+
+def test_daily_recap_comparison_uses_nearest_preceding_sample():
+    source_policy = SourcePolicy(local_pdf=False, market_data=True)
+    scope = Scope.whole_corpus(source_policy=source_policy)
+    day = date(2026, 10, 28)
+    source = SourceResult(
+        "source-index", "tencent", "kline", "market", "success", as_of="2026-10-28",
+        payload=tuple({"symbol": "sh000001", "date": d, "close": value}
+                      for d, value in (("2026-10-26", 100), ("2026-10-27", 200), ("2026-10-28", 220))),
+        coverage=SourceCoverage(data_window="2026-10-26至2026-10-28"),
+        request_context={"symbol": "sh000001"},
+    )
+    seen = []
+
+    class CaptureQA:
+        def answer_from_context(self, _question, **kwargs):
+            seen.extend(fact for item in kwargs["context"].sources for fact in item.facts)
+            yield {"type": "done", "answer": "外部参考", "market_claims": [], "market_draft_error": "", "model": "fixture"}
+
+    synthesize, _ = server._market_graph_callbacks(
+        chat_qa=CaptureQA(), scope=scope, question="分析今日大盘", market_intent="market_recap",
+        market_window=MarketWindow("今日", "explicit", day, day, None), history=[], personal_background="",
+        answer_depth="analytical", brief_requested=False,
+    )
+    synthesize({"market_step_results": [{"result": {"sources": [source_result_to_state(source)]}}]})
+    changes = [fact for fact in seen if fact.metric == "index_close_pct_change"]
+    assert len(changes) == 1 and changes[0].value == 10
+    periods = {fact.id: fact.period for fact in seen}
+    assert {periods[identifier] for identifier in changes[0].derived_from_ids} == {"2026-10-27", "2026-10-28"}
+
+
 def test_server_market_execution_uses_checkpointed_graph_steps(tmp_path, monkeypatch):
     store = GraphCheckpointStore.open(tmp_path / "server-market.sqlite3")
     monkeypatch.setattr(server, "agent_graph_checkpoint_store", store)

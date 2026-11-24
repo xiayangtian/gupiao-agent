@@ -826,12 +826,39 @@ def _market_graph_callbacks(
     def visible_context(sources: Sequence[SourceResult]) -> tuple[AnswerContext, list[Fact]]:
         projection = project_sources(sources, scope)
         facts = list(projection.facts)
-        if (market_intent == "market_recap" and market_window.start_date is not None
-                and market_window.start_date == market_window.end_date):
+        if market_intent == "market_recap" and market_window.start_date is not None and market_window.end_date is not None:
             relations = tuple(relation for phrase, relation in (("同比", "yoy"), ("环比", "qoq"))
                               if phrase in question)
+            comparison_facts = facts
+            if market_window.start_date == market_window.end_date:
+                grouped_days: dict[tuple[str, str, str], dict[str, list[Fact]]] = {}
+                for fact in facts:
+                    if fact.metric != "index_close" or fact.source_category != "market":
+                        continue
+                    try:
+                        fact_day = dt.date.fromisoformat(fact.period)
+                    except (TypeError, ValueError):
+                        continue
+                    if fact_day <= market_window.end_date:
+                        key = (fact.company_code, fact.unit, fact.period_kind)
+                        grouped_days.setdefault(key, {}).setdefault(fact.period, []).append(fact)
+                comparison_facts = []
+                for days in grouped_days.values():
+                    if market_window.end_date.isoformat() not in days:
+                        continue
+                    for period in sorted(days)[-2:]:
+                        comparison_facts.extend(days[period])
+            else:
+                comparison_facts = []
+                for fact in facts:
+                    try:
+                        fact_day = dt.date.fromisoformat(fact.period)
+                    except (TypeError, ValueError):
+                        continue
+                    if market_window.start_date <= fact_day <= market_window.end_date:
+                        comparison_facts.append(fact)
             facts.extend(derive_available_facts(
-                facts, relations=relations, percentage_points="百分点" in question, index_delta=True,
+                comparison_facts, relations=relations, percentage_points="百分点" in question, index_delta=True,
             ))
         fact_ids: set[str] = set()
         facts = [fact for fact in facts if not (fact.id in fact_ids or fact_ids.add(fact.id))]
@@ -2980,10 +3007,33 @@ def _market_prompt_facts(
             and window is not None and window.start_date is not None
             and window.start_date == window.end_date
         )
-        limit = 2 if daily_recap_index else 12
+        if daily_recap_index:
+            before_end = []
+            for fact in raw:
+                try:
+                    day = dt.date.fromisoformat(fact.period)
+                except (TypeError, ValueError):
+                    continue
+                if day <= window.end_date:
+                    before_end.append(fact)
+            selected_periods = set(sorted({fact.period for fact in before_end})[-2:])
+            raw = tuple(fact for fact in before_end if fact.period in selected_periods)
+        if (intent == "market_recap" and operation in {"kline", "a_share_index_kline"}
+                and window is not None and window.start_date is not None and window.end_date is not None
+                and not daily_recap_index):
+            bounded = []
+            for fact in raw:
+                try:
+                    day = dt.date.fromisoformat(fact.period)
+                except (TypeError, ValueError):
+                    continue
+                if window.start_date <= day <= window.end_date:
+                    bounded.append(fact)
+            raw = tuple(bounded)
+        limit = 12
         if len(raw) > limit:
             if daily_recap_index:
-                raw = (raw[0], raw[-1])
+                raw = raw[-limit:]
             else:
                 indices = sorted({round(index * (len(raw) - 1) / (limit - 1)) for index in range(limit)})
                 raw = tuple(raw[index] for index in indices)

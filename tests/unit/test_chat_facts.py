@@ -313,6 +313,49 @@ def test_derive_available_facts_only_emits_requested_financial_or_index_comparis
     }
 
 
+def test_derived_comparisons_do_not_choose_arbitrarily_between_conflicting_facts():
+    from dataclasses import replace
+    from webapp.chat_facts import derive_available_facts
+
+    old = _fact("revenue", 100, "2024-12-31")
+    current = _fact("revenue", 125, "2025-12-31")
+    conflicting = replace(current, value=135, id="fact_conflicting")
+    for ordered in ([old, current, conflicting], [old, conflicting, current]):
+        assert derive_available_facts(ordered, relations=("yoy",)) == ()
+    other_source = _fact("revenue", 135, "2025-12-31", category="mcp")
+    assert derive_available_facts([old, current, other_source], relations=("yoy",)) == ()
+
+    index_old = _fact("index_close", 3000, "2025-10-01", unit="点", category="market", code="sh000001", period_kind="daily")
+    index_new = _fact("index_close", 3030, "2025-10-02", unit="点", category="market", code="sh000001", period_kind="daily")
+    index_conflict = replace(index_new, value=2900, id="fact_conflicting_index")
+    assert derive_available_facts([index_old, index_new, index_conflict], index_delta=True) == ()
+
+
+def test_market_index_comparison_cannot_mix_distinct_source_snapshots():
+    from dataclasses import replace
+    from webapp.chat_facts import derive_available_facts
+
+    old = replace(_fact("index_close", 3000, "2025-10-01", unit="点", category="market", code="sh000001", period_kind="daily"),
+                  evidence_ids=("source-1:sh000001:2025-10-01",))
+    new = replace(_fact("index_close", 3030, "2025-10-02", unit="点", category="market", code="sh000001", period_kind="daily"),
+                  evidence_ids=("source-2:sh000001:2025-10-02",))
+    assert derive_available_facts([old, new], index_delta=True) == ()
+
+
+def test_matching_market_source_is_retained_when_another_source_appears_first():
+    from dataclasses import replace
+    from webapp.chat_facts import derive_available_facts
+
+    old = replace(_fact("index_close", 3000, "2025-10-01", unit="点", category="market", code="sh000001", period_kind="daily"),
+                  evidence_ids=("source-1:sh000001:2025-10-01",))
+    current = replace(_fact("index_close", 3030, "2025-10-02", unit="点", category="market", code="sh000001", period_kind="daily"),
+                      evidence_ids=("source-1:sh000001:2025-10-02",))
+    other = replace(current, id="fact_other", evidence_ids=("source-2:sh000001:2025-10-02",))
+    results = derive_available_facts([old, other, current], index_delta=True)
+    assert {fact.metric for fact in results} == {"index_close_delta", "index_close_pct_change"}
+    assert all("source-2:sh000001:2025-10-02" not in fact.evidence_ids for fact in results)
+
+
 def test_tencent_kline_rows_become_market_facts_only_with_bounded_dated_payload():
     from webapp.chat_facts import facts_from_market_result
     from webapp.source_runtime import SourceCoverage, SourceResult
