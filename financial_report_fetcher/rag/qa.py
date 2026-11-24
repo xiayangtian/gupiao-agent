@@ -129,13 +129,23 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
         weakest = min(comparisons, key=lambda item: item[4])
         strongest = max(comparisons, key=lambda item: item[4])
         if weakest[4] < 0 < strongest[4]:
-            judgment = (f"所列指数表现分化，{weakest[0]}相对最弱，"
+            judgment = (f"样本指数表现分化，{weakest[0]}相对最弱，"
                         f"{strongest[0]}逆势上涨。")
+        elif weakest[4] > 0:
+            judgment = "样本指数均上涨。"
+        elif strongest[4] < 0:
+            judgment = "样本指数均下跌。"
+        elif weakest[4] == strongest[4] == 0:
+            judgment = "样本指数均持平。"
         elif weakest[4] != strongest[4]:
-            judgment = f"所列指数表现有差异，{weakest[0]}相对最弱，{strongest[0]}相对最强。"
+            judgment = "样本指数表现有差异。"
+        if judgment and weakest[4] != strongest[4] and not (weakest[4] < 0 < strongest[4]):
+            judgment += f"其中{weakest[0]}相对最弱，{strongest[0]}相对最强。"
     return (
         "外部参考：" + judgment + "；".join(statements) + f"。采样粒度为{cadence_label}线。"
-        "指数点位比较不代表整体市场广度；未取得或覆盖不完整的市场指标不作推断。"
+        "指数点位比较不代表整体市场广度，这些点位本身不能判断涨跌原因；"
+        "判断走势是否普遍需结合涨跌家数，判断交易活跃度变化需比较同期成交额。"
+        "未取得或覆盖不完整的市场指标不作推断。"
     )
 
 
@@ -864,7 +874,7 @@ class RagQA:
                 judgment = ""
                 if scope is not None and scope.mode == "whole_corpus":
                     fallback = _market_indices_fallback(context) or ""
-                    if fallback.startswith("外部参考：所列指数"):
+                    if fallback.startswith(("外部参考：所列指数", "外部参考：样本指数")):
                         judgment = fallback.split("。", 1)[0] + "。"
                 yield {"type": "done", "answer": judgment + "本轮没有可引用的新闻或公告事件证据，无法核验本次行情涨跌的原因，不能确认归因。价格序列不能单独证明原因。",
                        "citations": [], "web_sources": [], "model": "",

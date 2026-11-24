@@ -95,6 +95,31 @@ def test_index_fallback_gives_supported_relative_judgment_not_just_prices():
     assert "创业板指" in answer and "最弱" in answer
     assert "科创50" in answer and "逆势" in answer
     assert "全市场普跌" not in answer
+    assert "样本指数" in answer
+    assert "不能判断" in answer and "原因" in answer
+    assert "涨跌家数" in answer and "成交额" in answer
+
+
+@pytest.mark.parametrize(('values', 'expected'), [
+    (((100, 102), (200, 206)), '均上涨'),
+    (((100, 98), (200, 194)), '均下跌'),
+    (((100, 100), (200, 200)), '均持平'),
+])
+def test_index_fallback_explains_sample_direction_without_extending_to_all_stocks(values, expected):
+    from financial_report_fetcher.rag.qa import market_evidence_fallback
+    from webapp.chat_models import Fact
+    from webapp.source_runtime import AnswerContext, SourceResult
+
+    sources = []
+    for code, pair in zip(('sh000001', 'sz399006'), values):
+        facts = tuple(Fact('index_close', value, '点', day, 'daily', 'index', code,
+                           'tool', (f'{code}:{day}',), 'reference', day, source_category='market')
+                      for day, value in zip(('2026-11-11', '2026-11-12'), pair))
+        sources.append(SourceResult(code, 'tencent', 'kline', 'market', 'success', facts=facts))
+    answer = market_evidence_fallback(AnswerContext(sources=tuple(sources)), Scope.whole_corpus())
+    assert expected in answer
+    assert '样本指数' in answer
+    assert '全市场普涨' not in answer and '全市场普跌' not in answer
 
 
 def test_index_fallback_does_not_compare_different_windows():
