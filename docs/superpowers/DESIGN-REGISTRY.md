@@ -60,7 +60,7 @@
 
 方案 | 设计文档 | 实施计划 | 实现状态 | 可执行性 | 实现证据 | 更新日期
 --- | --- | --- | --- | --- | --- | ---
-| <a id="chat-context-a"></a>统一会话上下文 A：对象与时间承接 | [设计](specs/2026-11-23-chat-context-continuity.md) | [计划](plans/2026-11-23-chat-context-continuity.md) | 实施中 | — | 工作区 main-chat-clarification-options；进行合同及端到端实现 | 2026-11-23 |
+| <a id="chat-context-a"></a>统一会话上下文 A：对象与时间承接 | [设计](specs/2026-11-23-chat-context-continuity.md) | [计划](plans/2026-11-23-chat-context-continuity.md) | 实施中 | — | `367c999` 接入单一公司/A股大盘与可确认期间的统一建议及服务端校验；关联回归 293 passed、API 聚焦 5 passed；真实模型、跨轮事实绑定及其他主体未验收，工作区 main-chat-clarification-options | 2026-11-23 |
 | <a id="chat-context-b"></a>统一会话上下文 B：历史证据绑定 | [设计](specs/2026-11-23-chat-context-continuity.md) | [计划](plans/2026-11-23-chat-context-continuity.md) | 待实现 | 可直接执行 | 待开展 | 2026-11-23 |
 | <a id="chat-context-c"></a>统一会话上下文 C：真实多轮质量评测 | [设计](specs/2026-11-23-chat-context-continuity.md) | [计划](plans/2026-11-23-chat-context-continuity.md) | 待实现 | 可直接执行 | 待开展 | 2026-11-23 |
 | <a id="financial-upgrade-baseline"></a>财务分析升级 1：质量基线 | [总体设计](specs/2026-11-16-financial-analysis-upgrade.md) | [阶段计划](plans/2026-11-16-financial-quality-baseline.md) | 实施中 | — | `a40cda8` 对标注明确的期间起点、期间类型、币种与调整口径严格计分；`7d3d943`、`b0c54de` 支持独立标注比对及冲突处理；`62f20da` 区分 PDF 存在与质量评估；本地长江电力 2025 年报第 6 页四项对既有旧分析：数值 4/4、直接 PDF 数值页码证据 0/4；加入 PDF 明示的 CNY 标注后为 0/4，因为旧产物未保存币种字段，并非数值错误。`6189278` 对总资产的单项离线匹配定位至报表第 81 页；样本未重新调用模型，不代表整体质量，真实模型评测和更多人工标注尚未完成 | 2026-11-16 |
