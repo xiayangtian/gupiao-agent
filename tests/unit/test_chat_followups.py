@@ -51,6 +51,37 @@ def test_previous_turn_context_uses_latest_valid_run_and_excludes_internal_field
     assert "raw_arguments" not in prompt
 
 
+def test_followup_context_retains_fiscal_period_across_multiple_same_company_turns():
+    messages = [
+        {"role": "user", "content": "分析长江电力2025年财报"},
+        {"role": "assistant", "content": "已分析", "run": _run_dict()},
+        {"role": "user", "content": "它的营收呢"},
+        {"role": "assistant", "content": "已回答", "run": _run_dict()},
+    ]
+    assert build_previous_turn_context(messages).financial_period == '2025年'
+
+
+def test_followup_context_does_not_inherit_fiscal_period_across_company_change():
+    first = _run_dict()
+    second = _run_dict()
+    second['scope'] = Scope.company_only('600519', '贵州茅台').to_dict()
+    messages = [
+        {"role": "user", "content": "分析长江电力2025年财报"},
+        {"role": "assistant", "content": "已分析", "run": first},
+        {"role": "user", "content": "换成贵州茅台"},
+        {"role": "assistant", "content": "已切换", "run": second},
+    ]
+    assert build_previous_turn_context(messages).financial_period is None
+
+
+def test_market_year_does_not_become_a_financial_report_period():
+    context = build_previous_turn_context([
+        {"role": "user", "content": "长江电力2025年股价走势"},
+        {"role": "assistant", "content": "行情", "run": _run_dict()},
+    ])
+    assert context.financial_period is None
+
+
 def test_previous_turn_context_is_bounded_and_ignores_missing_or_invalid_runs():
     long_answer = "回答" * 5000
     valid = {"role": "assistant", "content": long_answer, "run": _run_dict()}
@@ -80,6 +111,16 @@ def test_previous_turn_context_is_bounded_and_ignores_missing_or_invalid_runs():
         {"role": "user", "content": "问题"},
         {"role": "assistant", "content": "答", "run": {"status": "unknown"}},
     ]) is None
+
+
+def test_context_budget_handles_oversized_prior_window_without_crashing():
+    run = _run_dict()
+    run['execution_plan']['market_window']['label'] = '很长' * 5000
+    context = build_previous_turn_context([
+        {'role': 'user', 'content': '走势'},
+        {'role': 'assistant', 'content': '回答', 'run': run},
+    ])
+    assert len(context.to_prompt_text()) <= 4000
 
 
 def test_previous_company_context_survives_its_own_scope_clarification_for_retry():

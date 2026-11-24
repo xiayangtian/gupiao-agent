@@ -74,6 +74,8 @@ class ChatIntentAnalysis:
     needs_clarification: bool
     clarification_question: str
     task_kinds: tuple[ChatTaskKind | AnalysisTaskKind, ...] = ()
+    context_relation: Literal["standalone", "follow_up"] = "standalone"
+    inherit_fields: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         # Keep existing direct single-task constructors compatible.
@@ -95,10 +97,20 @@ def parse_chat_intent_analysis(raw: Mapping[str, Any]) -> ChatIntentAnalysis:
     if not isinstance(raw, Mapping):
         raise ValueError("chat intent analysis must be an object")
     keys = frozenset(raw.keys())
+    context_keys = frozenset({"context_relation", "inherit_fields"})
+    if keys & context_keys and not context_keys <= keys:
+        raise ValueError("incomplete context contract")
+    base_keys = keys - context_keys
+    relation = raw.get("context_relation", "standalone")
+    inherited = raw.get("inherit_fields", [])
+    if (not isinstance(relation, str) or relation not in {"standalone", "follow_up"} or not isinstance(inherited, list)
+            or any(not isinstance(item, str) or item not in {"subject", "market_window", "financial_period"} for item in inherited)
+            or len(set(inherited)) != len(inherited) or (relation == "standalone" and inherited)):
+        raise ValueError("invalid context contract")
     extended = "version" in keys or "task_kinds" in keys
     if extended:
         expected = (_REQUIRED_KEYS - {"task_kind"}) | {"version", "task_kinds"}
-        if keys not in (expected, expected | {"task_kind"}):
+        if base_keys not in (expected, expected | {"task_kind"}):
             raise ValueError("invalid chat intent fields")
         if type(raw["version"]) is not int or raw["version"] != 1:
             raise ValueError("unsupported chat intent version")
@@ -116,7 +128,7 @@ def parse_chat_intent_analysis(raw: Mapping[str, Any]) -> ChatIntentAnalysis:
         if "task_kind" in raw and raw["task_kind"] != task_kind:
             raise ValueError("contradictory chat intent tasks")
     else:
-        if keys != _REQUIRED_KEYS:
+        if base_keys != _REQUIRED_KEYS:
             raise ValueError("invalid chat intent fields")
         task_kind = raw["task_kind"]
         if not isinstance(task_kind, str) or task_kind not in _TASK_KINDS:
@@ -159,4 +171,6 @@ def parse_chat_intent_analysis(raw: Mapping[str, Any]) -> ChatIntentAnalysis:
         time_expression=time_expression,
         needs_clarification=needs_clarification,
         clarification_question=clarification_question,
+        context_relation=relation,
+        inherit_fields=tuple(inherited),
     )

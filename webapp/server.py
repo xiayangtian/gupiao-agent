@@ -3738,10 +3738,21 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             chat_store.clear_pending(sid)
         return _chat_preflight_response(sid, original_question, "当前只回答金融相关问题。", started_at)
 
+    from .chat_context_inheritance import inherit_context
+    context_resolution = inherit_context(
+        original_question, intent_analysis, previous_context if not isinstance(pending, Mapping) else None,
+        request_now,
+    )
+    if ("subject" in context_resolution.inherited_fields and intent_analysis.subject_kind == "none"
+            and context_resolution.subject_kind in {"equity", "broad_market"}):
+        intent_analysis = replace(intent_analysis, subject_kind=context_resolution.subject_kind)
     resolved_request = resolve_chat_request(
-        original_question, scope_request, pending, request_now,
+        context_resolution.question, scope_request, pending, request_now,
         analysis=intent_analysis, previous_context=previous_context,
     )
+    if isinstance(resolved_request, ResolvedRequest) and context_resolution.market_window is not None:
+        resolved_request = replace(resolved_request, market_window=context_resolution.market_window,
+                                   window_origin="inherited")
     if isinstance(pending, Mapping):
         if isinstance(resolved_request, ResolvedRequest) and resolved_request.consumed_pending_version:
             consumed = chat_store.consume_pending(

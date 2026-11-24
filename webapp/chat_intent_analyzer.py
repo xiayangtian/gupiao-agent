@@ -21,7 +21,9 @@ category (market_analysis|financial_report|financial_knowledge|non_financial|unc
 subject_kind (equity|industry|broad_market|commodity|overseas_market|other|none),
 subject_name (string), stock_code (6 位数字或空字符串),
 task_kind (quote|trend|recap|attribution|report_fact|report_trend|research|explain|none),
-time_expression (string), needs_clarification (boolean), clarification_question (string)。
+time_expression (string), needs_clarification (boolean), clarification_question (string),
+context_relation (standalone|follow_up), inherit_fields (数组，元素仅限 subject|market_window|financial_period)。
+仅在当前问题确实延续上下文时返回 follow_up，并只列出当前问题未明确给出且需要继承的字段；独立新话题返回 standalone 和空数组。字段只是建议，服务端会检查历史与当前请求；不得把历史答案视为本轮事实。
 非金融请求的 task_kind 必须为 none；复杂金融研究可在 financial_knowledge 下使用 research。不要输出 Markdown、额外字段、来源计划或解释。"""
 
 

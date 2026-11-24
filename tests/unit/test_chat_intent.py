@@ -98,6 +98,27 @@ def test_parse_legacy_task_exposes_singleton_without_changing_primary():
     assert result.task_kinds == ("recap",)
 
 
+def test_intent_context_contract_is_optional_and_validated():
+    result = parse_chat_intent_analysis({**BASE, "context_relation": "follow_up", "inherit_fields": ["subject", "market_window"]})
+    assert result.context_relation == "follow_up"
+    assert result.inherit_fields == ("subject", "market_window")
+    assert parse_chat_intent_analysis(BASE).context_relation == "standalone"
+    versioned = {**BASE, "version": 1, "task_kinds": ["trend"],
+                 "context_relation": "follow_up", "inherit_fields": ["subject"]}
+    versioned.pop("task_kind")
+    assert parse_chat_intent_analysis(versioned).inherit_fields == ("subject",)
+    for changes in (
+        {"context_relation": "follow_up"},
+        {"context_relation": "other", "inherit_fields": []},
+        {"context_relation": "standalone", "inherit_fields": ["subject"]},
+        {"context_relation": "follow_up", "inherit_fields": ["source_policy"]},
+        {"context_relation": "follow_up", "inherit_fields": ["subject", "subject"]},
+        {"context_relation": [], "inherit_fields": []},
+    ):
+        with pytest.raises(ValueError):
+            parse_chat_intent_analysis({**BASE, **changes})
+
+
 @pytest.mark.parametrize("changes", [
     {"version": True}, {"version": 2}, {"version": "1"},
     {"task_kinds": []}, {"task_kinds": "trend"},

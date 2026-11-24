@@ -43,6 +43,7 @@ class PreviousTurnContext:
     facts: tuple[Mapping[str, Any], ...]
     tools: tuple[Mapping[str, str], ...]
     market_window: Mapping[str, Any] | None = None
+    financial_period: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -56,6 +57,7 @@ class PreviousTurnContext:
             "facts": [dict(fact) for fact in self.facts],
             "tools": [dict(tool) for tool in self.tools],
             "market_window": dict(self.market_window) if self.market_window else None,
+            "financial_period": self.financial_period,
         }
 
     def to_prompt_text(self) -> str:
@@ -67,7 +69,10 @@ class PreviousTurnContext:
             reduced = False
             for key in ("tools", "facts", "steps", "companies", "market_window"):
                 if data[key]:
-                    data[key].pop()
+                    if key == "market_window":
+                        data[key] = None
+                    else:
+                        data[key].pop()
                     reduced = True
                     break
             if reduced:
@@ -203,6 +208,37 @@ def build_previous_turn_context(messages: Sequence[Mapping[str, Any]]) -> Previo
         "as_of": _bounded_text(tool.as_of, 40),
         "query": _tool_query(tool.to_dict()),
     } for tool in run.tool_artifacts[:_MAX_TOOLS])
+    # Walk only contiguous, successful turns with the same verified company;
+    # stop at any scope switch or unstructured/failed answer.
+    from webapp.chat_time import resolve_financial_period
+    financial_period = None
+    if len(companies) == 1:
+        expected_code = companies[0]["code"]
+        for index in range(assistant_index, max(-1, assistant_index - 16), -2):
+            if index < 1:
+                break
+            earlier_assistant, earlier_user = messages[index], messages[index - 1]
+            if (not isinstance(earlier_assistant, Mapping) or earlier_assistant.get("role") != "assistant"
+                    or not isinstance(earlier_user, Mapping) or earlier_user.get("role") != "user"
+                    or not isinstance(earlier_assistant.get("run"), Mapping)):
+                break
+            try:
+                earlier_run = AnswerRun.from_dict(earlier_assistant["run"])
+            except (TypeError, ValueError):
+                break
+            if (earlier_run.status not in {"completed", "partial"} or not earlier_run.scope
+                    or len(earlier_run.scope.companies) != 1
+                    or earlier_run.scope.companies[0].code != expected_code):
+                break
+            prior_question = str(earlier_user.get("content") or "")
+            if not any(term in prior_question for term in (
+                "财报", "年报", "半年报", "季报", "报告期", "营收", "营业收入", "利润", "现金流", "资产负债",
+            )):
+                continue
+            candidate = resolve_financial_period(prior_question)
+            if candidate and re.fullmatch(r"\d{4}年(?:至\d{4}年)?", candidate):
+                financial_period = candidate
+                break
     return PreviousTurnContext(
         question=_bounded_text(user_message.get("content"), _MAX_QUESTION_CHARS),
         answer=_bounded_text(assistant.get("content") or run.content, _MAX_ANSWER_CHARS),
@@ -210,6 +246,7 @@ def build_previous_turn_context(messages: Sequence[Mapping[str, Any]]) -> Previo
         source_mode=_bounded_text(plan.get("source_mode"), 50),
         steps=steps, companies=companies, facts=facts, tools=tools,
         market_window=market_window,
+        financial_period=financial_period,
     )
 
 

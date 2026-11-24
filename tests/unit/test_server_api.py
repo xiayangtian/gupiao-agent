@@ -6166,6 +6166,63 @@ class TestResearchWorkspaceMemoryExportQualityApi:
         assert [item["session_id"] for item in matched.json()["items"]] == [sid]
 
 
+def test_structured_context_followup_reaches_scope_with_subject_and_period(client, env, monkeypatch, tmp_path):
+    from webapp.chat_models import AnswerRun, Scope
+    from webapp.chat_store import ChatStore
+
+    store = ChatStore(str(tmp_path / "followup-context.json"))
+    sid = store.create_session()["id"]
+    store.append_turn(sid, question="分析长江电力2025年财报", run=AnswerRun(
+        content="已分析财报", status="completed", scope=Scope.company_only("600900", "长江电力"),
+        id="previous-run",
+    ))
+    monkeypatch.setattr(server, "chat_store", store)
+    monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_args: ChatIntentAnalysis(
+        "financial_report", "equity", "", "", "report_fact", "", False, "",
+        context_relation="follow_up", inherit_fields=("subject", "financial_period"),
+    ))
+    captured = []
+
+    def capture(body, run_id="", *, requires_company=False, question=None):
+        captured.append((question, requires_company))
+        return server.ScopeResolution(None, "测试结束")
+
+    monkeypatch.setattr(server, "_resolve_scope", capture)
+    _read_sse(client.post("/api/chat/stream", json={"question": "它的营收呢", "session_id": sid}))
+    assert captured == [("长江电力 (600900) 它的营收呢 2025年", True)]
+    assert store.get_session(sid)["messages"][-2]["content"] == "它的营收呢"
+
+
+def test_structured_market_followup_preserves_previous_frozen_window(client, env, monkeypatch, tmp_path):
+    from webapp.chat_models import AnswerRun, Scope
+    from webapp.chat_store import ChatStore
+
+    store = ChatStore(str(tmp_path / "followup-market.json"))
+    sid = store.create_session()["id"]
+    store.append_turn(sid, question="长江电力今日走势", run=AnswerRun(
+        content="走势", status="completed", scope=Scope.company_only("600900", "长江电力"), id="old-run",
+        execution_plan={"source_mode": "external_market", "steps": [{"kind": "market_kline"}],
+                        "market_window": {"kind": "explicit", "label": "今日", "start_date": "2026-11-20",
+                                          "end_date": "2026-11-20", "trading_days": None,
+                                          "timezone": "Asia/Shanghai"}},
+    ))
+    monkeypatch.setattr(server, "chat_store", store)
+    monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_args: ChatIntentAnalysis(
+        "market_analysis", "none", "", "", "trend", "", False, "",
+        context_relation="follow_up", inherit_fields=("subject", "market_window"),
+    ))
+    captured = []
+
+    def capture(body, run_id="", *, requires_company=False, question=None):
+        captured.append((question, requires_company))
+        return server.ScopeResolution(None, "测试结束")
+
+    monkeypatch.setattr(server, "_resolve_scope", capture)
+    _read_sse(client.post("/api/chat/stream", json={"question": "成交量如何", "session_id": sid}))
+    assert captured and "长江电力" in captured[0][0] and captured[0][1] is True
+    assert store.get_session(sid)["pending_clarification"]["market_window"]["end_date"] == "2026-11-20"
+
+
 def test_contextual_chart_followup_uses_previous_run_without_planner_or_external_sources(client, env, monkeypatch, tmp_path):
     from webapp.chat_models import AnswerRun, Fact, Scope
     from webapp.chat_store import ChatStore
