@@ -4787,6 +4787,29 @@ def test_market_answer_delta_waits_until_evidence_verification(client, env, monk
     assert calls[0]["market_window"].start_date.isoformat() == market_date
 
 
+def test_compound_market_answer_persists_pending_task_and_matches_sse(client, env, monkeypatch):
+    market_date = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    _install_market_quote_draft(monkeypatch, market_date)
+    monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_args: ChatIntentAnalysis(
+        "market_analysis", "equity", "农业银行", "601398", "quote", market_date, False, "",
+        requested_tasks=("quote", "report_disclosure"),
+    ))
+    events = _read_sse(client.post("/api/chat/stream", json={
+        "question": f"农业银行{market_date}现价和财报披露时间？",
+        "focus_report": {"code": "601398", "name": "农业银行", "period": "2026-06-30"},
+        "use_mcp": False,
+    }))
+    done = _event(events, "done")
+    assert done["run"]["status"] == "partial"
+    assert done["answer"] == done["run"]["content"]
+    assert "财报披露日期" in done["answer"] and "待核" in done["answer"]
+    assert done["run"]["analysis_coverage"]["complete"] is False
+    assert done["run"]["analysis_coverage"]["items"][0]["status"] == "covered"
+    session = client.get(f"/api/chat/sessions/{done['session_id']}").json()
+    assert session["messages"][-1]["run"]["analysis_coverage"] == done["run"]["analysis_coverage"]
+    assert session["messages"][-1]["content"] == done["answer"]
+
+
 @pytest.mark.parametrize(("mutator", "draft_answer"), [
     (lambda claim: {**claim, "value": 99.99}, "农业银行股价为 99.99 元/股，外部参考。"),
     (lambda claim: {**claim, "company_code": "600519"}, "农业银行股价为 99.99 元/股，外部参考。"),

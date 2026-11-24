@@ -40,6 +40,7 @@ class MissingReason(str, Enum):
     BUDGET_EXHAUSTED = "budget_exhausted"
     SCOPE_UNRESOLVED = "scope_unresolved"
     CONFLICTING_EVIDENCE = "conflicting_evidence"
+    ANSWER_UNREVIEWED = "answer_unreviewed"
 
 
 # Opaque identifiers only: no URLs, local paths, whitespace or free text.

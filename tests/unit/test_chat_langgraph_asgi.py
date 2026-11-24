@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+import pytest
 
 from fastapi.testclient import TestClient
 from starlette.requests import Request
@@ -312,8 +313,10 @@ def test_asgi_context_only_followup_uses_bounded_prior_turn_history(tmp_path, mo
     assert server.agent_graph_checkpoint_store is None
 
 
-def test_asgi_rag_uses_scoped_retrieval_and_returns_normalized_evidence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("tasks", [(), ("financials", "risk")])
+def test_asgi_rag_uses_scoped_retrieval_and_returns_normalized_evidence(tmp_path, monkeypatch, tasks):
     report_id = "600519:2026-06-30:semi_annual"
+    monkeypatch.setattr(server, "_init_rag", lambda: None)
 
     class Store:
         def query(self, _question, *, top_k, where):
@@ -339,6 +342,7 @@ def test_asgi_rag_uses_scoped_retrieval_and_returns_normalized_evidence(tmp_path
     monkeypatch.setattr(server, "_prepare_chat_memory", lambda *_args: "")
     monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_args: ChatIntentAnalysis(
         "financial_report", "equity", "Synthetic Company", "600519", "report_fact", "", False, "",
+        requested_tasks=tasks,
     ))
     scope = Scope.company_only("600519", "Synthetic Company", (report_id,))
     monkeypatch.setattr(server, "_resolve_scope", lambda *_args, **_kwargs: server.ScopeResolution(scope, ""))
@@ -367,7 +371,11 @@ def test_asgi_rag_uses_scoped_retrieval_and_returns_normalized_evidence(tmp_path
     done = next(data for name, data in events if name == "done")
     run = done["run"]
     assert response.status_code == 200
-    assert run["status"] == "completed"
+    assert run["status"] == ("partial" if tasks else "completed")
+    if tasks:
+        assert done["answer"] == run["content"]
+        assert run["analysis_coverage"]["complete"] is False
+        assert "财务状况" in done["answer"] and "风险" in done["answer"]
     assert run["retrieval_report_ids"] == [report_id]
     assert run["artifacts"][0]["report_id"] == report_id
     assert run["facts"] and run["facts"][0]["value"] == 100

@@ -84,6 +84,7 @@ from .autocomplete import StockIndex
 from .chat_evidence import EvidenceNormalizer
 from .chat_answer_depth import external_sources_are_explicitly_disabled, is_brief_answer_requested, resolve_answer_depth, search_is_explicitly_disabled, should_proactively_search
 from .chat_followups import build_previous_turn_context, fallback_search_query
+from .chat_coverage_runtime import finalize_multi_task_coverage
 from .chat_execution import (
     build_source_runtime, execute_source, market_overview_window_compatible,
     market_task_status, project_sources, resolve_answer_status,
@@ -4291,6 +4292,9 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         content="", status="failed", scope=scope,
                         intent_decision=decision, tool_policy=graph_policy, id=run_id,
                     )
+                run = finalize_multi_task_coverage(
+                    run, intent_analysis.requested_tasks, category=intent_analysis.category,
+                )
                 persisted = True
                 try:
                     save_run(run)
@@ -4417,13 +4421,16 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 status=status, content=content, supplement=supplement,
                 research_run_id=research_run_id, research_summary=research_summary,
             )
+            run = finalize_multi_task_coverage(
+                run, intent_analysis.requested_tasks, category=intent_analysis.category,
+            )
             chat_store.append_turn(sid, question=original_question, run=run)
             saved = True
             verification = run.verification_report
             issue_codes = sorted({issue.code for issue in verification.issues}) if verification else []
             logger.info(
                 "chat_run_finished run_id=%s status=%s verification=%s issue_codes=%s",
-                run_id, status, verification.status if verification else "not_run",
+                run_id, run.status, verification.status if verification else "not_run",
                 ",".join(issue_codes[:8]) or "none",
             )
             return run
@@ -5155,7 +5162,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         unavailable = "财报数据源暂时不可用，无法确认是否有可补充的报告，请稍后重试。"
                         run = _persist("partial", unavailable)
                         yield _sse("done", {
-                            "answer": unavailable,
+                            "answer": run.content,
                             "citations": [],
                             "session_id": sid,
                             "run": run.to_dict(),
@@ -5178,7 +5185,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     unavailable = _supplement_unavailable_text(scope)
                     run = _persist("partial", unavailable)
                     yield _sse("done", {
-                        "answer": unavailable,
+                        "answer": run.content,
                         "citations": [],
                         "session_id": sid,
                         "run": run.to_dict(),
@@ -5190,7 +5197,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     default = "本地财报库中没有找到相关内容。请补充报告或换个问法。"
                     run = _persist("completed", default)
                     yield _sse("done", {
-                        "answer": default,
+                        "answer": run.content,
                         "citations": [],
                         "session_id": sid,
                         "run": run.to_dict(),
@@ -5222,7 +5229,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     if run.verification_report is not None:
                         yield _sse("verification", {"verification": run.verification_report.to_dict()})
                     yield _sse("done", {
-                        "answer": answer, "citations": [], "session_id": sid,
+                        "answer": run.content, "citations": [], "session_id": sid,
                         "run": run.to_dict(),
                         "elapsed_seconds": round(time.perf_counter() - started_at, 3),
                     })
@@ -5389,6 +5396,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                                 if coverage_note not in answer:
                                     answer = answer.rstrip() + "\n\n" + coverage_note
                     run = _persist(status, answer)
+                    answer = run.content
                     if state.market_answer_mode and answer:
                         yield _sse("delta", {"text": answer})
                     yield _sse("done", {
