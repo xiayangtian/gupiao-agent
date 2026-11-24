@@ -178,6 +178,7 @@ def _market_source_ids(fact: Fact) -> set[str]:
 def _compatible_inputs(current: Fact, baseline: Fact) -> bool:
     current_sources = _market_source_ids(current)
     baseline_sources = _market_source_ids(baseline)
+    unknown = {"", "unknown", "none", "n/a", "null", "未知", "未披露", "-", "--"}
     return (
         current.metric == baseline.metric
         and current.company_code == baseline.company_code
@@ -185,6 +186,9 @@ def _compatible_inputs(current: Fact, baseline: Fact) -> bool:
         and current.unit == baseline.unit
         and current.source_category == baseline.source_category
         and current.source_category != "unknown"
+        and all(value.strip().casefold() not in unknown for value in (
+            current.entity_scope, current.period_kind, current.unit, current.company_code,
+        ))
         and isinstance(current.id, str) and current.id.startswith("fact_")
         and isinstance(baseline.id, str) and baseline.id.startswith("fact_")
         and current.verification in {"verified", "reference"}

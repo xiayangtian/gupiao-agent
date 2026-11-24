@@ -296,6 +296,17 @@ def test_derivations_reject_zero_base_incompatible_sources_units_entities_and_pe
     assert derive_index_delta(current, incompatible) is None
 
 
+def test_financial_growth_rejects_unknown_entity_and_period_basis():
+    from dataclasses import replace
+    from webapp.chat_facts import derive_growth
+
+    previous = _fact("revenue", 100, "2024-12-31")
+    current = _fact("revenue", 125, "2025-12-31")
+    for field in ("entity_scope", "period_kind", "unit"):
+        assert derive_growth(replace(current, **{field: "unknown"}),
+                             replace(previous, **{field: "unknown"}), relation="yoy") is None
+
+
 def test_derive_available_facts_only_emits_requested_financial_or_index_comparisons():
     from webapp.chat_facts import derive_available_facts
 
