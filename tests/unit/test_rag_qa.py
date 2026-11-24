@@ -138,6 +138,39 @@ def test_index_fallback_does_not_compare_different_windows():
     assert "相对最弱" not in answer and "分化" not in answer
 
 
+def test_index_fallback_does_not_mix_two_source_snapshots_into_a_comparison():
+    from financial_report_fetcher.rag.qa import market_evidence_fallback
+    from webapp.chat_models import Fact
+    from webapp.source_runtime import AnswerContext, SourceResult
+
+    def source(source_id, code, rows):
+        facts = tuple(Fact('index_close', value, '点', day, 'daily', 'index', code,
+                           'tool', (f'{source_id}:{code}:{day}',), 'reference', day,
+                           source_category='market') for day, value in rows)
+        return SourceResult(source_id, 'tencent', 'kline', 'market', 'success', facts=facts)
+
+    sources = (
+        source('first', 'sh000001', [('2026-11-11', 100)]),
+        source('second', 'sh000001', [('2026-11-12', 120)]),
+        source('third', 'sz399006', [('2026-11-11', 100), ('2026-11-12', 90)]),
+    )
+    answer = market_evidence_fallback(AnswerContext(sources=sources), Scope.whole_corpus())
+    assert answer is not None
+    assert '相对最弱' not in answer and '分化' not in answer
+
+
+def test_index_fallback_rejects_invalid_dates_or_nonpositive_index_values():
+    from financial_report_fetcher.rag.qa import market_evidence_fallback
+    from webapp.chat_models import Fact
+    from webapp.source_runtime import AnswerContext, SourceResult
+
+    for day, value in [('not-a-date', 100), ('2026-11-12', 0), ('2026-11-12', -1), ('2026-11-13', 100)]:
+        fact = Fact('index_close', value, '点', day, 'daily', 'index', 'sh000001',
+                    'tool', ('source-1:row',), 'reference', '2026-11-12', source_category='market')
+        source = SourceResult('source-1', 'tencent', 'kline', 'market', 'success', facts=(fact,))
+        assert market_evidence_fallback(AnswerContext(sources=(source,)), Scope.whole_corpus()) is None
+
+
 def test_index_fallback_ignores_failed_source_facts():
     from financial_report_fetcher.rag.qa import market_evidence_fallback
     from webapp.chat_models import Fact
@@ -321,7 +354,7 @@ def test_market_recap_fallback_uses_only_index_facts_and_passes_horizon_verifica
     from webapp.source_runtime import AnswerContext, SourceResult
 
     facts = tuple(Fact("index_close", value, "点", period, "weekly", "index", "sh000001",
-                       "tool", (f"index:{period}",), "reference", period, source_category="market")
+                       "tool", (f"indices:{period}",), "reference", period, source_category="market")
                   for period, value in (("2021-10-01", 3500.0), ("2026-10-02", 3900.0)))
     source = SourceResult("indices", "tencent", "kline", "market", "success", as_of="2026-10-02",
                           facts=facts)
@@ -347,7 +380,7 @@ def test_market_recap_fallback_preserves_fractional_index_values_for_verificatio
     from webapp.source_runtime import AnswerContext, SourceResult
 
     facts = tuple(Fact("index_close", value, "点", period, "daily", "index", "sz399001",
-                       "tool", (f"index:{period}",), "reference", period, source_category="market")
+                       "tool", (f"indices:{period}",), "reference", period, source_category="market")
                   for period, value in (("2026-04-13", 14407.86), ("2026-10-12", 12522.32)))
     source = SourceResult("indices", "tencent", "kline", "market", "success", as_of="2026-10-12",
                           facts=facts)

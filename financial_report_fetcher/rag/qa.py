@@ -90,20 +90,33 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
         "sz399006": "创业板指", "sh000688": "科创50指数",
     }
     grouped: dict[str, dict[str, list[Any]]] = {}
+    snapshots: dict[str, dict[str, dict[str, list[Any]]]] = {}
+    source_counts: dict[str, int] = {}
     for source in context.sources:
-        if source.category != "market" or source.status not in {"success", "partial"}:
+        if source.call_id:
+            source_counts[source.call_id] = source_counts.get(source.call_id, 0) + 1
+    for source in context.sources:
+        if (source.category != "market" or source.status not in {"success", "partial"}
+                or not source.call_id or source_counts.get(source.call_id) != 1):
             continue
         for fact in source.facts:
             if (fact.metric == "index_close" and fact.period_kind in {"daily", "weekly", "monthly"}
-                    and fact.unit == "点" and fact.company_code in index_names and fact.period):
+                    and fact.unit == "点" and fact.company_code in index_names
+                    and _is_iso_market_day(fact.period) and fact.value > 0
+                    and _is_iso_market_day(fact.as_of[:10]) and fact.period <= fact.as_of[:10]
+                    and all(eid.startswith(source.call_id + ":") or eid.startswith(source.call_id + "#")
+                            for eid in fact.evidence_ids)):
                 grouped.setdefault(fact.company_code, {}).setdefault(fact.period, []).append(fact)
+                snapshots.setdefault(fact.company_code, {}).setdefault(source.call_id, {}).setdefault(fact.period, []).append(fact)
     statements = []
     cadences = set()
     comparisons: list[tuple[str, str, str, str, float]] = []
     for code, periods in grouped.items():
         if any(len({fact.value for fact in rows}) > 1 for rows in periods.values()):
             continue
-        rows = [periods[period][0] for period in sorted(periods)]
+        choices = [by_period for by_period in snapshots[code].values() if by_period]
+        selected = max(choices, key=lambda item: (max(item), len(item)))
+        rows = [selected[period][0] for period in sorted(selected)]
         if not rows:
             continue
         cadence = {"daily": "日", "weekly": "周", "monthly": "月"}.get(rows[-1].period_kind, "行情")
