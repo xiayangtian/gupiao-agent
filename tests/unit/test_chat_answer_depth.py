@@ -102,3 +102,14 @@ def test_requested_tasks_are_advisory_and_do_not_require_unavailable_evidence():
     assert "来源不足" in instruction and "不得编造" in instruction
     assert analysis_task_instruction(()) == ""
     assert "不可信" not in analysis_task_instruction(("不可信",))
+
+
+def test_explicit_disclosure_date_subtask_can_trigger_authorized_search():
+    from webapp.chat_answer_depth import should_proactively_search
+
+    kwargs = dict(depth="direct", category="market_analysis", available=True,
+                  requested_tasks=("quote", "report_disclosure"))
+    assert should_proactively_search("股价多少，财报什么时候披露？", **kwargs)
+    assert not should_proactively_search("股价多少？", **kwargs)
+    assert not should_proactively_search("不要联网，财报什么时候披露？", **kwargs)
+    assert not should_proactively_search("财报什么时候披露？", **{**kwargs, "available": False})

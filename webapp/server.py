@@ -82,7 +82,7 @@ from financial_report_fetcher.rag.web_search import TavilyWebSearch, normalize_s
 
 from .autocomplete import StockIndex
 from .chat_evidence import EvidenceNormalizer
-from .chat_answer_depth import external_sources_are_explicitly_disabled, is_brief_answer_requested, resolve_answer_depth, search_is_explicitly_disabled
+from .chat_answer_depth import external_sources_are_explicitly_disabled, is_brief_answer_requested, resolve_answer_depth, search_is_explicitly_disabled, should_proactively_search
 from .chat_followups import build_previous_turn_context, fallback_search_query
 from .chat_execution import (
     build_source_runtime, execute_source, market_overview_window_compatible,
@@ -4054,11 +4054,9 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             "acceptance": ["明确说明未使用外部来源，不编造未核实的市场或公司事实"],
         })
 
-    proactive_web_search = (
-        answer_depth in {"analytical", "research"}
-        and intent_analysis.category in {"market_analysis", "financial_report", "financial_knowledge"}
-        and "web_search" in available_kinds
-        and not search_is_explicitly_disabled(body.question)
+    proactive_web_search = should_proactively_search(
+        body.question, depth=answer_depth, category=intent_analysis.category,
+        available="web_search" in available_kinds, requested_tasks=intent_analysis.requested_tasks,
     )
     market_graph_route = (
         LANGGRAPH_MARKET_CHAT_ENABLED and not knowledge_mode
@@ -4123,13 +4121,13 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     if route.intent in {"report_fact", "financial_trend"}:
         if intent_analysis.subject_kind == "industry":
             decision = IntentDecision("industry_benchmark", "high", True, False,
-                                       answer_depth in {"analytical", "research"} and "web_search" in kinds)
+                                       proactive_web_search and "web_search" in kinds)
         else:
             decision = IntentDecision(
                 "company_trend" if route.intent == "financial_trend" or answer_depth in {"analytical", "research"}
                 else "report_fact",
                 "high", True, False,
-                answer_depth in {"analytical", "research"} and "web_search" in kinds,
+                proactive_web_search and "web_search" in kinds,
             )
     elif route.intent in {"market_quote", "market_trend", "market_recap"}:
         decision = IntentDecision("realtime_market", "high", False, True, "web_search" in kinds)

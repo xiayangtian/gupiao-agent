@@ -30,6 +30,22 @@ def test_safe_market_fallback_keeps_web_enrichment_when_the_model_plan_is_unavai
     assert plan.steps[-1].depends_on == ("market_kline", "web_enrichment")
 
 
+def test_compound_disclosure_search_obeys_existing_capability_and_budget():
+    from webapp.chat_answer_depth import should_proactively_search
+    from webapp.execution_planner import safe_market_plan
+
+    question = "股价多少，财报什么时候披露？"
+    requested = ("quote", "report_disclosure")
+    enabled = should_proactively_search(question, depth="direct", category="market_analysis",
+                                        available=True, requested_tasks=requested)
+    complete_budget = safe_market_plan("market_quote", {"market_quote", "web_search"}, 2,
+                                       proactive_web_search=enabled)
+    limited_budget = safe_market_plan("market_quote", {"market_quote", "web_search"}, 1,
+                                      proactive_web_search=enabled)
+    assert [step.kind for step in complete_budget.steps] == ["market_quote", "web_search", "answer"]
+    assert [step.kind for step in limited_budget.steps] == ["market_quote", "answer"]
+
+
 def test_safe_market_fallback_builds_only_budgeted_authoritative_steps():
     from webapp.execution_planner import safe_market_plan
 

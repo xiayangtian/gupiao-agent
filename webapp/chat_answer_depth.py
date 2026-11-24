@@ -84,6 +84,19 @@ def analysis_task_instruction(tasks: tuple[str, ...]) -> str:
             "也不要因某一目标缺失而丢弃其他已有依据的结论。不得因此增加未经授权的来源。")
 
 
+def should_proactively_search(question: str, *, depth: str, category: str, available: bool,
+                              requested_tasks: tuple[str, ...] = ()) -> bool:
+    """只有已有搜索能力且用户未禁用时，才为分析或明确的披露日期补充搜索。"""
+    if (not available or category not in {"market_analysis", "financial_report", "financial_knowledge"}
+            or search_is_explicitly_disabled(question)):
+        return False
+    if depth in {"analytical", "research"}:
+        return True
+    return ("report_disclosure" in requested_tasks
+            and bool(re.search(r"披露|发布|公告", question))
+            and bool(re.search(r"时间|日期|何时|何日|哪天|什么时候", question)))
+
+
 def answer_depth_instruction(
     depth: str, *, brief_requested: bool = False, web_search_available: bool = False,
 ) -> str:
