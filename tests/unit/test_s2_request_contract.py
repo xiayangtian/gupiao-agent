@@ -36,6 +36,26 @@ def test_company_web_remains_blocked_and_identity_is_unchanged():
     assert 'web_search' not in policy.allowed_tools
 
 
+def test_company_disclosure_search_is_not_planned_when_source_contract_forbids_web():
+    from webapp.chat_answer_depth import should_proactively_search
+    from webapp.agent_graph.market_plan import build_market_plan
+
+    original = Scope.company_only('600519', 'Synthetic')
+    enabled = should_proactively_search('股价多少，财报什么时候披露？', depth='direct',
+                                        category='market_analysis', available=True,
+                                        requested_tasks=('quote', 'report_disclosure'), scope_mode=original.mode)
+    plan = build_market_plan('market_quote', original, {'market_quote', 'web_search'}, 2,
+                             proactive_web_search=enabled)
+    assert plan is not None
+    assert [step.kind for step in plan.steps] == ['market_quote', 'answer']
+    scope, policy = request_contract.build_source_contract(
+        original, IntentDecision('realtime_market', 'high', False, True, False),
+        ToolAvailability.available('web_search', 'tencent_market'),
+        web_enabled=True, mcp_enabled=False, market_enabled=True,
+    )
+    assert not scope.source_policy.web and not policy.source_policy.web
+
+
 def test_no_pdf_does_not_gain_pdf_authority():
     intent = IntentDecision('company_trend', 'high', True)
     scope, policy = request_contract.build_source_contract(

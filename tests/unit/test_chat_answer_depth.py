@@ -113,3 +113,4 @@ def test_explicit_disclosure_date_subtask_can_trigger_authorized_search():
     assert not should_proactively_search("股价多少？", **kwargs)
     assert not should_proactively_search("不要联网，财报什么时候披露？", **kwargs)
     assert not should_proactively_search("财报什么时候披露？", **{**kwargs, "available": False})
+    assert not should_proactively_search("财报什么时候披露？", **kwargs, scope_mode="company_only")

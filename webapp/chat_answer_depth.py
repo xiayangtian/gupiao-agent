@@ -79,15 +79,17 @@ def analysis_task_instruction(tasks: tuple[str, ...]) -> str:
     labels = list(dict.fromkeys(_TASK_LABELS[item] for item in tasks if isinstance(item, str) and item in _TASK_LABELS))
     if not labels:
         return ""
-    return ("本轮待回应的分析目标：" + "、".join(labels) + "。"
+    disclosure = ("财报披露日期应区分预计和实际，不能将财报报告期当作披露日期。"
+                  if "report_disclosure" in tasks else "")
+    return ("本轮待回应的分析目标：" + "、".join(labels) + "。" + disclosure +
             "分别判断实际证据能否支持回答；来源不足时明确该目标未知，不得编造，"
             "也不要因某一目标缺失而丢弃其他已有依据的结论。不得因此增加未经授权的来源。")
 
 
 def should_proactively_search(question: str, *, depth: str, category: str, available: bool,
-                              requested_tasks: tuple[str, ...] = ()) -> bool:
+                              requested_tasks: tuple[str, ...] = (), scope_mode: str = "whole_corpus") -> bool:
     """只有已有搜索能力且用户未禁用时，才为分析或明确的披露日期补充搜索。"""
-    if (not available or category not in {"market_analysis", "financial_report", "financial_knowledge"}
+    if (not available or scope_mode != "whole_corpus" or category not in {"market_analysis", "financial_report", "financial_knowledge"}
             or search_is_explicitly_disabled(question)):
         return False
     if depth in {"analytical", "research"}:

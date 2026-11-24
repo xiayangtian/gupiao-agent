@@ -4057,6 +4057,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     proactive_web_search = should_proactively_search(
         body.question, depth=answer_depth, category=intent_analysis.category,
         available="web_search" in available_kinds, requested_tasks=intent_analysis.requested_tasks,
+        scope_mode=scope.mode,
     )
     market_graph_route = (
         LANGGRAPH_MARKET_CHAT_ENABLED and not knowledge_mode
