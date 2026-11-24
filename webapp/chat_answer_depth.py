@@ -12,6 +12,12 @@ _NO_WEB_SEARCH_PHRASES = (
     "仅使用本地材料", "仅使用当前材料", "不使用外部资料",
 )
 _RESEARCH_TASKS = frozenset({"research", "research_task"})
+_TASK_LABELS = {
+    "quote": "行情报价", "trend": "走势", "report_disclosure": "财报披露日期",
+    "business": "公司业务", "financials": "财务状况", "valuation": "估值",
+    "industry": "行业与同业", "event": "事件及其影响", "risk": "风险",
+    "breadth": "市场广度", "fund_flow": "资金流向",
+}
 _ANALYTICAL_TASKS = frozenset({
     "trend", "report_trend", "financial_trend", "comparison", "compare",
     "industry_benchmark", "analysis", "attribution", "event_attribution", "scenario", "recap",
@@ -66,6 +72,16 @@ def resolve_answer_depth(question: str, *, task_kind: str = "", category: str = 
     if normalized_task in _ANALYTICAL_TASKS or any(pattern.search(text) for pattern in _ANALYTICAL_RES):
         return "analytical"
     return "direct"
+
+
+def analysis_task_instruction(tasks: tuple[str, ...]) -> str:
+    """提示逐项回答模型识别的目标；它不是来源授权或完成度证明。"""
+    labels = list(dict.fromkeys(_TASK_LABELS[item] for item in tasks if isinstance(item, str) and item in _TASK_LABELS))
+    if not labels:
+        return ""
+    return ("本轮待回应的分析目标：" + "、".join(labels) + "。"
+            "分别判断实际证据能否支持回答；来源不足时明确该目标未知，不得编造，"
+            "也不要因某一目标缺失而丢弃其他已有依据的结论。不得因此增加未经授权的来源。")
 
 
 def answer_depth_instruction(

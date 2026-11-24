@@ -119,6 +119,21 @@ def test_intent_context_contract_is_optional_and_validated():
             parse_chat_intent_analysis({**BASE, **changes})
 
 
+def test_optional_multi_task_suggestions_keep_primary_route_and_validate_categories():
+    raw = {**BASE, "requested_tasks": ["trend", "report_disclosure"]}
+    result = parse_chat_intent_analysis(raw)
+    assert result.task_kind == "recap"
+    assert result.requested_tasks == ("trend", "report_disclosure")
+    assert parse_chat_intent_analysis(BASE).requested_tasks == ()
+    assert parse_chat_intent_analysis({**BASE, "requested_tasks": []}).requested_tasks == ()
+    for tasks in ("trend", ["trend", "trend"], ["source_policy"], [None]):
+        with pytest.raises(ValueError):
+            parse_chat_intent_analysis({**BASE, "requested_tasks": tasks})
+    with pytest.raises(ValueError):
+        parse_chat_intent_analysis({**BASE, "category": "non_financial", "subject_kind": "none",
+                                    "subject_name": "", "task_kind": "none", "requested_tasks": ["trend"]})
+
+
 @pytest.mark.parametrize("changes", [
     {"version": True}, {"version": 2}, {"version": "1"},
     {"task_kinds": []}, {"task_kinds": "trend"},

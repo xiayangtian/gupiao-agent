@@ -92,3 +92,13 @@ def test_analysis_depth_requests_optional_web_search_only_when_authorized():
 def test_unsupported_depth_is_rejected():
     with pytest.raises(ValueError):
         answer_depth_instruction("verbose")
+
+
+def test_requested_tasks_are_advisory_and_do_not_require_unavailable_evidence():
+    from webapp.chat_answer_depth import analysis_task_instruction
+
+    instruction = analysis_task_instruction(("trend", "report_disclosure"))
+    assert "走势" in instruction and "披露日期" in instruction
+    assert "来源不足" in instruction and "不得编造" in instruction
+    assert analysis_task_instruction(()) == ""
+    assert "不可信" not in analysis_task_instruction(("不可信",))

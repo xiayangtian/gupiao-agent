@@ -218,3 +218,13 @@ def test_state_rejects_unsafe_tool_calls(call, match):
 
     with pytest.raises(ValueError, match=match):
         validate_graph_input(raw)
+
+
+def test_requested_analysis_tasks_are_bounded_and_checkpointed():
+    raw = _valid_state()
+    raw["requested_tasks"] = ["trend", "report_disclosure"]
+    assert checkpoint_projection(raw)["requested_tasks"] == ["trend", "report_disclosure"]
+    for bad in (["trend", "trend"], ["tool_policy"], "trend", ["trend", None]):
+        raw["requested_tasks"] = bad
+        with pytest.raises(ValueError):
+            validate_graph_input(raw)

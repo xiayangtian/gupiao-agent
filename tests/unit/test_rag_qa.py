@@ -474,6 +474,18 @@ class FakeAIStream:
                "model": "test-model", "usage": {"total_tokens": 10}}
 
 
+def test_context_answer_includes_requested_tasks_without_creating_sources():
+    from webapp.source_runtime import AnswerContext
+
+    ai = FakeAIStream(answer="依据不足。")
+    qa = RagQA(object(), ai)
+    list(qa.answer_from_context("分析走势和披露日期", context=AnswerContext((), ()),
+                                scope=Scope.whole_corpus(), answer_depth="analytical",
+                                requested_tasks=("trend", "report_disclosure")))
+    assert "走势" in ai.last_system and "披露日期" in ai.last_system
+    assert "来源不足" in ai.last_system and "不得因此增加未经授权的来源" in ai.last_system
+
+
 def test_answer_depth_contract_is_shared_by_context_and_rag_generation_paths():
     from webapp.source_runtime import AnswerContext
 

@@ -126,6 +126,42 @@ def test_asgi_general_knowledge_uses_graph_and_persists_one_compatible_run(tmp_p
     assert server.agent_graph_checkpoint_store is None
 
 
+def test_asgi_task_suggestions_reach_generation_without_authorizing_sources(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHAT_AGENT_CHECKPOINT_DB_PATH", str(tmp_path / "task-graph.sqlite3"))
+    monkeypatch.setattr(server, "LANGGRAPH_GENERAL_CHAT_ENABLED", True)
+    monkeypatch.setattr(server, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(server, "chat_store", ChatStore(str(tmp_path / "task-sessions.json")))
+    monkeypatch.setattr(server, "task_manager", type("NoopTasks", (), {"shutdown": lambda self: None})())
+    monkeypatch.setattr(server, "rag_qa", None)
+    fake_ai = MagicMock()
+    fake_ai.api_key = "synthetic-test-key"
+    monkeypatch.setattr(server, "ai_client", fake_ai)
+    monkeypatch.setattr(server, "_prepare_chat_memory", lambda *_args: "")
+    monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_args: ChatIntentAnalysis(
+        "financial_knowledge", "none", "", "", "explain", "", False, "",
+        requested_tasks=("risk", "valuation"),
+    ))
+    scope = Scope.whole_corpus(source_policy=SourcePolicy(local_pdf=False))
+    monkeypatch.setattr(server, "_resolve_scope", lambda *_args, **_kwargs: server.ScopeResolution(scope, ""))
+    captured = []
+
+    class CaptureModel:
+        def stream(self, messages):
+            captured.extend(messages)
+            yield AIMessageChunk(content="仅说明分析方法，未核验具体数据。")
+
+    monkeypatch.setattr(server, "create_chat_model", lambda **_kwargs: CaptureModel())
+    session = server.chat_store.create_session()
+    with TestClient(server.app) as client:
+        response = client.post("/api/chat/stream", json={
+            "question": "解释风险和估值", "session_id": session["id"], "use_mcp": False,
+        })
+    assert any("风险" in message.content and "估值" in message.content and "不得因此增加未经授权的来源" in message.content
+               for message in captured)
+    done = next(data for name, data in _events(response) if name == "done")
+    assert not done["run"]["facts"] and not done["run"]["tool_artifacts"]
+
+
 def test_asgi_market_graph_failure_does_not_fall_back_to_legacy_answer(tmp_path, monkeypatch):
     monkeypatch.setenv("CHAT_AGENT_CHECKPOINT_DB_PATH", str(tmp_path / "market-fail-closed.sqlite3"))
     monkeypatch.setattr(server, "LANGGRAPH_MARKET_CHAT_ENABLED", True)

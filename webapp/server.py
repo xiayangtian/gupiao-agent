@@ -752,6 +752,7 @@ def _build_langgraph_request(
     decision: IntentDecision, policy: ToolPolicy, source_mode: str,
     priority_report_id: str | None, history: Sequence[Mapping[str, Any]],
     control: ChatRunControl | None,
+    requested_tasks: tuple[str, ...] = (),
 ) -> tuple[AgentGraphRuntime, Dict[str, Any], ToolPolicy, str] | None:
     """Build a request-scoped graph only for complete, non-market/non-research routes."""
     store = agent_graph_checkpoint_store
@@ -803,6 +804,7 @@ def _build_langgraph_request(
             "max_source_calls": max(0, graph_policy.max_calls),
         },
         history=history,
+        requested_tasks=requested_tasks,
     )
     return runtime, state, graph_policy, route
 
@@ -811,6 +813,7 @@ def _market_graph_callbacks(
     *, chat_qa: Any, scope: Scope, question: str, market_intent: str,
     market_window: MarketWindow, history: Sequence[Mapping[str, Any]],
     personal_background: str, answer_depth: str, brief_requested: bool,
+    requested_tasks: tuple[str, ...] = (),
 ) -> tuple[Callable[[Mapping[str, Any]], Mapping[str, Any]], Callable[[Mapping[str, Any]], Mapping[str, Any]]]:
     """Build synthesis/verification services over graph-checkpointed source results."""
     def sources_from_state(state: Mapping[str, Any]) -> list[SourceResult]:
@@ -903,6 +906,7 @@ def _market_graph_callbacks(
             "market_analysis": True, "market_intent": market_intent,
             "market_window": market_window, "answer_depth": answer_depth,
             "brief_requested": brief_requested,
+            "requested_tasks": requested_tasks,
         }
         try:
             parameters = inspect.signature(answerer).parameters
@@ -980,6 +984,7 @@ def _run_market_plan_graph(
     answer_depth: str, brief_requested: bool,
     on_step: Callable[[str, ExecutionStepResult], None] | None = None,
     control: ChatRunControl | None = None,
+    requested_tasks: tuple[str, ...] = (),
 ) -> tuple[ExecutionResult, dict[str, Any] | None]:
     """Execute a validated market plan one source step per durable graph node."""
     store = agent_graph_checkpoint_store
@@ -996,6 +1001,7 @@ def _run_market_plan_graph(
         session_id=session_id, run_id=run_id, question=question, scope=graph_scope,
         intent_decision=decision, tool_policy=graph_policy, source_mode=source_mode,
         history=history,
+        requested_tasks=requested_tasks,
         budget={
             "model_calls": 0, "source_calls": usage.get("total", 0),
             "max_model_calls": 1, "max_source_calls": source_limit,
@@ -1068,6 +1074,7 @@ def _run_market_plan_graph(
         chat_qa=chat_qa, scope=scope, question=question, market_intent=market_intent,
         market_window=market_window, history=history, personal_background=personal_background,
         answer_depth=answer_depth, brief_requested=brief_requested,
+        requested_tasks=requested_tasks,
     )
     graph = build_market_graph(
         checkpointer=store.checkpointer,
@@ -4198,6 +4205,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         session_id=sid, run_id=run_id, question=body.question, scope=scope,
                         decision=decision, policy=policy, source_mode=graph_source_mode,
                         priority_report_id=priority_report_id, history=graph_history, control=graph_control,
+                        requested_tasks=intent_analysis.requested_tasks,
                     )
                 except Exception as exc:
                     logger.warning("chat_graph_route_unavailable run_id=%s error_type=%s", run_id, type(exc).__name__)
@@ -4452,13 +4460,17 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             def _answer_without_sources() -> Any:
                 answer_from_context = getattr(chat_qa, "answer_from_context", None)
                 if callable(answer_from_context):
-                    yield from _with_chat_background(answer_from_context, personal_background)(
-                        body.question, context=AnswerContext(), history=history,
-                        scope=scope, run_id=run_id, knowledge_mode=True,
-                        knowledge_notice=knowledge_notice,
-                        market_analysis=intent_analysis.category == "market_analysis",
-                        answer_depth=answer_depth, brief_requested=brief_requested,
-                    )
+                    context_kwargs = dict(context=AnswerContext(), history=history, scope=scope, run_id=run_id,
+                                          knowledge_mode=True, knowledge_notice=knowledge_notice,
+                                          market_analysis=intent_analysis.category == "market_analysis",
+                                          answer_depth=answer_depth, brief_requested=brief_requested)
+                    try:
+                        parameters = inspect.signature(answer_from_context).parameters.values()
+                        if any(p.name == "requested_tasks" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):
+                            context_kwargs["requested_tasks"] = intent_analysis.requested_tasks
+                    except (TypeError, ValueError):
+                        pass
+                    yield from _with_chat_background(answer_from_context, personal_background)(body.question, **context_kwargs)
                 else:
                     # Compatibility for lightweight answerer implementations; production RagQA
                     # always uses answer_from_context to keep this path evidence-free.
@@ -4803,6 +4815,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                             plan_budget=recap_budget,
                             chat_qa=chat_qa, history=history, personal_background=personal_background,
                             answer_depth=answer_depth, brief_requested=brief_requested,
+                            requested_tasks=intent_analysis.requested_tasks,
                             on_step=report_execution_step, control=run_control,
                         )
                     except Exception as exc:
@@ -4951,6 +4964,8 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         answer_kwargs["answer_depth"] = answer_depth
                     if accepts_answer_kwargs or "brief_requested" in answer_parameters:
                         answer_kwargs["brief_requested"] = brief_requested
+                    if accepts_answer_kwargs or "requested_tasks" in answer_parameters:
+                        answer_kwargs["requested_tasks"] = intent_analysis.requested_tasks
                     if is_market_request and (accepts_answer_kwargs or "market_intent" in answer_parameters):
                         answer_kwargs["market_intent"] = route.intent
                     if is_market_request and (accepts_answer_kwargs or "market_window" in answer_parameters):
@@ -4973,6 +4988,8 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     kwargs["tool_policy"] = policy
                 if any(parameter.name == "source_runtime" for parameter in parameters) or accepts_kwargs:
                     kwargs["source_runtime"] = runtime
+                if any(parameter.name == "requested_tasks" for parameter in parameters) or accepts_kwargs:
+                    kwargs["requested_tasks"] = intent_analysis.requested_tasks
                 parameter_names = {parameter.name for parameter in parameters}
                 if not accepts_kwargs:
                     if "answer_depth" not in parameter_names:

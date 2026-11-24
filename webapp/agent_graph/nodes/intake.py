@@ -25,6 +25,7 @@ def prepare_agent_graph_state(
     clarification_message: str = "",
     clarification_options: list[str] | None = None,
     history: Sequence[Mapping[str, Any]] | None = None,
+    requested_tasks: Sequence[str] = (),
 ) -> AgentGraphState:
     """Serialize only resolver-produced domain contracts into checkpoint state."""
     if scope is not None and not isinstance(scope, Scope):
@@ -60,6 +61,7 @@ def prepare_agent_graph_state(
             if isinstance(item, Mapping) and item.get("role") in {"user", "assistant"}
             and isinstance(item.get("content"), str) and item.get("content", "").strip()
         ],
+        "requested_tasks": list(requested_tasks),
     }
     return validate_graph_input(state)
 

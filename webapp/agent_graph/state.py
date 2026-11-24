@@ -13,6 +13,7 @@ from webapp.chat_models import (
     AnswerRun, EvidenceArtifact, Fact, FactConflict, IntentDecision, Scope,
     ToolArtifact, ToolPolicy, VerificationReport,
 )
+from webapp.chat_analysis_coverage import AnalysisTaskKind
 
 
 class AgentGraphState(TypedDict):
@@ -59,6 +60,7 @@ class AgentGraphState(TypedDict):
     market_step_results: NotRequired[list[dict[str, Any]]]
     market_error_code: NotRequired[str]
     market_draft: NotRequired[dict[str, Any]]
+    requested_tasks: NotRequired[list[str]]
 
 
 _STATE_KEYS = frozenset({
@@ -69,7 +71,7 @@ _STATE_KEYS = frozenset({
     "clarification_message", "clarification_options", "pending_tool_calls", "tool_transcript",
     "tool_calls_used", "tool_round", "facts", "evidence_artifacts", "tool_artifacts",
     "conflicts", "verification_report", "answer_status", "source_degraded", "history",
-    "market_intent", "market_window", "market_plan", "market_plan_budget", "market_step_index", "market_step_results", "market_error_code", "market_draft",
+    "market_intent", "market_window", "market_plan", "market_plan_budget", "market_step_index", "market_step_results", "market_error_code", "market_draft", "requested_tasks",
 })
 _REQUIRED_KEYS = frozenset({
     "state_version", "session_id", "run_id", "question", "scope",
@@ -484,6 +486,13 @@ def validate_graph_input(raw: Mapping[str, Any]) -> AgentGraphState:
     if type(tool_round) is not int or not 0 <= tool_round <= 100:
         raise ValueError("tool_round must be a bounded non-negative integer")
 
+    requested_tasks = raw.get("requested_tasks", [])
+    allowed_tasks = {item.value for item in AnalysisTaskKind}
+    if (not isinstance(requested_tasks, list) or len(requested_tasks) > len(allowed_tasks)
+            or any(not isinstance(item, str) or item not in allowed_tasks for item in requested_tasks)
+            or len(set(requested_tasks)) != len(requested_tasks)):
+        raise ValueError("requested_tasks must be a bounded unique task list")
+
     result: dict[str, Any] = {
         "state_version": 1,
         "session_id": session_id,
@@ -525,6 +534,7 @@ def validate_graph_input(raw: Mapping[str, Any]) -> AgentGraphState:
         "market_step_results": market_step_results,
         "market_error_code": market_error_code,
         "market_draft": market_draft,
+        "requested_tasks": list(requested_tasks),
     }
     serialized = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     if len(serialized.encode("utf-8")) > _MAX_STATE_BYTES:

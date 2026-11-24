@@ -22,7 +22,9 @@ subject_kind (equity|industry|broad_market|commodity|overseas_market|other|none)
 subject_name (string), stock_code (6 位数字或空字符串),
 task_kind (quote|trend|recap|attribution|report_fact|report_trend|research|explain|none),
 time_expression (string), needs_clarification (boolean), clarification_question (string),
-context_relation (standalone|follow_up), inherit_fields (数组，元素仅限 subject|market_window|financial_period)。
+context_relation (standalone|follow_up), inherit_fields (数组，元素仅限 subject|market_window|financial_period),
+requested_tasks (数组，元素仅限 quote|trend|report_disclosure|business|financials|valuation|industry|event|risk|breadth|fund_flow)。
+requested_tasks 只列出用户本轮明确要求回答的子问题；无法确定或没有适用项时返回空数组。它只用于识别任务，不授权新来源，切勿因为分析一般行情就无依据地增加具体财报、估值或事件任务。
 仅在当前问题确实延续上下文时返回 follow_up，并只列出当前问题未明确给出且需要继承的字段；独立新话题返回 standalone 和空数组。字段只是建议，服务端会检查历史与当前请求；不得把历史答案视为本轮事实。
 非金融请求的 task_kind 必须为 none；复杂金融研究可在 financial_knowledge 下使用 research。不要输出 Markdown、额外字段、来源计划或解释。"""
 

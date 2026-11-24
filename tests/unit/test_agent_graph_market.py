@@ -77,12 +77,14 @@ def test_multi_period_recap_provides_window_bounded_index_comparison_before_gene
 
     class CaptureQA:
         def answer_from_context(self, _question, **kwargs):
+            assert kwargs["requested_tasks"] == ("trend", "report_disclosure")
             seen.extend(fact for item in kwargs["context"].sources for fact in item.facts)
             yield {"type": "done", "answer": "外部参考", "market_claims": [], "market_draft_error": "", "model": "fixture"}
 
     synthesize, _ = server._market_graph_callbacks(
         chat_qa=CaptureQA(), scope=scope, question="分析区间大盘走势", market_intent="market_recap",
         market_window=window, history=[], personal_background="", answer_depth="analytical", brief_requested=False,
+        requested_tasks=("trend", "report_disclosure"),
     )
     synthesize({"market_step_results": [{"result": {"sources": [source_result_to_state(source)]}}]})
     changes = [fact for fact in seen if fact.metric == "index_close_pct_change"]

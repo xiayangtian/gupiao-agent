@@ -76,6 +76,7 @@ class ChatIntentAnalysis:
     task_kinds: tuple[ChatTaskKind | AnalysisTaskKind, ...] = ()
     context_relation: Literal["standalone", "follow_up"] = "standalone"
     inherit_fields: tuple[str, ...] = ()
+    requested_tasks: tuple[AnalysisTaskKind, ...] = ()
 
     def __post_init__(self) -> None:
         # Keep existing direct single-task constructors compatible.
@@ -100,7 +101,13 @@ def parse_chat_intent_analysis(raw: Mapping[str, Any]) -> ChatIntentAnalysis:
     context_keys = frozenset({"context_relation", "inherit_fields"})
     if keys & context_keys and not context_keys <= keys:
         raise ValueError("incomplete context contract")
-    base_keys = keys - context_keys
+    base_keys = keys - context_keys - {"requested_tasks"}
+    requested = raw.get("requested_tasks", [])
+    allowed_requested = {item.value for item in AnalysisTaskKind}
+    if (not isinstance(requested, list) or len(requested) > len(allowed_requested)
+            or any(not isinstance(item, str) or item not in allowed_requested for item in requested)
+            or len(set(requested)) != len(requested)):
+        raise ValueError("invalid requested analysis tasks")
     relation = raw.get("context_relation", "standalone")
     inherited = raw.get("inherit_fields", [])
     if (not isinstance(relation, str) or relation not in {"standalone", "follow_up"} or not isinstance(inherited, list)
@@ -157,7 +164,7 @@ def parse_chat_intent_analysis(raw: Mapping[str, Any]) -> ChatIntentAnalysis:
     if category == "unclear" and not needs_clarification:
         raise ValueError("unclear requests must require clarification")
     if category == "non_financial" and (
-        stock_code or subject_kind != "none" or task_kind != "none"
+        stock_code or subject_kind != "none" or task_kind != "none" or requested
     ):
         raise ValueError("non_financial requests must not carry financial entity or task fields")
 
@@ -173,4 +180,5 @@ def parse_chat_intent_analysis(raw: Mapping[str, Any]) -> ChatIntentAnalysis:
         clarification_question=clarification_question,
         context_relation=relation,
         inherit_fields=tuple(inherited),
+        requested_tasks=tuple(requested),
     )

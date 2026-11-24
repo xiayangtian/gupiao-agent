@@ -7,7 +7,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage, convert_to_messages
 from langgraph.config import get_stream_writer
 
-from webapp.chat_answer_depth import answer_depth_instruction, is_brief_answer_requested, resolve_answer_depth
+from webapp.chat_answer_depth import analysis_task_instruction, answer_depth_instruction, is_brief_answer_requested, resolve_answer_depth
 from webapp.chat_models import (
     AnswerRun, EvidenceArtifact, Fact, FactConflict, IntentDecision, Scope,
     ToolArtifact, ToolPolicy, VerificationReport,
@@ -45,6 +45,7 @@ def generate_direct_knowledge(state: dict[str, Any], *, model: Any) -> dict[str,
         resolve_answer_depth(question), brief_requested=is_brief_answer_requested(question),
         web_search_available=False,
     )
+    system += "\n" + analysis_task_instruction(tuple(state.get("requested_tasks", ())))
     writer = get_stream_writer()
     writer({"event": "reasoning_stage", "data": {"stage": "answer", "message": "正在整理一般知识回答"}})
     parts: list[str] = []
@@ -98,6 +99,7 @@ def generate_rag_candidate(state: dict[str, Any], *, model: Any, rag_qa: Any) ->
         brief_requested=is_brief_answer_requested(state["question"]),
         web_search_available=False,
     )
+    system += "\n" + analysis_task_instruction(tuple(state.get("requested_tasks", ())))
     writer = get_stream_writer()
     writer({"event": "reasoning_stage", "data": {"stage": "answer", "message": "正在整理已检索的财报证据"}})
     parts: list[str] = []

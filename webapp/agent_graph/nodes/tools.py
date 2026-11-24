@@ -15,6 +15,7 @@ from webapp.agent_graph.tools import ControlledToolRegistry
 from webapp.chat_execution import project_sources
 from webapp.chat_facts import detect_conflicts
 from webapp.chat_models import Fact, Scope, ToolPolicy
+from webapp.chat_answer_depth import analysis_task_instruction
 
 
 _BEARER_RE = re.compile(r"(?i)\bbearer\s+[^\s,;]+")
@@ -80,7 +81,7 @@ def generate_with_tools(state: dict[str, Any], *, model: Any, registry: Controll
         and bool(registry.model_tools)
     )
     model_tools = registry.model_tools if allow_tools else []
-    messages = [SystemMessage(content=_SYSTEM_PROMPT)]
+    messages = [SystemMessage(content=_SYSTEM_PROMPT + "\n" + analysis_task_instruction(tuple(state.get("requested_tasks", ()))))]
     messages.extend(convert_to_messages(state.get("history", [])))
     messages.append(HumanMessage(content=state["question"]))
     messages.extend(_transcript_messages(state.get("tool_transcript", [])))
