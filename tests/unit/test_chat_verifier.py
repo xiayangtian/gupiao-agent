@@ -351,6 +351,25 @@ def test_parent_attributable_profit_is_distinct_from_parent_company_profit():
     assert verifier.verify("归母净利润为 30 亿元", _scope(), [parent], (), ()).status == "blocked"
 
 
+def test_total_revenue_cannot_support_operating_revenue_and_vice_versa():
+    total = Fact("total_revenue", 120, "亿元", "2025-12-31", "annual", "consolidated",
+                 "601288", "pdf", ("total",), "verified", source_category="local_pdf")
+    operating = Fact("revenue", 100, "亿元", "2025-12-31", "annual", "consolidated",
+                     "601288", "pdf", ("operating",), "verified", source_category="local_pdf")
+    verifier = ClaimVerifier()
+    assert verifier.verify("营业总收入为 120 亿元", _scope(), [total, operating], (), ()).status == "passed"
+    assert verifier.verify("营业收入为 100 亿元", _scope(), [total, operating], (), ()).status == "passed"
+    assert verifier.verify("营业收入为 120 亿元", _scope(), [total], (), ()).status == "blocked"
+    assert verifier.verify("营业总收入为 100 亿元", _scope(), [operating], (), ()).status == "blocked"
+    assert verifier.verify("营业收入和营业总收入合计为 120 亿元", _scope(), [total], (), ()).status == "blocked"
+
+
+def test_combined_profit_clause_cannot_be_supported_by_attributed_profit_alone():
+    attributed = Fact("parent_net_profit", 20, "亿元", "2025-12-31", "annual", "consolidated",
+                      "601288", "pdf", ("attributed",), "verified", source_category="local_pdf")
+    assert ClaimVerifier().verify("归母净利润和净利润合计为 20 亿元", _scope(), [attributed], (), ()).status == "blocked"
+
+
 def test_verifier_requires_requested_period_and_financial_source_category():
     local = Fact("revenue", 100, "亿元", "2025-12-31", "annual", "consolidated", "601288", "pdf", ("pdf_2025",), "verified", source_category="local_pdf")
     earlier = Fact("revenue", 100, "亿元", "2024-12-31", "annual", "consolidated", "601288", "pdf", ("pdf_2024",), "verified", source_category="local_pdf")

@@ -201,6 +201,28 @@ def test_profit_attributable_to_listed_company_is_not_total_profit():
     assert (fact.metric, fact.entity_scope) == ("parent_net_profit", "unknown")
 
 
+def test_ambiguous_combined_profit_clause_is_not_assigned_to_either_metric():
+    artifact = EvidenceArtifact.pdf("601288:2025-06-30:semi_annual", "report.pdf", 40,
+                                    "归母净利润和净利润合计为 120 亿元。")
+    scope = Scope.company_only("601288", "农业银行", [artifact.report_id])
+    assert FactNormalizer().facts_from_pdf_evidence(artifact, scope) == ()
+
+
+def test_pdf_total_revenue_and_operating_revenue_remain_separate():
+    artifact = EvidenceArtifact.pdf("601288:2025-06-30:semi_annual", "report.pdf", 40,
+                                    "合并营业总收入 120 亿元。合并营业收入 100 亿元。")
+    scope = Scope.company_only("601288", "农业银行", [artifact.report_id])
+    facts = FactNormalizer().facts_from_pdf_evidence(artifact, scope)
+    assert [(fact.metric, fact.value) for fact in facts] == [("total_revenue", 120), ("revenue", 100)]
+
+
+def test_ambiguous_combined_revenue_clause_is_not_assigned_to_either_metric():
+    artifact = EvidenceArtifact.pdf("601288:2025-06-30:semi_annual", "report.pdf", 40,
+                                    "营业收入和营业总收入合计为 120 亿元。")
+    scope = Scope.company_only("601288", "农业银行", [artifact.report_id])
+    assert FactNormalizer().facts_from_pdf_evidence(artifact, scope) == ()
+
+
 def test_pdf_numeric_extraction_preserves_unicode_minus_sign():
     for sign in ("-", "−", "－"):
         artifact = EvidenceArtifact.pdf(

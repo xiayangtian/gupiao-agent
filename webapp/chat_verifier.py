@@ -75,6 +75,7 @@ _CLAUSE_SEP_RE = re.compile(r"(?<!\d)[，,、：:]|(?<=\d)[，,、：:](?!\d)")
 # model to use an internal metric key in Chinese prose.
 _METRIC_ALIASES = {
     "revenue": ("revenue", "营业收入", "营收"),
+    "total_revenue": ("total_revenue", "营业总收入", "总营收"),
     "net_profit": ("net_profit", "净利润"),
     "parent_net_profit": ("parent_net_profit", "归母净利润", "归属于母公司股东的净利润", "归属于母公司股东净利润", "归属于上市公司股东的净利润"),
     "operating_cash_flow": ("operating_cash_flow", "经营活动现金流", "经营现金流"),
@@ -83,6 +84,7 @@ _METRIC_ALIASES = {
     "price_change": ("price_change", "涨跌额", "涨跌金额"),
     "price_change_pct": ("price_change_pct", "涨跌幅"),
     "revenue_growth": ("revenue_growth", "revenue_yoy_growth", "营业收入", "营收"),
+    "total_revenue_growth": ("total_revenue_growth", "营业总收入", "总营收"),
     "net_profit_growth": ("net_profit_growth", "净利润"),
     "parent_net_profit_growth": ("parent_net_profit_growth", "归母净利润", "归属于母公司股东的净利润", "归属于母公司股东净利润", "归属于上市公司股东的净利润"),
     "gross_margin": ("gross_margin", "毛利率"),
@@ -119,7 +121,17 @@ def _metric_terms(metric: str) -> tuple[str, ...]:
 
 def _mentions_metric(metric: str, claim_text: str) -> bool:
     text = (claim_text or "").casefold()
+    total_revenue = any(term in text for term in ("营业总收入", "总营收", "total_revenue"))
+    if (metric in {"revenue", "revenue_growth", "total_revenue", "total_revenue_growth"}
+            and total_revenue and re.search(r"营业收入|(?<!总)营收", text)):
+        return False
+    if metric in {"revenue", "revenue_growth"} and total_revenue:
+        return False
     parent_attributable = bool(re.search(r"归母|归属于(?:(?:上市公司)?母公司|上市公司股东)|parent_net_profit", text))
+    parent_profit_pattern = r"归母净利润|归属于(?:(?:上市公司)?母公司(?:所有者|股东)?|上市公司股东)(?:的)?净利润|parent_net_profit(?:_growth)?"
+    if (metric in {"net_profit", "net_profit_growth", "parent_net_profit", "parent_net_profit_growth"}
+            and parent_attributable and "净利润" in re.sub(parent_profit_pattern, "", text)):
+        return False
     if metric in {"net_profit", "net_profit_growth"} and parent_attributable:
         return False
     return any(term.casefold() in text for term in _metric_terms(metric) if term)

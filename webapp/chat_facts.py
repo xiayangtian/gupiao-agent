@@ -121,6 +121,7 @@ class FactNormalizer:
         number_pattern = re.compile(rf"(?<![\d.])([-−－]?(?:\d{{1,3}}(?:,\d{{3}})+|\d+)(?:\.\d+)?)\s*{unit_pattern}")
         metric_aliases = {
             "revenue": ("营业收入", "营收"),
+            "total_revenue": ("营业总收入", "总营收"),
             "net_profit": ("净利润",),
             "operating_cash_flow": ("经营活动现金流", "经营现金流"),
             "roe": ("净资产收益率", "ROE"),
@@ -140,13 +141,18 @@ class FactNormalizer:
             clause = artifact.snippet[left:right]
             metric_matches = [metric for metric, aliases in metric_aliases.items()
                               if any(alias.casefold() in clause.casefold() for alias in aliases)]
+            if "total_revenue" in metric_matches and "revenue" in metric_matches:
+                if re.search(r"营业收入|(?<!总)营收", clause):
+                    continue
+                metric_matches.remove("revenue")
             if len(metric_matches) != 1:
                 continue
             metric = metric_matches[0]
-            parent_attributable = bool(re.search(
-                r"归母净利润|归属于(?:(?:上市公司)?母公司(?:所有者|股东)?|上市公司股东)(?:的)?净利润", clause,
-            ))
+            attributable_pattern = r"归母净利润|归属于(?:(?:上市公司)?母公司(?:所有者|股东)?|上市公司股东)(?:的)?净利润"
+            parent_attributable = bool(re.search(attributable_pattern, clause))
             if metric == "net_profit" and parent_attributable:
+                if "净利润" in re.sub(attributable_pattern, "", clause):
+                    continue
                 metric = "parent_net_profit"
             unit = match.group(2)
             if unit in {"%", "％", "百分比"} and any(word in clause for word in ("同比", "环比", "增长率", "增幅")):
