@@ -864,6 +864,18 @@ def _market_graph_callbacks(
             facts.extend(derive_available_facts(
                 comparison_facts, relations=relations, percentage_points="百分点" in question, index_delta=True,
             ))
+            # Compare the last two available closes as well as the full window.
+            # Keep the periods distinct so a late reversal survives summarisation.
+            if market_window.start_date < market_window.end_date:
+                by_index = {}
+                for fact in comparison_facts:
+                    if fact.metric == "index_close":
+                        by_index.setdefault((fact.company_code, fact.period_kind), []).append(fact)
+                for series in by_index.values():
+                    dates = sorted({fact.period for fact in series})
+                    if len(dates) > 2:
+                        recent = [fact for fact in series if fact.period in dates[-2:]]
+                        facts.extend(derive_available_facts(recent, index_delta=True))
         fact_ids: set[str] = set()
         facts = [fact for fact in facts if not (fact.id in fact_ids or fact_ids.add(fact.id))]
         visible_by_id: dict[str, Fact] = {}
@@ -3043,7 +3055,7 @@ def _market_prompt_facts(
             if daily_recap_index:
                 raw = raw[-limit:]
             else:
-                indices = sorted({round(index * (len(raw) - 1) / (limit - 1)) for index in range(limit)})
+                indices = sorted({round(index * (len(raw) - 2) / (limit - 2)) for index in range(limit - 1)} | {len(raw) - 1})
                 raw = tuple(raw[index] for index in indices)
     visible_ids = {fact.id for fact in raw}
     derived = tuple(

@@ -69,7 +69,7 @@ def test_multi_period_recap_provides_window_bounded_index_comparison_before_gene
         "source-index", "tencent", "kline", "market", "success", as_of="2026-10-28",
         payload=tuple({"symbol": "sh000001", "date": day, "close": price}
                       for day, price in ([(f"2026-09-{day:02d}", 2000) for day in range(1, 25)]
-                                         + [("2026-10-01", 3000), ("2026-10-28", 3300)])),
+                                         + [("2026-10-01", 3000), ("2026-10-27", 3750), ("2026-10-28", 3300)])),
         coverage=SourceCoverage(data_window="2026-09-01至2026-10-28"),
         request_context={"symbol": "sh000001"},
     )
@@ -88,9 +88,11 @@ def test_multi_period_recap_provides_window_bounded_index_comparison_before_gene
     )
     synthesize({"market_step_results": [{"result": {"sources": [source_result_to_state(source)]}}]})
     changes = [fact for fact in seen if fact.metric == "index_close_pct_change"]
-    assert len(changes) == 1 and changes[0].value == 10
     inputs = {fact.id: fact.period for fact in seen}
-    assert {inputs[identifier] for identifier in changes[0].derived_from_ids} == {"2026-10-01", "2026-10-28"}
+    changes_by_window = {tuple(sorted(inputs[parent] for parent in fact.derived_from_ids)): round(fact.value, 2)
+                         for fact in changes}
+    assert changes_by_window == {("2026-10-01", "2026-10-28"): 10, ("2026-10-27", "2026-10-28"): -12}
+
 
 
 def test_daily_recap_comparison_uses_nearest_preceding_sample():
