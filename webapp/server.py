@@ -4459,7 +4459,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 ))
                 for source in state.source_results
             )
-            fallback = market_evidence_fallback(AnswerContext(sources=fallback_sources), scope)
+            fallback = market_evidence_fallback(AnswerContext(sources=fallback_sources), scope, original_question)
             if not fallback:
                 return None
             report = ClaimVerifier().verify(

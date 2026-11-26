@@ -84,7 +84,7 @@ def _is_iso_market_day(value: str) -> bool:
         return False
 
 
-def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
+def _market_indices_fallback(context: AnswerContext, question: str = "") -> Optional[str]:
     index_names = {
         "sh000001": "上证指数", "sz399001": "深证成指",
         "sz399006": "创业板指", "sh000688": "科创50指数",
@@ -110,6 +110,7 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
                 snapshots.setdefault(fact.company_code, {}).setdefault(source.call_id, {}).setdefault(fact.period, []).append(fact)
     statements = []
     cadences = set()
+    recent_moves = []
     comparisons: list[tuple[str, str, str, str, float]] = []
     for code, periods in grouped.items():
         if any(len({fact.value for fact in rows}) > 1 for rows in periods.values()):
@@ -133,6 +134,7 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
             path_note = ""
             if len(rows) >= 3 and len({row.period_kind for row in rows}) == 1:
                 prev = rows[-2]
+                recent_moves.append((name, first.period, prev.period, last.period, last.period_kind, last.value - prev.value))
                 if last.value > prev.value:
                     path_note = ("区间仍下跌，但最近两个采样点已回升" if last.value < first.value
                                  else "最近两个采样点回升至起点" if last.value == first.value
@@ -168,6 +170,26 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
             judgment = "样本指数表现有差异。"
         if judgment and weakest[4] != strongest[4] and not (weakest[4] < 0 < strongest[4]):
             judgment += f"其中{weakest[0]}相对最弱，{strongest[0]}相对最强。"
+    if (len(recent_moves) >= 2 and len(recent_moves) == len(comparisons)
+            and len({row[1:5] for row in recent_moves}) == 1
+            and all(row[4] < 0 for row in comparisons)):
+        rising = [row[0] for row in recent_moves if row[-1] > 0]
+        falling = [row[0] for row in recent_moves if row[-1] < 0]
+        if rising and falling:
+            balance = "弱势仍占主导，修复只出现在部分指数" if len(falling) > len(recent_moves) / 2 else "区间弱势中出现分化修复"
+            synthesis = f"{balance}。最近可比采样中，{'、'.join(rising)}回升，{'、'.join(falling)}仍在回落。"
+        elif len(rising) == len(recent_moves):
+            synthesis = "样本指数已同步反弹，但此前的区间跌幅尚未收复。"
+        elif len(falling) == len(recent_moves):
+            synthesis = "最近可比采样仍在同步走低，暂未看到指数层面的修复。"
+        else:
+            synthesis = ""
+        if synthesis:
+            watch = ("如果随后更多样本指数转强，且回落时能守住各自近期低点，修复延续的解释会更有依据。"
+                     "相反，若反弹未能延续且多个指数再创新低，应提高对弱势延续的判断。")
+            if question and re.search(r"改变|推翻|失效|看到什么|观察什么|注意什么|看什么|关注什么", question):
+                return "外部参考：" + watch + " 当前的比较基准是：" + synthesis
+            judgment = synthesis + watch + "\n\n点位依据：" + judgment
     return (
         "外部参考：" + judgment + "；".join(statements) + f"。采样粒度为{cadence_label}线。"
         "指数点位比较不代表整体市场广度，这些点位本身不能判断涨跌原因；"
@@ -176,12 +198,12 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
     )
 
 
-def market_evidence_fallback(context: AnswerContext, scope: Optional[Scope]) -> Optional[str]:
+def market_evidence_fallback(context: AnswerContext, scope: Optional[Scope], question: str = "") -> Optional[str]:
     """Create a concise market conclusion only from already-normalized quote/K-line facts."""
     if scope is None:
         return None
     if scope.mode == "whole_corpus":
-        return _market_indices_fallback(context)
+        return _market_indices_fallback(context, question)
     if len(scope.companies) != 1:
         return None
     allowed_codes = {company.code for company in scope.companies}
@@ -1077,7 +1099,7 @@ class RagQA:
                 return {**final_event, "type": "done", "answer": answer_text,
                         "completion_mode": "model", "continuation_count": attempt}
             if attempt == _MAX_ANSWER_CONTINUATIONS:
-                fallback = market_evidence_fallback(context, scope)
+                fallback = market_evidence_fallback(context, scope, question)
                 if fallback:
                     return {**final_event, "type": "done", "answer": fallback,
                             "finish_reason": "evidence_fallback", "completion_mode": "evidence_fallback",
@@ -1100,7 +1122,7 @@ class RagQA:
                         parts.append(event["text"])
                     yield event
                 elif event.get("type") == "error":
-                    fallback = market_evidence_fallback(context, scope)
+                    fallback = market_evidence_fallback(context, scope, question)
                     if fallback:
                         return {**final_event, "type": "done", "answer": fallback,
                                 "finish_reason": "evidence_fallback", "completion_mode": "evidence_fallback",
