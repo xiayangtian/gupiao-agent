@@ -968,7 +968,7 @@ class RagQA:
                     "这是判断型复盘。正文用自然语言说明相对强弱、区间与末段是否背离、"
                     "对提问的含义和下一项可观察的信号。使用指数中文名称；"
                     "本轮正文不逐项报数，用方向和比较关系解释所见事实，避免复制数据表。"
-                    "只输出中文分析正文，不输出JSON。不要写具体金额、点位或百分比。"
+                    "用两到三段完整中文短文回答，总长约三百字。首问先判断并给依据，追问先回答新问题。不要写表格、具体金额、点位或百分比。"
                 )
         if market_mode and not qualitative_recap:
             window_start = getattr(market_window, "start_date", None)
@@ -1068,9 +1068,14 @@ class RagQA:
                 try:
                     if qualitative_recap:
                         from webapp.chat_verifier import _iter_claims
-                        if not isinstance(raw_draft, str) or next(_iter_claims(raw_draft), None) is not None or raw_draft.lstrip().startswith(("{", "```")):
+                        if not isinstance(raw_draft, str):
                             raise ValueError("qualitative_draft_invalid")
-                        raw_draft = json.dumps({"answer": raw_draft, "claims": []}, ensure_ascii=False)
+                        if not raw_draft.lstrip().startswith(("{", "```")):
+                            # Preserve complete qualitative sentences; numeric assertions
+                            # require the structured market-claim path.
+                            sentences = re.findall(r"[^。！？\n]+[。！？]?|\n+", raw_draft)
+                            prose = "".join(part for part in sentences if next(_iter_claims(part), None) is None)
+                            raw_draft = json.dumps({"answer": prose.strip(), "claims": []}, ensure_ascii=False)
                     parsed_draft = parse_market_answer_draft(raw_draft)
                 except ValueError:
                     final_event = {**initial_event, "type": "done", "answer": "",
