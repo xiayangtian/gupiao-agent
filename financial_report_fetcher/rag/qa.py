@@ -955,12 +955,22 @@ class RagQA:
                 "具体事件归因必须以本轮实际取得的新闻或公告为依据，"
                 "不得将机制推测写成已核实的触发事件。缺少原因证据时明确缺口，但保留有依据的行情判断。"
             )
+        qualitative_recap = False
         if market_mode and market_intent == "market_recap" and not brief_requested:
             system += (
                 "解释行情时按问题选择有意义的比较。区间收益与距峰值回撤分开，"
                 "只有首尾观测时不能还原中间路径。阶段判断应与可见证据的时间跨度相称。"
             )
-        if market_mode:
+            if (re.search(r"判断|修复|走弱|见底|反转|企稳|改变|观察|关注|看什么", question)
+                    and not re.search(r"多少|百分比|涨跌幅|点位|列出|表格|数值|回撤幅度", question)):
+                qualitative_recap = True
+                system += (
+                    "这是判断型复盘。正文用自然语言说明相对强弱、区间与末段是否背离、"
+                    "对提问的含义和下一项可观察的信号。使用指数中文名称；"
+                    "本轮正文不逐项报数，用方向和比较关系解释所见事实，避免复制数据表。"
+                    "只输出中文分析正文，不输出JSON。不要写具体金额、点位或百分比。"
+                )
+        if market_mode and not qualitative_recap:
             window_start = getattr(market_window, "start_date", None)
             window_end = getattr(market_window, "end_date", None)
             window_text = ""
@@ -1001,7 +1011,7 @@ class RagQA:
         seen_supplement: set[str] = set()
         initial_parts: List[str] = []
         initial_event: Optional[Dict[str, Any]] = None
-        response_options = {"response_format": {"type": "json_object"}} if market_mode else {}
+        response_options = {"response_format": {"type": "json_object"}} if market_mode and not qualitative_recap else {}
         try:
             answer_stream = self.ai_client.chat_stream(
                 messages=messages, system=system, tools=tools, **response_options,
@@ -1056,6 +1066,11 @@ class RagQA:
             else:
                 raw_draft = initial_event.get("answer") or "".join(initial_parts)
                 try:
+                    if qualitative_recap:
+                        from webapp.chat_verifier import _iter_claims
+                        if not isinstance(raw_draft, str) or next(_iter_claims(raw_draft), None) is not None or raw_draft.lstrip().startswith(("{", "```")):
+                            raise ValueError("qualitative_draft_invalid")
+                        raw_draft = json.dumps({"answer": raw_draft, "claims": []}, ensure_ascii=False)
                     parsed_draft = parse_market_answer_draft(raw_draft)
                 except ValueError:
                     final_event = {**initial_event, "type": "done", "answer": "",

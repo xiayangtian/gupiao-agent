@@ -896,6 +896,15 @@ def _market_graph_callbacks(
             source_facts = _market_prompt_facts(
                 source_facts, operation=source.operation, intent=market_intent, window=market_window,
             )
+            if market_intent == "market_recap" and sum(src.category == "market" for src in sources) >= 3:
+                closes = [fact for fact in source_facts if fact.metric == "index_close"]
+                if len(closes) >= 3:
+                    anchors = (closes[0], *closes[-2:])
+                    anchor_ids = {fact.id for fact in anchors}
+                    source_facts = anchors + tuple(
+                        fact for fact in source_facts if fact.metric == "index_close_pct_change"
+                        and fact.derived_from_ids and set(fact.derived_from_ids) <= anchor_ids
+                    )
             visible_by_id.update({fact.id: fact for fact in source_facts})
             projected_sources.append(
                 replace(source, facts=source_facts, content="" if source_facts else source.content)
