@@ -130,9 +130,23 @@ def _market_indices_fallback(context: AnswerContext) -> Optional[str]:
             if first.value > 0 and first.period_kind == last.period_kind:
                 comparisons.append((name, first.period, last.period, first.period_kind,
                                     (last.value - first.value) / first.value))
+            path_note = ""
+            if len(rows) >= 3 and len({row.period_kind for row in rows}) == 1:
+                prev = rows[-2]
+                if last.value > prev.value:
+                    path_note = ("区间仍下跌，但最近两个采样点已回升" if last.value < first.value
+                                 else "最近两个采样点回升至起点" if last.value == first.value
+                                 else "最近两个采样点走高")
+                elif last.value < prev.value:
+                    path_note = ("区间仍上涨，但最近两个采样点已回落" if last.value > first.value
+                                 else "最近两个采样点回落至起点" if last.value == first.value
+                                 else "区间下跌，最近两个采样点也在走低")
+                else:
+                    path_note = "最近两个采样点持平"
+                path_note = f"，{path_note}（前一采样日为{prev.period}）"
             statements.append(
                 f"{name}在{first.period}的指数收盘点位为{_format_market_value(first.value)}点；"
-                f"{name}在{last.period}的指数收盘点位为{_format_market_value(last.value)}点"
+                f"{name}在{last.period}的指数收盘点位为{_format_market_value(last.value)}点{path_note}"
             )
     if not statements:
         return None
