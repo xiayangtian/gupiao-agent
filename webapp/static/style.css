@@ -3357,3 +3357,22 @@ details.citation-card .citation-snippet { margin-top: 6px; }
   .news-digest-controls .badge { margin-bottom: 7px; }
   .news-page-jump { gap: 6px; }
 }
+
+.chat-msg .chat-market-judgment, .chat-market-analysis > p:first-child {
+  border-inline-start: 3px solid #36766a;
+  padding-inline-start: .85rem;
+  font-size: 1.08em;
+  font-weight: 650;
+  line-height: 1.65;
+}
+.chat-market-evidence {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .6rem;
+  padding: 0;
+  list-style: none;
+}
+.chat-market-evidence li { display: grid; gap: .25rem; }
+.chat-market-evidence strong { font-variant-numeric: tabular-nums; }
+.chat-market-evidence small { color: var(--text-secondary, #606975); }
+.chat-market-reasoning { margin-top: .75rem; }

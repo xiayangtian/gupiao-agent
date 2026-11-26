@@ -3739,7 +3739,21 @@ function appendAssistantRun(sel, message) {
     ? '<time class="chat-msg-time" datetime="' + escapeHtml(message.created_at) + '">' + escapeHtml(timestampText) + '</time>'
     : '';
   if (displayed || inlineMarketHtml) {
-    parts.push('<div class="chat-msg assistant">' + renderChatAnswerMarkdown(displayed) + inlineMarketHtml + '</div>');
+    var answerHtml = renderChatAnswerMarkdown(displayed);
+    if (inlineMarketHtml && displayed) {
+      // 旧会话也使用相同布局。仅摘出模型明确标记的开篇判断，保留完整原文。
+      var lead = displayed.match(/^\*\*([^\n*]+)\*\*([\s\S]*)$/);
+      if (lead && lead[1].length >= 15 && /[。！？]$/.test(lead[1])) {
+        answerHtml = '<p class="chat-market-judgment">' + escapeHtml(lead[1]) + '</p>'
+          + inlineMarketHtml
+          + (lead[2].trim() ? '<details class="chat-market-reasoning"><summary>分析依据与判断条件</summary>'
+            + renderChatAnswerMarkdown(lead[2].trim()) + '</details>' : '');
+        inlineMarketHtml = '';
+      } else {
+        answerHtml = '<div class="chat-market-analysis">' + answerHtml + '</div>';
+      }
+    }
+    parts.push('<div class="chat-msg assistant">' + answerHtml + inlineMarketHtml + '</div>');
   }
   if (timestampHtml) parts.push(timestampHtml);
   if (rendering) {

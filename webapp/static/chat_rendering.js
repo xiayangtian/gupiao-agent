@@ -797,6 +797,13 @@
 
     var label = plan.market_window && String(plan.market_window.label || '') || '行情采样区间';
     var indexChartHtml = renderMarketIndexChart(marketChartData(run));
+    var summaries = groups.map(function (group) {
+      var first = group.rows[0];
+      var last = group.rows[group.rows.length - 1];
+      return '<li><span>' + escapeHtml(factObjectLabel({company_code: group.code}, run))
+        + '</span><strong>' + percent(last.value, first.value) + '</strong><small>'
+        + escapeHtml(first.period + ' 至 ' + last.period) + '</small></li>';
+    }).join('');
     var sections = groups.map(function (group) {
       var rows = group.rows;
       var overall = rows.length > 1 ? percent(rows[rows.length - 1].value, rows[0].value) : '—';
@@ -813,7 +820,8 @@
     return '<section class="chat-inline-market" aria-label="' + escapeHtml(label + '行情数据') + '">'
       + '<h3>' + escapeHtml(label + '行情数据') + '</h3>'
       + '<p class="chat-inline-market-note">外部参考采样；涨跌幅按表内相邻收盘值计算。</p>'
-      + indexChartHtml + sections + '</section>';
+      + '<ul class="chat-market-evidence">' + summaries + '</ul>'
+      + '<details><summary>查看走势与逐期数据</summary>' + indexChartHtml + sections + '</details></section>';
   }
 
   function renderToolSourceGroup(group, run) {

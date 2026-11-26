@@ -1195,7 +1195,7 @@ def test_append_assistant_run_places_market_table_inside_answer_bubble():
         console.log(JSON.stringify({{html:wrapper.innerHTML, events}}));
         """
     )
-    assert '<rich>短期结论</rich><section class="chat-inline-market">逐日行情</section>' in result['html']
+    assert '<rich>短期结论</rich></div><section class="chat-inline-market">逐日行情</section>' in result['html']
     assert result['events'] == ['append', 'mount-after-append']
 
 
