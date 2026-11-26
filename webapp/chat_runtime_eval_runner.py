@@ -674,6 +674,7 @@ class OfflineChatHarness:
             "ai_client": ai,
             "create_chat_model": lambda **_kwargs: FixtureGraphModel(),
             "rag_qa": rag_qa,
+            "rag_store": None,  # The app lifespan must not close/reopen the host store between cases.
             "tencent_quote": _FixtureQuote(self.fixture, market_rows),
             "_resolve_scope": frozen_scope,
             "resolve_market_window": frozen_window,

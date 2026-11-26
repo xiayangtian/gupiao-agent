@@ -435,3 +435,17 @@ def test_offline_graph_quote_uses_frozen_clock_and_attempts_market(tmp_path, mon
     assert observation.facts
     assert observation.terminal['run']['execution_plan']['market_window']['start_date'] == '2026-10-08'
     assert observation.persisted_status == 'completed'
+
+
+def test_offline_quote_binds_dynamic_receipt_and_leaves_host_store_open(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from webapp import server
+    from webapp.chat_runtime_eval_report import score
+
+    host_store = Mock()
+    monkeypatch.setattr(server, "rag_store", host_store)
+    monkeypatch.setattr(server, "LANGGRAPH_MARKET_CHAT_ENABLED", True)
+    case = _case("market-quote-only")
+    observation = OfflineChatHarness(case, workspace=tmp_path).run(server.app)
+    assert score(case, observation).citation_support_found == 1
+    host_store.close.assert_not_called()

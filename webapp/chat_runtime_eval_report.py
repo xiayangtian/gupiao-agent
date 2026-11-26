@@ -248,14 +248,25 @@ def score(case: RuntimeCase, observed: Any) -> CaseScore:
         if scope_codes and code and code not in scope_codes:
             blocking.append("scope_violation")
 
+    # The frozen market fixture names its only quote/bar source "source-1".
+    # Runtime call IDs vary per run. Bind the alias to its actual tool receipt.
+    operation = {"market_quote": "quote", "market_trend": "kline"}.get(case.expected_intent)
+    receipts = (getattr(observed, "terminal", {}) or {}).get("run", {}).get("tool_artifacts", [])
+    market_ids = [row.get("source_id") for row in receipts if isinstance(row, Mapping)
+                  and row.get("provider") == "tencent" and row.get("tool_name") == operation
+                  and row.get("status") == "success"]
+    market_source = market_ids[0] if len(market_ids) == 1 else None
     found = 0
     expected = len(case.expected_claims)
     by_kind = {kind: {"found": 0, "expected": 0} for kind in _CLAIM_KINDS}
     period_unit_errors = 0
     for claim in case.expected_claims:
         by_kind[claim.kind]["expected"] += 1
+        evidence_id = claim.evidence_id
+        if market_source and evidence_id.startswith("source-1:"):
+            evidence_id = market_source + evidence_id[len("source-1"):]
         evidence_facts = [fact for fact in observed.facts
-                          if claim.evidence_id in _claim_evidence_ids(claim, fact)]
+                          if evidence_id in _claim_evidence_ids(claim, fact)]
         supported = any(_fact_matches_claim(claim, fact, scope_codes) for fact in evidence_facts)
         if supported:
             found += 1
