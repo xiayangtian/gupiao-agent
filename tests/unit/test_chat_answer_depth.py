@@ -6,6 +6,9 @@ from webapp.chat_answer_depth import answer_depth_instruction, resolve_answer_de
 @pytest.mark.parametrize("question", [
     "农业银行2026年半年报营业收入是多少？",
     "什么是市盈率？",
+    "经营现金流是多少？",
+    "什么是盈利质量？",
+    "现在离高点多远？",
 ])
 def test_lookup_and_definition_requests_are_direct(question):
     assert resolve_answer_depth(question) == "direct"
@@ -13,6 +16,13 @@ def test_lookup_and_definition_requests_are_direct(question):
 
 @pytest.mark.parametrize("question", [
     "近三年营收趋势如何？",
+    "最近的下跌还在延续吗？",
+    "增长质量如何？",
+    "现金少了是不是经营变差？",
+    "市盈率降了就更便宜吗？",
+    "降息会利好这家公司吗？",
+    "这个反弹算见底了吗？",
+    "那下一期主要看什么？",
     "分析农业银行利润下滑的原因。",
     "比较两家银行的盈利能力。",
     "为什么公司现金流和利润背离？",

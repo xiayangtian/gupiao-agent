@@ -256,6 +256,14 @@ def score(case: RuntimeCase, observed: Any) -> CaseScore:
                   and row.get("provider") == "tencent" and row.get("tool_name") == operation
                   and row.get("status") == "success"]
     market_source = market_ids[0] if len(market_ids) == 1 else None
+    # Exact evidence restatements are a review signal, not a semantic grade.
+    if getattr(observed, "selected_depth", None) in {"analytical", "research"}:
+        answer_body = re.sub(r"\[\d+\]", "", observed.answer).strip()
+        answer_body = answer_body.removeprefix("材料显示：").strip().rstrip("。").strip()
+        passages = case.provider_fixture.get("retrieval_override", ())
+        if any(isinstance(row, Mapping) and answer_body == str(row.get("text", "")).strip().rstrip("。")
+               for row in passages if answer_body):
+            review.append("evidence_restatement_check")
     found = 0
     expected = len(case.expected_claims)
     by_kind = {kind: {"found": 0, "expected": 0} for kind in _CLAIM_KINDS}

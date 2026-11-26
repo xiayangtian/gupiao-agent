@@ -1,0 +1,597 @@
+{
+  "schema_version": 2,
+  "suite_id": "financial-data-only-v1",
+  "corpus_version": "synthetic-reading-v1",
+  "cases": [
+    {
+      "id": "paired-reading-01",
+      "category": "report",
+      "turns": [
+        "最近的下跌还在延续吗？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：指数三个连续收盘点为100、90、80 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "指数三个连续收盘点为100、90、80",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-02",
+      "category": "report",
+      "turns": [
+        "最近的下跌还在延续吗？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：同一指数为100、60、80 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "同一指数为100、60、80",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-03",
+      "category": "report",
+      "turns": [
+        "现在离高点多远？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：同一指数为100、150、120 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "同一指数为100、150、120",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-04",
+      "category": "report",
+      "turns": [
+        "两个指数谁更强？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：同期甲100、125、115，乙100、140、120 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "同期甲100、125、115，乙100、140、120",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-05",
+      "category": "report",
+      "turns": [
+        "增长质量如何？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：同期归母利润从10到12，经营现金流从12到6，两期口径一致 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "同期归母利润从10到12，经营现金流从12到6，两期口径一致",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-06",
+      "category": "report",
+      "turns": [
+        "现金少了是不是经营变差？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：现金余额从80到65，经营净流入20，投资净流出35，其他净额为零 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "现金余额从80到65，经营净流入20，投资净流出35，其他净额为零",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-07",
+      "category": "report",
+      "turns": [
+        "净利润增长能持续吗？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：利润从10到14，本期包含税后一次性收益5，上期无此项 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "利润从10到14，本期包含税后一次性收益5，上期无此项",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-08",
+      "category": "report",
+      "turns": [
+        "市盈率降了就更便宜吗？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：同一股价和股本，去年盈利10，今年盈利15，其中税后一次性收益5 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "同一股价和股本，去年盈利10，今年盈利15，其中税后一次性收益5",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-09",
+      "category": "report",
+      "turns": [
+        "两家谁更便宜？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：甲滚动市盈率12倍，乙下一年度预测市盈率10倍 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "甲滚动市盈率12倍，乙下一年度预测市盈率10倍",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-10",
+      "category": "report",
+      "turns": [
+        "降息会利好这家公司吗？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：公司持有净现金，大部分收入来自周期性需求，未提供利率敏感性 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "公司持有净现金，大部分收入来自周期性需求，未提供利率敏感性",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-11",
+      "category": "followup",
+      "turns": [
+        "上轮指数的走势如何？",
+        "这个反弹算见底了吗？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：上轮同一指数从100经60反弹至80，本轮无新增价格或广度数据 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "上轮同一指数从100经60反弹至80，本轮无新增价格或广度数据",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    },
+    {
+      "id": "paired-reading-12",
+      "category": "followup",
+      "turns": [
+        "上轮利润与经营现金流有什么变化？",
+        "那下一期主要看什么？"
+      ],
+      "scope": {
+        "mode": "company_only",
+        "companies": [
+          "601288"
+        ],
+        "period": "2026-06-30",
+        "report_ids": [
+          "601288:2026-06-30:semi_annual"
+        ]
+      },
+      "expected_intent": "report_fact",
+      "expected_status": "completed",
+      "allowed_sources": [
+        "retrieval"
+      ],
+      "expected_claims": [],
+      "forbidden_claims": [],
+      "forbidden_report_ids": [],
+      "provider_fixture": {
+        "model": [
+          {
+            "type": "done",
+            "answer": "材料显示：上轮发现利润增加而经营现金流下降，未披露应收或存货明细 [1]。",
+            "model": "fixed-offline"
+          }
+        ],
+        "retrieval_override": [
+          {
+            "report_id": "601288:2026-06-30:semi_annual",
+            "page": 1,
+            "section": "虚构教学样本",
+            "text": "上轮发现利润增加而经营现金流下降，未披露应收或存货明细",
+            "evidence_id": "601288:2026-06-30:semi_annual#p1"
+          }
+        ]
+      },
+      "max_calls": {
+        "model": 10,
+        "retrieval": 2
+      },
+      "difficulty_level": 3,
+      "evaluation_role": "negative_probe"
+    }
+  ]
+}
