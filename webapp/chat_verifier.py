@@ -78,7 +78,7 @@ _METRIC_ALIASES = {
     "total_revenue": ("total_revenue", "营业总收入", "总营收"),
     "net_profit": ("net_profit", "净利润"),
     "parent_net_profit": ("parent_net_profit", "归母净利润", "归属于母公司股东的净利润", "归属于母公司股东净利润", "归属于上市公司股东的净利润"),
-    "operating_cash_flow": ("operating_cash_flow", "经营活动现金流", "经营现金流"),
+    "operating_cash_flow": ("operating_cash_flow", "经营活动产生的现金流量净额", "经营活动现金流", "经营现金流"),
     "price": ("price", "价格", "股价", "现价"),
     "previous_close": ("previous_close", "昨收", "前收"),
     "price_change": ("price_change", "涨跌额", "涨跌金额"),
@@ -121,6 +121,10 @@ def _metric_terms(metric: str) -> tuple[str, ...]:
 
 def _mentions_metric(metric: str, claim_text: str) -> bool:
     text = (claim_text or "").casefold()
+    if metric.startswith("operating_cash_flow") and re.search(r"现金流[入出]|现金流量流[入出]", text):
+        return False
+    if metric in {"net_profit", "parent_net_profit", "net_profit_growth", "parent_net_profit_growth"} and re.search(r"扣非|扣除非经常性损益", text):
+        return False
     total_revenue = any(term in text for term in ("营业总收入", "总营收", "total_revenue"))
     if (metric in {"revenue", "revenue_growth", "total_revenue", "total_revenue_growth"}
             and total_revenue and re.search(r"营业收入|(?<!总)营收", text)):

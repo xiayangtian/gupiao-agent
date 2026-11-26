@@ -753,7 +753,7 @@ def _build_langgraph_request(
     decision: IntentDecision, policy: ToolPolicy, source_mode: str,
     priority_report_id: str | None, history: Sequence[Mapping[str, Any]],
     control: ChatRunControl | None,
-    requested_tasks: tuple[str, ...] = (),
+    requested_tasks: tuple[str, ...] = (), answer_depth: str = "",
 ) -> tuple[AgentGraphRuntime, Dict[str, Any], ToolPolicy, str] | None:
     """Build a request-scoped graph only for complete, non-market/non-research routes."""
     store = agent_graph_checkpoint_store
@@ -807,6 +807,7 @@ def _build_langgraph_request(
         history=history,
         requested_tasks=requested_tasks,
     )
+    state["answer_depth"] = answer_depth
     return runtime, state, graph_policy, route
 
 
@@ -4217,7 +4218,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         session_id=sid, run_id=run_id, question=body.question, scope=scope,
                         decision=decision, policy=policy, source_mode=graph_source_mode,
                         priority_report_id=priority_report_id, history=graph_history, control=graph_control,
-                        requested_tasks=intent_analysis.requested_tasks,
+                        requested_tasks=intent_analysis.requested_tasks, answer_depth=answer_depth,
                     )
                 except Exception as exc:
                     logger.warning("chat_graph_route_unavailable run_id=%s error_type=%s", run_id, type(exc).__name__)

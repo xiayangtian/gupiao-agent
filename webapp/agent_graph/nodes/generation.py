@@ -42,7 +42,7 @@ def generate_direct_knowledge(state: dict[str, Any], *, model: Any) -> dict[str,
     updated_budget["model_calls"] = budget.get("model_calls", 0) + 1
     question = state["question"]
     system = _DIRECT_KNOWLEDGE_SYSTEM + "\n" + answer_depth_instruction(
-        resolve_answer_depth(question), brief_requested=is_brief_answer_requested(question),
+        state.get("answer_depth") or resolve_answer_depth(question), brief_requested=is_brief_answer_requested(question),
         web_search_available=False,
     )
     system += "\n" + analysis_task_instruction(tuple(state.get("requested_tasks", ())))
@@ -94,8 +94,8 @@ def generate_rag_candidate(state: dict[str, Any], *, model: Any, rag_qa: Any) ->
     updated_budget = dict(budget)
     updated_budget["model_calls"] = budget.get("model_calls", 0) + 1
     from financial_report_fetcher.rag.qa import SYSTEM_PROMPT_TEMPLATE
-    system = SYSTEM_PROMPT_TEMPLATE.format(context="") + "\\n" + answer_depth_instruction(
-        resolve_answer_depth(state["question"]),
+    system = SYSTEM_PROMPT_TEMPLATE.format(context="") + "\n" + answer_depth_instruction(
+        state.get("answer_depth") or resolve_answer_depth(state["question"]),
         brief_requested=is_brief_answer_requested(state["question"]),
         web_search_available=False,
     )

@@ -15,7 +15,7 @@ from webapp.agent_graph.tools import ControlledToolRegistry
 from webapp.chat_execution import project_sources
 from webapp.chat_facts import detect_conflicts
 from webapp.chat_models import Fact, Scope, ToolPolicy
-from webapp.chat_answer_depth import analysis_task_instruction
+from webapp.chat_answer_depth import analysis_task_instruction, answer_depth_instruction, resolve_answer_depth, is_brief_answer_requested
 
 
 _BEARER_RE = re.compile(r"(?i)\bbearer\s+[^\s,;]+")
@@ -81,7 +81,13 @@ def generate_with_tools(state: dict[str, Any], *, model: Any, registry: Controll
         and bool(registry.model_tools)
     )
     model_tools = registry.model_tools if allow_tools else []
-    messages = [SystemMessage(content=_SYSTEM_PROMPT + "\n" + analysis_task_instruction(tuple(state.get("requested_tasks", ()))))]
+    question = state["question"]
+    depth = state.get("answer_depth") or resolve_answer_depth(question)
+    guidance = answer_depth_instruction(depth, brief_requested=is_brief_answer_requested(question))
+    if allow_tools and depth != "direct":
+        guidance += "若一个关键缺口会改变判断，优先用剩余授权调用核查它；已有足够证据时直接回答。"
+    messages = [SystemMessage(content="\n".join((_SYSTEM_PROMPT, guidance,
+                analysis_task_instruction(tuple(state.get("requested_tasks", ()))))))]
     messages.extend(convert_to_messages(state.get("history", [])))
     messages.append(HumanMessage(content=state["question"]))
     messages.extend(_transcript_messages(state.get("tool_transcript", [])))

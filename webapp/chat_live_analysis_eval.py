@@ -262,7 +262,21 @@ class BudgetedProxy:
                 return attribute(*args, **kwargs)
             previous = _set_kind(self._kind)
             try:
-                return attribute(*args, **kwargs)
+                result = attribute(*args, **kwargs)
+                if name == "chat_stream":
+                    def attributed_stream():
+                        iterator = iter(result)
+                        while True:
+                            outer = _set_kind(self._kind)
+                            try:
+                                item = next(iterator)
+                            except StopIteration:
+                                return
+                            finally:
+                                _set_kind(outer)
+                            yield item
+                    return attributed_stream()
+                return result
             finally:
                 _set_kind(previous)
 
@@ -549,6 +563,19 @@ class PhysicalRequestGuard:
             guard._record(host)
             return original(session_adapter, request, *args, **kwargs)
 
+        import httpx
+
+        self._original_httpx = httpx.HTTPTransport.handle_request
+        original_httpx = self._original_httpx
+        model_host = urlsplit(resolve_model_credentials()[0]).hostname
+
+        def counted_httpx(transport, request):
+            host = request.url.host
+            guard._ledger.reserve("answer_model" if host == model_host else _current_kind())
+            guard._record(host)
+            return original_httpx(transport, request)
+
+        httpx.HTTPTransport.handle_request = counted_httpx
         HTTPAdapter.send = counted  # type: ignore[method-assign]
         return self
 
@@ -556,6 +583,8 @@ class PhysicalRequestGuard:
         if self._original is not None:
             from requests.adapters import HTTPAdapter
 
+            import httpx
+            httpx.HTTPTransport.handle_request = self._original_httpx
             HTTPAdapter.send = self._original  # type: ignore[method-assign]
             self._original = None
 

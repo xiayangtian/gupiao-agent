@@ -123,7 +123,7 @@ class FactNormalizer:
             "revenue": ("营业收入", "营收"),
             "total_revenue": ("营业总收入", "总营收"),
             "net_profit": ("净利润",),
-            "operating_cash_flow": ("经营活动现金流", "经营现金流"),
+            "operating_cash_flow": ("经营活动产生的现金流量净额", "经营活动现金流", "经营现金流"),
             "roe": ("净资产收益率", "ROE"),
             "gross_margin": ("毛利率",),
         }
@@ -148,6 +148,11 @@ class FactNormalizer:
             if len(metric_matches) != 1:
                 continue
             metric = metric_matches[0]
+            # Gross receipts/payments and adjusted earnings are separate metrics.
+            if metric == "operating_cash_flow" and re.search(r"现金流[入出]|现金流量流[入出]", clause):
+                continue
+            if metric == "net_profit" and re.search(r"扣非|扣除非经常性损益", clause):
+                continue
             attributable_pattern = r"归母净利润|归属于(?:(?:上市公司)?母公司(?:所有者|股东)?|上市公司股东)(?:的)?净利润"
             parent_attributable = bool(re.search(attributable_pattern, clause))
             if metric == "net_profit" and parent_attributable:
