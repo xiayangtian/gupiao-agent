@@ -518,7 +518,7 @@ def test_short_cause_followup_preserves_prior_market_and_window():
     assert result.window_origin == "inherited"
     assert "A股" in result.effective_question
     classified = resolve_chat_request(
-        "分析下原因", ScopeRequest.auto(), None, NOW,
+        "为什么涨这么多，是什么原因", ScopeRequest.auto(), None, NOW,
         analysis=_analysis("market_analysis", "none", "", "attribution"),
         previous_context=previous,
     )

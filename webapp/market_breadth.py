@@ -388,3 +388,19 @@ def get_market_snapshot(trade_date: str, *, timeout_seconds: float = _SNAPSHOT_F
             "status": "unavailable", "trade_date": trade_date, "as_of": "",
             "limitations": f"全市场快照超过 {int(timeout_seconds)} 秒等待上限；后台获取可能仍在进行",
         }
+
+_index_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="index-provider")
+_index_slots = threading.BoundedSemaphore(2)
+
+
+def bounded_index_fetch(fetch: Callable[[], Any], timeout: float = 6) -> Any:
+    """Bound caller latency and prevent hung providers from accumulating workers."""
+    if not _index_slots.acquire(blocking=False):
+        raise TimeoutError("index_provider_busy")
+    try:
+        future = _index_executor.submit(fetch)
+    except BaseException:
+        _index_slots.release()
+        raise
+    future.add_done_callback(lambda _: _index_slots.release())
+    return future.result(timeout=timeout)

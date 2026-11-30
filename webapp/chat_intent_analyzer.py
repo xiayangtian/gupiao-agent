@@ -29,6 +29,21 @@ requested_tasks 只列出用户本轮明确要求回答的子问题；无法确�
 非金融请求的 task_kind 必须为 none；复杂金融研究可在 financial_knowledge 下使用 research。不要输出 Markdown、额外字段、来源计划或解释。"""
 
 
+def is_daily_market_request(question: str) -> bool:
+    return bool(re.fullmatch(
+        r"(?:请|帮我)?(?:分析|看看|复盘)(?:一下|下)?(?:今天|今日)(?:a股|大盘|股市)?行情"
+        r"(?:[，,；;]?(?:为什么|为何)(?:突然)?(?:暴涨|暴跌|大涨|大跌|上涨|下跌)(?:了)?)?[？?。！!]*",
+        re.sub(r"\s+", "", question), re.I,
+    ))
+
+
+def is_move_cause_followup(question: str) -> bool:
+    return bool(re.fullmatch(
+        r"(?:为什么|为何)(?:突然)?(?:涨|跌)(?:了)?(?:这么多|那么多|这么猛|这么快)?"
+        r"(?:[，,]?(?:是)?什么原因)?[？?。！!]*", question.strip(),
+    ))
+
+
 def _clear_broad_market_fallback(question: str) -> ChatIntentAnalysis | None:
     """Only recover unambiguous, subject-free broad-market requests on model failure."""
     text = re.sub(r"\s+", "", question).strip("？?！!。.")

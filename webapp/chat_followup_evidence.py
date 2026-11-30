@@ -6,7 +6,10 @@ load the run from the same server-owned session and explicitly opt in to reuse.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from webapp.source_runtime import SourceCoverage, SourceResult
 from collections.abc import Mapping, Sequence
 
 from webapp.chat_facts import detect_conflicts
@@ -172,3 +175,36 @@ def select_followup_evidence(
     selected_tools = tuple(tool for tool in tools if tool.source_id in used_ids)
     return InheritedEvidence(previous.id, tuple(selected.values()), (), selected_tools,
                              () if selected else ("no_eligible_facts",))
+
+def reusable_daily_index_sources(evidence: InheritedEvidence, day: date, now: datetime) -> tuple[SourceResult, ...]:
+    """Restore complete dated pairs. An intraday observation expires after two minutes."""
+    close = datetime.combine(day, time(15), ZoneInfo("Asia/Shanghai"))
+    expected = {"sh000001", "sz399001", "sz399006", "sh000688"}
+    results = {}
+    for tool in evidence.tool_artifacts:
+        try:
+            fetched = datetime.fromisoformat(tool.fetched_at)
+        except ValueError:
+            continue
+        if (fetched.tzinfo is None or fetched > now or tool.status != "success"
+                or (fetched < close and (now >= close or now - fetched > timedelta(minutes=2)))):
+            continue
+        rows = sorted((fact for fact in evidence.facts if fact.metric == "index_close"
+                       and any(e.startswith(tool.source_id + ":") for e in fact.evidence_ids)),
+                      key=lambda fact: fact.period)
+        if len(rows) != 2:
+            continue
+        first, last = rows
+        code = last.company_code
+        if (code not in expected or first.company_code != code or first.period >= last.period
+                or last.period != day.isoformat() or code in results):
+            return ()
+        bars = tuple({"symbol": code, "date": f.period, "close": f.value, "kline_period": "day"}
+                     for f in rows)
+        results[code] = SourceResult(
+            tool.source_id, tool.provider, tool.tool_name, "market", tool.status, as_of=tool.as_of,
+            fetched_at=tool.fetched_at, payload=bars, facts=tuple(rows), tool_artifacts=(tool,),
+            coverage=SourceCoverage(returned_rows=2, query_window="今日",
+                                    data_window=f"{first.period}至{last.period}"),
+        )
+    return tuple(results.values()) if results.keys() == expected else ()

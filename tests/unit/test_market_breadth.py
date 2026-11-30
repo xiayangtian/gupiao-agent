@@ -425,3 +425,18 @@ def test_production_pool_can_verify_one_side_without_promoting_truncated_other()
     assert result['pool_down_total_verified'] is False and result['limit_down_count'] is None
     assert result['limit_down_sample_count'] == 1
     assert '不能代表全市场总数' in result['limitations']
+
+
+def test_index_provider_wait_is_bounded_and_worker_recovers():
+    import threading
+    from concurrent.futures import TimeoutError
+    import pytest
+    from webapp.market_breadth import bounded_index_fetch
+
+    released = threading.Event()
+    try:
+        with pytest.raises(TimeoutError):
+            bounded_index_fetch(lambda: released.wait(1), timeout=0.01)
+        assert bounded_index_fetch(lambda: {"bars": []}, timeout=1) == {"bars": []}
+    finally:
+        released.set()

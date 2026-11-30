@@ -1542,3 +1542,18 @@ def test_answer_from_context_exposes_source_coverage_and_failed_optional_sources
     assert "已达到返回上限，总量未知" in prompt
     assert "状态=failed" in prompt
     assert "错误类别=timeout" in prompt
+
+
+@pytest.mark.parametrize("raw", [
+    '{"answer":"主要指数同涨，成长方向领涨。","claims":null}',
+    '```markdown\n主要指数同涨，成长方向领涨。\n```',
+])
+def test_qualitative_recap_accepts_wrapped_prose_without_inventing_claims(raw):
+    from webapp.source_runtime import AnswerContext, SourceResult
+    events = list(RagQA(object(), FakeAIStream(answer=raw)).answer_from_context(
+        "分析今日a股行情", context=AnswerContext(sources=(SourceResult("test", "tencent", "kline", "market", "failed"),)), market_analysis=True,
+        market_intent="market_recap", market_window=object(),
+    ))
+    assert events[-1]["answer"] == "主要指数同涨，成长方向领涨。"
+    assert events[-1]["market_claims"] == []
+    assert events[-1]["market_draft_error"] == ""

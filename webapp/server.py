@@ -90,7 +90,7 @@ from .chat_execution import (
     market_task_status, project_sources, resolve_answer_status,
 )
 from .chat_intent import ChatIntentAnalysis
-from .chat_intent_analyzer import ChatIntentAnalysisError, ChatIntentAnalyzer
+from .chat_intent_analyzer import ChatIntentAnalysisError, ChatIntentAnalyzer, is_daily_market_request, is_move_cause_followup
 from .chat_request_resolution import (
     Clarification, ResolvedRequest, resolve_chat_request, serialize_market_window, _pending_is_fresh,
 )
@@ -98,13 +98,14 @@ from .chat_runs import ChatEventChannel, ChatRunCancelled, ChatRunControl, ChatR
 from .source_adapters import SourceAccess
 from .source_runtime import AnswerContext, SourceCall, SourceCoverage, SourceResult, SourceRuntime
 from .search_usage_store import SearchUsageStore
+from .chat_followup_evidence import reusable_daily_index_sources, select_session_followup_evidence
 from .chat_facts import FactNormalizer, derive_available_facts, detect_conflicts
 from .chat_models import (
     SUPPLEMENT_MAX_CANDIDATES, AnswerRun, EvidenceArtifact, Fact, IndustryRef, IntentDecision,
     Scope, SourcePolicy, ToolPolicy, VerificationIssue, VerificationReport,
 )
 from .market_answer_evidence import parse_market_answer_draft, validate_market_answer_claims
-from .chat_policy import ToolAvailability, ToolPolicyResolver
+from .chat_policy import QuestionRouter, ToolAvailability, ToolPolicyResolver
 from .execution_plan import ExecutionPlan, ExecutionStep
 from .execution_planner import ExecutionPlanner, PlanningCapabilities, PlanningResult, safe_market_plan
 from .execution_executor import (
@@ -117,7 +118,7 @@ from .chat_verifier import (
 )
 from .chat_scope import ScopeRequest, ScopeResolution, ScopeResolver
 from .chat_time import MarketWindow, resolve_financial_period, resolve_financial_period_range, resolve_market_window, select_market_bars
-from .market_breadth import get_market_snapshot, load_a_share_index_kline
+from .market_breadth import bounded_index_fetch, get_market_snapshot, load_a_share_index_kline
 from .chat_store import ChatStore, ChatStoreReadOnlyError
 from .agent_graph.builder import build_agent_graph, build_general_chat_graph, build_market_graph
 from .agent_graph.nodes.intake import prepare_agent_graph_state
@@ -914,11 +915,17 @@ def _market_graph_callbacks(
 
     def synthesize(state: Mapping[str, Any]) -> Mapping[str, Any]:
         sources = sources_from_state(state)
-        if market_task_status(market_intent, scope, market_window, sources, "passed") == "failed":
+        if (market_task_status(market_intent, scope, market_window, sources, "passed") == "failed"
+                and not any(a.source == "web" for a in project_sources(sources, scope).artifacts)):
             return {"answer": "本轮未取得与请求对象和时间范围匹配的可核验行情数据。",
                     "market_claims": [], "market_draft_error": "", "model": ""}
         context, _facts = visible_context(sources)
+        if context.required_missing and any(a.source == "web" for a in project_sources(sources, scope).artifacts):
+            context = replace(context, required_missing=False)
         answer_question = question
+        local_now = dt.datetime.now(ZoneInfo("Asia/Shanghai"))
+        if market_window.end_date == local_now.date() and local_now.hour < 15:
+            answer_question += "\n当前尚未收盘，今日行情只按抓取时点的盘中参考值解释，不能写成收盘定论。"
         if market_task_status(market_intent, scope, market_window, sources, "passed") == "partial":
             answer_question += "\n\n服务端限制：行情证据仅覆盖列明的主体、日期和来源；不得推断未覆盖时段或把指数样本表述为整体市场广度。"
         answerer = getattr(chat_qa, "answer_from_context", None)
@@ -984,6 +991,9 @@ def _market_graph_callbacks(
             report = VerificationReport("partial", tuple(combined), report.supported_fact_ids)
         verification = report.status
         source_status = market_task_status(market_intent, scope, market_window, sources, verification)
+        if (source_status == "failed" and verification in {"passed", "partial"}
+                and any(a.source == "web" for a in project_sources(sources, scope).artifacts)):
+            source_status = "partial"
         answer_status = resolve_answer_status(
             stopped=False, failed=source_status == "failed", waiting_consent=False,
             required_missing=False,
@@ -1134,7 +1144,7 @@ def _run_market_plan_graph(
                         sources.append(source_result_from_state(raw_source))
     for step in plan.steps:
         if step.kind == "answer":
-            status = "pending" if required_missing or final_state.get("answer_status") in {"stopped", "failed"} else "completed"
+            status = "pending" if final_state.get("answer_status") in {"stopped", "failed"} else "completed"
             step_rows.append(ExecutionStepResult(step.id, step.kind, status))
     graph_failed = (
         final_state.get("route") != "market_graph" or bool(final_state.get("market_error_code"))
@@ -3768,7 +3778,15 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             "financial_period": pending.get("financial_period", ""),
         }, ensure_ascii=False))
     try:
-        intent_analysis = _analyze_chat_intent(original_question, "\n".join(intent_context_parts))
+        if is_daily_market_request(original_question) and not body.focus_report and not pending:
+            intent_analysis = ChatIntentAnalysis("market_analysis", "broad_market", "", "", "recap", "今日", False, "")
+        elif (previous_context and previous_context.source_mode == "market_recap"
+              and previous_context.market_window and not pending and not body.focus_report
+              and is_move_cause_followup(original_question)):
+            intent_analysis = ChatIntentAnalysis("market_analysis", "none", "", "", "attribution", "", False, "",
+                                                 context_relation="follow_up", inherit_fields=("subject", "market_window"))
+        else:
+            intent_analysis = _analyze_chat_intent(original_question, "\n".join(intent_context_parts))
     except ChatIntentAnalysisError:
         await asyncio.to_thread(_prepare_chat_memory, original_question, "unknown")
         logger.warning("chat_intent_analysis_failed run_id=%s", run_id)
@@ -3829,6 +3847,8 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     resolved_request = resolve_chat_request(
         context_resolution.question, scope_request, pending, request_now,
         analysis=intent_analysis, previous_context=previous_context,
+        inherited_broad_subject=(context_resolution.subject_kind == "broad_market"
+                                 and "subject" in context_resolution.inherited_fields),
     )
     if isinstance(resolved_request, ResolvedRequest) and context_resolution.market_window is not None:
         resolved_request = replace(resolved_request, market_window=context_resolution.market_window,
@@ -4431,6 +4451,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         normalizer = EvidenceNormalizer()
         pump = _SseEventPump(asyncio.get_running_loop(), "流式问答", run_id=run_id)
         saved = False
+        reused_market_run = ""
         research_run_id = ""
 
         def _persist(status: str, content: str = "", supplement=None, *, research_run_id: str = "",
@@ -4443,6 +4464,8 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 status=status, content=content, supplement=supplement,
                 research_run_id=research_run_id, research_summary=research_summary,
             )
+            if reused_market_run:
+                run = replace(run, inherited_from_run_ids=(reused_market_run,))
             run = finalize_multi_task_coverage(
                 run, intent_analysis.requested_tasks, category=intent_analysis.category,
             )
@@ -4603,11 +4626,12 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         source, selection = _kline_source(company_code)
                         selected["selection"] = selection
                         return source
-                    result = execute_source(runtime, call, invoke, fetched_at=fetched())
+                    result = execute_source(runtime, call, lambda: bounded_index_fetch(invoke), fetched_at=fetched())
                     selection = selected.get("selection")
                     return replace(result, status="partial") if selection and selection.status == "partial" and result.status == "success" else result
 
                 def indices(_question, _scope):
+                    nonlocal reused_market_run
                     results = []
                     symbols = ("sh000001", "sz399001", "sz399006", "sh000688")
                     daily_recap = bool(
@@ -4661,6 +4685,17 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                             "coverage_status": selection.status,
                         }
 
+                    if daily_recap and previous_context and resolved_request.window_origin == "inherited":
+                        inherited = select_session_followup_evidence(
+                            history, origin_run_id=previous_context.run_id, current_scope=scope,
+                            requested_period=None, window=market_window, now=request_now,
+                            refresh_current=False, allowed_source_kinds=frozenset({"market_indices"}),
+                        )
+                        cached = reusable_daily_index_sources(inherited, market_window.end_date, request_now)
+                        if cached:
+                            reused_market_run = inherited.origin_run_id
+                            market_index_dates.add(market_window.end_date.isoformat())
+                            return tuple(cached)
                     if daily_recap:
                         end_date = market_window.end_date
                         start_date = (market_window.start_date or end_date) - dt.timedelta(days=10)
@@ -4704,7 +4739,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                                     )
 
                                 try:
-                                    result = execute_source(runtime, call, invoke, fetched_at=fetched())
+                                    result = execute_source(runtime, call, lambda: bounded_index_fetch(invoke), fetched_at=fetched())
                                 except (ChatRunCancelled, ChatRunDeadlineExceeded):
                                     return tuple(results)
                                 selection = selected.get("selection")
@@ -4806,12 +4841,24 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                         query = normalize_search_query(fallback_search_query(question, previous_context))
                     if not query:
                         query = normalize_search_query(question)
-                    return _execute_routed_web_search(
-                        runtime, query,
-                        DeepSeekWebSearch(timeout=getattr(cfg, "web_search_timeout", 15)),
-                        TavilyWebSearch(timeout=getattr(cfg, "web_search_timeout", 15)),
-                        _search_usage_store(), fetched_at=fetched(), run_id=run_id,
-                    )
+                    attribution_day = (market_window.end_date if route.intent == "market_recap" and market_window
+                                       and QuestionRouter.is_market_attribution(question) else None)
+                    if attribution_day:
+                        query = normalize_search_query(f"{attribution_day.isoformat()} A股 {query} 领涨行业 当日政策公告")
+                    deepseek = DeepSeekWebSearch(timeout=getattr(cfg, "web_search_timeout", 15))
+                    tavily = TavilyWebSearch(timeout=getattr(cfg, "web_search_timeout", 15))
+                    usage_store = _search_usage_store()
+                    first = _execute_routed_web_search(runtime, query, deepseek, tavily, usage_store, fetched(), run_id)
+                    if not attribution_day or first.error_code == "budget_exhausted":
+                        return first
+                    day = attribution_day.isoformat()
+                    if any(a.url and (a.published_at.startswith(day) or day in a.snippet[:160])
+                           for a in project_sources((first,), scope).artifacts):
+                        return first
+                    # 日期不明的网页可作背景；再用冻结日期查询权威盘面报道。
+                    focused = f"{day} A股盘面 行业涨跌 成交额 交易所公告 证券时报 上海证券报"
+                    second = _execute_routed_web_search(runtime, focused, deepseek, tavily, usage_store, fetched(), run_id)
+                    return (first, second)
 
                 def report_execution_step(phase, step):
                     pump.put({"type": f"execution_step_{phase}", "id": step.id,
@@ -5399,7 +5446,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                             route.intent, scope, market_window, state.source_results, verification_status,
                         )
                         if state.market_evidence_status == "failed":
-                            status = "partial" if knowledge_mode else "failed"
+                            status = "partial" if knowledge_mode or any(a.source == "web" for a in state.evidence_artifacts) else "failed"
                             if not answer.strip():
                                 answer = (
                                     "未取得与本次请求的主体和时间范围匹配的可核验行情数据；"

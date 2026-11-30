@@ -8,7 +8,7 @@ from typing import Any, Literal, Mapping
 
 from webapp.chat_followups import PreviousTurnContext, is_context_only_followup
 from webapp.chat_intent import ChatIntentAnalysis
-from webapp.chat_intent_analyzer import _clear_broad_market_fallback
+from webapp.chat_intent_analyzer import _clear_broad_market_fallback, is_daily_market_request, is_move_cause_followup
 from webapp.chat_policy import QuestionRoute, QuestionRouter
 from webapp.chat_scope import ScopeRequest
 from webapp.chat_time import (
@@ -330,6 +330,7 @@ def resolve_chat_request(
     *,
     analysis: ChatIntentAnalysis,
     previous_context: PreviousTurnContext | None = None,
+    inherited_broad_subject: bool = False,
 ) -> ResolvedRequest | Clarification:
     """Freeze intent/window/source families using only this turn and a trusted slot.
 
@@ -406,7 +407,8 @@ def resolve_chat_request(
         and analysis.category in {"unclear", "market_analysis"}
         and analysis.subject_kind in {"none", "broad_market"}
         and not analysis.stock_code and not analysis.subject_name
-        and re.fullmatch(r"(?:请|帮我)?(?:分析|解释|说)(?:一下|下)?(?:其|这个|这次|背后的)?原因(?:呢|吗)?[？?。!！]*", text)
+        and ((inherited_broad_subject and analysis.task_kind == "attribution")
+             or is_move_cause_followup(text) or re.fullmatch(r"(?:请|帮我)?(?:分析|解释|说)(?:一下|下)?(?:其|这个|这次|背后的)?原因(?:呢|吗)?[？?。!！]*", text))
     )
     contextual_window_update = bool(previous_market_route and (
         orphan_horizon or (generic_market and not explicit_overseas) or previous_company_followup
@@ -452,7 +454,7 @@ def resolve_chat_request(
     attribution = analysis.category == "market_analysis" and (
         analysis.task_kind in {"attribution", "event"} or QuestionRouter.is_market_attribution(text)
     )
-    if attribution and not implicit_market_attribution and not previous_company_followup and not short_cause_followup:
+    if attribution and not is_daily_market_request(text) and not implicit_market_attribution and not previous_company_followup and not short_cause_followup:
         # Keep explicit causes on the approved web-only path even if the model
         # labels them recap, or a previous market turn would otherwise win.
         # A short follow-up to a resolved equity retains its price-series scope.

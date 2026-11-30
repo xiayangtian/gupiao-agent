@@ -170,6 +170,26 @@ def _market_indices_fallback(context: AnswerContext, question: str = "") -> Opti
             judgment = "样本指数表现有差异。"
         if judgment and weakest[4] != strongest[4] and not (weakest[4] < 0 < strongest[4]):
             judgment += f"其中{weakest[0]}相对最弱，{strongest[0]}相对最强。"
+        if (question and len(comparisons) == len(index_names) and not recent_moves
+                and re.search(r"分析|为什么|为何|原因", question) and weakest[4] != strongest[4]):
+            evidence = "；".join(
+                f"{name}在{end}相对{start}的指数涨跌幅为{change * 100:+.2f}%"
+                for name, start, end, _, change in (strongest, weakest)
+            )
+            direction = ("涨势" if weakest[4] >= 0 else "跌势" if strongest[4] <= 0 else "走势")
+            day = strongest[2]
+            news = next((a for source in context.sources if source.category == "web"
+                         and source.status in {"success", "partial"} for a in source.artifacts
+                         if a.source == "web" and a.availability == "available" and a.url
+                         and a.title and len(a.title) <= 100 and (a.published_at.startswith(day)
+                         or day in a.snippet[:160]) and any(term in a.title for term in
+                         ("领涨", "领跌", "活跃", "走强", "走弱", "盘面", "涨跌", "开盘"))), None)
+            report = (f" 同期盘面报道《{news.title}》可用于核对行业表现；报道本身不足以证明涨跌由某一消息触发。"
+                      if news else "")
+            return (f"外部参考：{judgment}{evidence}。" + report +
+                    f"从指数构成看，{direction}的力度并不一致，单看上证指数会漏掉其他指数的弹性差异。"
+                    "要判断这次变化由少数权重股带动，还是多数行业共同参与，还需比较行业贡献与个股涨跌分布。"
+                    "当前可核验的指数数据能说明谁领涨、谁落后，具体触发因素仍需与异动时间吻合的公告或报道佐证。")
     if (len(recent_moves) >= 2 and len(recent_moves) == len(comparisons)
             and len({row[1:5] for row in recent_moves}) == 1
             and all(row[4] < 0 for row in comparisons)):
@@ -961,13 +981,12 @@ class RagQA:
                 "解释行情时按问题选择有意义的比较。区间收益与距峰值回撤分开，"
                 "只有首尾观测时不能还原中间路径。阶段判断应与可见证据的时间跨度相称。"
             )
-            if (re.search(r"判断|修复|走弱|见底|反转|企稳|改变|观察|关注|看什么", question)
-                    and not re.search(r"多少|百分比|涨跌幅|点位|列出|表格|数值|回撤幅度", question)):
+            if not re.search(r"多少|百分比|涨跌幅|点位|列出|表格|数值|回撤幅度", question):
                 qualitative_recap = True
                 system += (
                     "这是判断型复盘。正文用自然语言说明相对强弱、区间与末段是否背离、"
-                    "对提问的含义和下一项可观察的信号。使用指数中文名称；"
-                    "本轮正文不逐项报数，用方向和比较关系解释所见事实，避免复制数据表。"
+                    "对提问的含义和下一项可观察的信号。先检查用户所述涨跌方向是否成立，再以同期消息解释；事后消息不能作为触发原因，涨跌停池不能代替全市场广度。只有指数数据时写“主要指数同涨或同跌”，禁止写“普涨、普跌”。新闻解释需指明具体来源和时间，区分盘面报道与触发事件。只有媒体报道时使用“据某媒体报道”，不得称政策已经官方核实。行情接口失败时，可用带明确时点的网页报道说明该时点的走势，不能推及全天。报道发布日期和行情发生日期必须分开，今日发表的上周五复盘只能解释上周五；找不到今日实际走势时先说明无法确认用户所述涨跌。仅凭缩量不能断定存量资金轮动，缺少行业贡献时不能断定银行分流科技资金。时间不明或来源矛盾时，只报告各来源的说法与差异，不自行选择其一为事实。使用指数中文名称；"
+                    "本轮正文不逐项报数，用方向和比较关系解释所见事实，避免复制数据表。也不要把具体数字改写成中文数词来绕过数字核验；没有对应结构化事实时不报精确数值。"
                     "用两到三段完整中文短文回答，总长约三百字。首问先判断并给依据，追问先回答新问题。不要写表格、具体金额、点位或百分比。"
                 )
         if market_mode and not qualitative_recap:
@@ -1070,12 +1089,18 @@ class RagQA:
                         from webapp.chat_verifier import _iter_claims
                         if not isinstance(raw_draft, str):
                             raise ValueError("qualitative_draft_invalid")
-                        if not raw_draft.lstrip().startswith(("{", "```")):
-                            # Preserve complete qualitative sentences; numeric assertions
-                            # require the structured market-claim path.
-                            sentences = re.findall(r"[^。！？\n]+[。！？]?|\n+", raw_draft)
-                            prose = "".join(part for part in sentences if next(_iter_claims(part), None) is None)
-                            raw_draft = json.dumps({"answer": prose.strip(), "claims": []}, ensure_ascii=False)
+                        fenced = re.fullmatch(r"\s*```(?:json|markdown|text)?\s*\n([\s\S]*?)\n```\s*", raw_draft)
+                        if fenced:
+                            raw_draft = fenced.group(1)
+                        if raw_draft.lstrip().startswith("{"):
+                            decoded = json.loads(raw_draft)
+                            raw_draft = decoded.get("answer") if isinstance(decoded, dict) else None
+                            if not isinstance(raw_draft, str):
+                                raise ValueError("qualitative_draft_invalid")
+                        # Numeric statements still require the structured claim path.
+                        sentences = re.findall(r"[^。！？\n]+[。！？]?|\n+", raw_draft)
+                        prose = "".join(part for part in sentences if next(_iter_claims(part), None) is None)
+                        raw_draft = json.dumps({"answer": prose.strip(), "claims": []}, ensure_ascii=False)
                     parsed_draft = parse_market_answer_draft(raw_draft)
                 except ValueError:
                     final_event = {**initial_event, "type": "done", "answer": "",

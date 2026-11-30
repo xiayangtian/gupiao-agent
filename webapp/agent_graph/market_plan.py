@@ -55,7 +55,7 @@ def build_market_plan(
         if used + costs.get("web_search", 1) <= max_external_calls:
             search = ExecutionStep("web_enrichment", "web_search", False)
             steps[-1] = replace(answer, depends_on=tuple(dict.fromkeys((*answer.depends_on, search.id))))
-            steps.insert(-1, search)
+            steps.insert(0 if intent == "market_recap" else len(steps) - 1, search)
 
     plan = ExecutionPlan(
         objective="按已确认的行情对象和时间窗口分析", source_mode=source_mode,

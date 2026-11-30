@@ -152,3 +152,11 @@ def test_direct_knowledge_uses_general_knowledge_verification_without_citations(
     assert result["verification_report"]["status"] == "passed"
     assert result["evidence_artifacts"] == []
     assert result["facts"] == []
+
+
+def test_blocked_market_cause_followup_withdraws_dependent_explanation():
+    state = _state("营业收入增长到999亿元，因此推动了大涨。", source_mode="general_knowledge")
+    state["question"] = "为什么涨这么多，是什么原因"
+    result = verify_answer_candidate(state, services={})
+    assert result["verification_report"]["status"] == "blocked"
+    assert "999" not in result["candidate_answer"]

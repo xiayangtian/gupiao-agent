@@ -139,3 +139,21 @@ def test_different_subject_or_failed_run_never_inherits():
     equity = replace(Scope.company_only("600900", "合成公司"), source_policy=POLICY)
     assert not select(prior, current_scope=equity).facts
     assert not select(replace(prior, status="failed")).facts
+
+
+def test_intraday_snapshot_must_be_complete_recent_and_before_the_same_close():
+    from datetime import timedelta
+    from webapp.chat_followup_evidence import InheritedEvidence, reusable_daily_index_sources
+
+    observed = NOW.replace(hour=11)
+    original = previous_run()
+    facts, tools = [], []
+    for symbol in ("sh000001", "sz399001", "sz399006", "sh000688"):
+        tools.append(replace(original.tool_artifacts[0], source_id=symbol, fetched_at=observed.isoformat()))
+        for fact in original.facts[:2]:
+            facts.append(reidentify(replace(fact, company_code=symbol, evidence_ids=(f"{symbol}:{fact.period}",))))
+    evidence = InheritedEvidence("prior", tuple(facts), (), tuple(tools), ())
+    assert len(reusable_daily_index_sources(evidence, DAY, observed + timedelta(minutes=1))) == 4
+    assert not reusable_daily_index_sources(evidence, DAY, observed + timedelta(minutes=3))
+    assert not reusable_daily_index_sources(evidence, DAY, NOW)
+    assert not reusable_daily_index_sources(replace(evidence, tool_artifacts=tuple(tools[:3])), DAY, observed)

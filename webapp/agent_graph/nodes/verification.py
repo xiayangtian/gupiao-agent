@@ -5,6 +5,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from webapp.chat_intent_analyzer import is_move_cause_followup
+from webapp.chat_policy import QuestionRouter
 from webapp.chat_evidence import EvidenceNormalizer
 from webapp.chat_facts import FactNormalizer, detect_conflicts
 from webapp.chat_models import (
@@ -132,6 +134,11 @@ def verify_answer_candidate(state: Mapping[str, Any], *, services: Any) -> dict[
 
     if web_source_missing:
         answer = "本轮未能取得可核验的公开来源，暂不对该事件作出结论。"
+        status = "partial"
+    elif (report.status == "blocked" and
+          (QuestionRouter.is_market_attribution(str(state.get("question", "")))
+           or is_move_cause_followup(str(state.get("question", ""))))):
+        answer = "本轮数字缺少与标的和日期匹配的证据，暂时无法据此判断涨跌原因。"
         status = "partial"
     elif enforce:
         answer = BLOCKED_ANSWER_NOTICE

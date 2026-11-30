@@ -349,7 +349,12 @@ class SourceRuntime:
                                  provider=call.provider, operation=call.operation, category=call.category,
                                  arguments_summary=arguments_summary,
                                  request_context=market_request_context(call))
-            except Exception:
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning(
+                    "source_call_failed provider=%s operation=%s error_type=%s",
+                    call.provider, call.operation, type(exc).__name__,
+                )
                 result = SourceResult(ledger_claim.call_id if ledger_claim else self._next_id(),
                                       call.provider, call.operation, call.category, "failed",
                                       error_code="source_failed", arguments_summary=arguments_summary,
