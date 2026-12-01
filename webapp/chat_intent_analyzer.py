@@ -37,6 +37,14 @@ def is_daily_market_request(question: str) -> bool:
     ))
 
 
+def is_market_evidence_followup(question: str) -> bool:
+    """Recognize a reference back to evidence without authorizing a new subject."""
+    return (len(question) <= 160
+            and any(word in question for word in ("刚才", "上面", "前面", "上述", "这个判断", "这个结论"))
+            and any(word in question for word in ("数据", "证据", "依据", "支撑", "支持"))
+            and not re.search(r"\d|美股|港股|黄金|原油|比特币|财报|营收|什么是|换", question))
+
+
 def is_move_cause_followup(question: str) -> bool:
     return bool(re.fullmatch(
         r"(?:为什么|为何)(?:突然)?(?:涨|跌)(?:了)?(?:这么多|那么多|这么猛|这么快)?"

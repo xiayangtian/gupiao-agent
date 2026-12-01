@@ -407,7 +407,7 @@ def resolve_chat_request(
         and analysis.category in {"unclear", "market_analysis"}
         and analysis.subject_kind in {"none", "broad_market"}
         and not analysis.stock_code and not analysis.subject_name
-        and ((inherited_broad_subject and analysis.task_kind == "attribution")
+        and ((inherited_broad_subject and analysis.task_kind in {"attribution", "recap"})
              or is_move_cause_followup(text) or re.fullmatch(r"(?:请|帮我)?(?:分析|解释|说)(?:一下|下)?(?:其|这个|这次|背后的)?原因(?:呢|吗)?[？?。!！]*", text))
     )
     contextual_window_update = bool(previous_market_route and (
@@ -461,7 +461,7 @@ def resolve_chat_request(
         route = QuestionRoute("general_web", route.requires_company, False)
     # Attribution needs fresh evidence even when referring to a previous chart.
     context_only_followup = (
-        not attribution and analysis.task_kind not in {"attribution", "event"}
+        not short_cause_followup and not attribution and analysis.task_kind not in {"attribution", "event"}
         and not pending_fresh and is_context_only_followup(text, previous_context)
     )
     if context_only_followup:

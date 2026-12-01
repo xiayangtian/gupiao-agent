@@ -90,7 +90,7 @@ from .chat_execution import (
     market_task_status, project_sources, resolve_answer_status,
 )
 from .chat_intent import ChatIntentAnalysis
-from .chat_intent_analyzer import ChatIntentAnalysisError, ChatIntentAnalyzer, is_daily_market_request, is_move_cause_followup
+from .chat_intent_analyzer import ChatIntentAnalysisError, ChatIntentAnalyzer, is_daily_market_request, is_move_cause_followup, is_market_evidence_followup
 from .chat_request_resolution import (
     Clarification, ResolvedRequest, resolve_chat_request, serialize_market_window, _pending_is_fresh,
 )
@@ -3787,6 +3787,16 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                                                  context_relation="follow_up", inherit_fields=("subject", "market_window"))
         else:
             intent_analysis = _analyze_chat_intent(original_question, "\n".join(intent_context_parts))
+            if (previous_context and previous_context.source_mode == "market_recap"
+                    and previous_context.market_window and not pending and not body.focus_report
+                    and is_market_evidence_followup(original_question)
+                    and intent_analysis.category in {"market_analysis", "financial_knowledge", "unclear"}
+                    and intent_analysis.subject_kind not in {"equity", "commodity", "overseas_market"}
+                    and not intent_analysis.stock_code):
+                intent_analysis = replace(intent_analysis, category="market_analysis", task_kind="recap",
+                                          subject_kind="none", subject_name="",
+                                          needs_clarification=False, clarification_question="",
+                                          context_relation="follow_up", inherit_fields=("subject", "market_window"))
     except ChatIntentAnalysisError:
         await asyncio.to_thread(_prepare_chat_memory, original_question, "unknown")
         logger.warning("chat_intent_analysis_failed run_id=%s", run_id)

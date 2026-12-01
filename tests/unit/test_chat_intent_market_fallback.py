@@ -51,3 +51,11 @@ def test_bare_index_model_failure_does_not_guess_market():
 def test_financial_followup_keeps_model_market_classification():
     payload = dict(category='market_analysis', subject_kind='broad_market', subject_name='', stock_code='', task_kind='recap', time_expression='', needs_clarification=False, clarification_question='')
     assert ChatIntentAnalyzer(lambda *_: payload).analyze('指数', '上一轮讨论大盘行情').category == 'market_analysis'
+
+
+def test_evidence_followup_does_not_capture_new_asset_or_definition():
+    from webapp.chat_intent_analyzer import is_market_evidence_followup
+    assert is_market_evidence_followup("你刚才说成长更弱，具体哪些数据支持？")
+    for question in ("什么是刚才说的证据？", "刚才的判断换成美股，有什么数据支持？",
+                     "刚才的判断用600519数据支持吗？", "分析今日行情"):
+        assert not is_market_evidence_followup(question)

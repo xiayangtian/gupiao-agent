@@ -1000,3 +1000,20 @@ def test_market_request_conflicting_with_whole_corpus_scope_clarifies():
     assert isinstance(result, Clarification)
     assert result.missing_field == "kind"
     assert "范围" in result.message
+
+def test_inherited_market_evidence_question_keeps_sources():
+    from webapp.chat_followups import PreviousTurnContext
+    previous = PreviousTurnContext(
+        question="分析今日A股行情", answer="成长弱于权重", run_id="prior", status="partial",
+        source_mode="market_recap", steps=("market_indices",), companies=(), facts=(), tools=(),
+        market_window={"kind": "explicit", "label": "今日", "start_date": "2026-10-09",
+                       "end_date": "2026-10-09", "trading_days": None, "timezone": "Asia/Shanghai"},
+    )
+    result = resolve_chat_request(
+        "A股大盘 刚才的判断有哪些数据支持 今日", ScopeRequest.auto(), None, NOW,
+        analysis=_analysis("market_analysis", "broad_market", "", "recap"),
+        previous_context=previous, inherited_broad_subject=True,
+    )
+    assert result.route.intent == "market_recap"
+    assert not result.context_only_followup
+    assert "market_indices" in result.allowed_source_kinds
