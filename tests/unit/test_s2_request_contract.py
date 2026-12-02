@@ -75,3 +75,17 @@ def test_local_pdf_is_preserved_without_external_sources():
     assert scope.report_ids == original.report_ids
     assert scope.source_policy.local_pdf and policy.source_policy.local_pdf
     assert not scope.source_policy.web and not scope.source_policy.market_data
+
+
+def test_bound_single_company_web_requires_explicit_enablement():
+    original = Scope.company_only("600690", "海尔智家")
+    intent = IntentDecision("event_attribution", "high", False, False, True)
+    scope, policy = request_contract.build_source_contract(
+        original, intent, ToolAvailability.available("web_search"),
+        web_enabled=True, mcp_enabled=False, market_enabled=False, bound_company_web=True,
+    )
+    assert scope.companies == original.companies
+    assert scope.mode == "company_only"
+    assert scope.source_policy.web and policy.source_policy.web
+    assert policy.allowed_tools == ("web_search",)
+    assert not scope.source_policy.market_data

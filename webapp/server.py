@@ -730,8 +730,18 @@ def _build_langgraph_web_registry(
     parameters["properties"]["query"].update({"minLength": 1, "maxLength": 500})
     parameters["additionalProperties"] = False
 
+    def resolve_exact_company(name: str) -> str | None:
+        # Fuzzy autocomplete suggestions are not evidence of an explicit query identity.
+        for item in stock_index.search(name, limit=10) or []:
+            if item.get("name") == name:
+                return str(item["code"])
+        return None
+
     def execute(arguments: dict[str, Any]) -> SourceResult:
-        query = normalize_search_query(arguments.get("query", ""))
+        bound = RagQA._bind_web_query_to_scope(arguments, scope, resolve_exact_company)
+        if bound is None:
+            return SourceResult("", "web", "web_search", "web", "unavailable", error_code="scope_mismatch")
+        query = normalize_search_query(bound.get("query", ""))
         return _execute_routed_web_search(
             runtime, query, deepseek, web, _search_usage_store(),
             dt.datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"), run_id,
@@ -2573,6 +2583,7 @@ def _chat_route_failure_response(
     decision: IntentDecision, policy: ToolPolicy, started_at: float, code: str,
 ) -> StreamingResponse:
     """Persist a fail-closed terminal run instead of silently invoking the legacy Agent."""
+    logger.warning("chat_route_failed run_id=%s code=%s intent=%s", run_id, code, decision.intent)
     message = "本轮所需的来源或图执行环境暂不可用，未调用备用 Agent 路径；请稍后重试或缩小问题范围。"
     run = AnswerRun(
         content=message, status="failed", scope=scope, intent_decision=decision,
@@ -4002,6 +4013,24 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     available_kinds = set()
     if rag_qa is not None:
         available_kinds.add("retrieve")
+    company_web_fallback = False
+    # Index initialization failure must not leave a financial request with an
+    # impossible retrieval plan. Use the already-authorized web capability for
+    # unbound-period company questions, retaining the resolved company scope.
+    if (route.intent in {"report_fact", "financial_trend"}
+            and ("retrieve" not in available_kinds or not scope.report_ids)
+            and "web_search" in tool_names and scope.companies and not financial_period
+            and not body.focus_report and not local_only_requested):
+        company_web_fallback = True
+        as_of_day = request_now.astimezone(ZoneInfo("Asia/Shanghai")).date()
+        question += (f"\n本轮查询截至{as_of_day.isoformat()}。优先检索{as_of_day.year}年最近已披露的定期报告与官方经营披露，"
+                     "区分网页发布日期和报告期。若只能取得旧报告，明确其期间，不能称为当前最新经营结论。"
+                     "先比较营收、利润和现金流的匹配，再分析业务驱动与风险。")
+        body = body.model_copy(update={"question": question})
+        route = replace(route, intent="general_web", requires_time_window=False)
+        resolved_request = replace(resolved_request, route=route,
+                                   allowed_source_kinds=frozenset({"web_search"}))
+        logger.info("chat_financial_web_fallback run_id=%s reason=local_index_unavailable", run_id)
     # 腾讯个股快照是本地受控能力，不依赖 MCP 清单。
     available_kinds.add("market_quote")
     if "web_search" in tool_names:
@@ -4122,6 +4151,12 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         planning = PlanningResult("financial_fallback" if market_data_fallback else "validated",
                                   server_knowledge_plan())
         tools = None
+    elif company_web_fallback:
+        planning = PlanningResult("safe_fallback", ExecutionPlan(
+            "查询已确认公司的公开经营披露", "general_web",
+            (ExecutionStep("web", "web_search", True), ExecutionStep("answer", "answer", True, ("web",))),
+            ("仅分析已确认公司，注明公开披露期间与来源",),
+        ))
     elif resolved_request.context_only_followup:
         context_plan = ExecutionPlan.from_dict({
             "objective": "仅依据上一轮运行上下文解释展示结果",
@@ -4212,6 +4247,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         web_enabled=not search_is_explicitly_disabled(body.question),
         mcp_enabled=body.use_mcp and not local_only_requested,
         market_enabled=not local_only_requested,
+        bound_company_web=route.intent == "general_web" and not financial_period and not body.focus_report,
     )
     if overview_authorized and "market_overview" in kinds and policy.source_policy.market_data:
         # The server-selected overview uses only its fixed, discovered and authorized operations.
@@ -4265,6 +4301,9 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                 if graph_request is None and not graph_error:
                     graph_error = "agent_graph_unavailable"
         if graph_error:
+            logger.warning("chat_graph_contract_failed run_id=%s source_mode=%s plan_status=%s plan_issues=%s",
+                           run_id, graph_source_mode, planning.status,
+                           ",".join(issue.code for issue in planning.issues))
             return _chat_route_failure_response(
                 session_id=sid, question=original_question, run_id=run_id, scope=scope,
                 decision=decision, policy=policy, started_at=started_at, code=graph_error,

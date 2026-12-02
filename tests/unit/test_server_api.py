@@ -6786,3 +6786,71 @@ def test_market_horizon_fixture_matrix_replays_end_to_end_sse(client, env, monke
             fallback_limitations = "指数点位比较不代表整体市场广度；未取得或覆盖不完整的市场指标不作推断。"
             assert (case.get("coverage_note", "不含同期全市场广度") in done["answer"]
                     or fallback_limitations in done["answer"]), (case["id"], done["answer"])
+
+
+def test_company_without_matching_local_report_can_use_web_graph(client, env, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from webapp.chat_models import Scope
+    from webapp.chat_store import ChatStore
+
+    monkeypatch.setattr(server, "chat_store", ChatStore(str(tmp_path / "company-web.json")))
+    monkeypatch.setattr(server, "_prepare_chat_memory", lambda *_: "")
+    monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_: ChatIntentAnalysis(
+        "financial_report", "equity", "海尔智家", "600690", "report_fact", "", False, "",
+    ))
+    monkeypatch.setattr(server, "_resolve_scope", lambda *_a, **_kw: SimpleNamespace(
+        scope=Scope.company_only("600690", "海尔智家"),
+    ))
+    monkeypatch.setattr(server, "_build_chat_tool_defs", lambda *_: [
+        {"type": "function", "function": {"name": "web_search"}},
+    ])
+    from webapp.execution_planner import PlanningResult
+    from webapp.execution_plan import ExecutionPlan, ExecutionStep
+    monkeypatch.setattr(server.ExecutionPlanner, "plan", lambda *_a, **_kw: PlanningResult(
+        "validated", ExecutionPlan("查公司公开披露", "general_web", (
+            ExecutionStep("web", "web_search", True), ExecutionStep("answer", "answer", True),
+        ), ("依据公开来源回答",)),
+    ))
+    monkeypatch.setattr(server, "LANGGRAPH_GENERAL_CHAT_ENABLED", True)
+    monkeypatch.setattr(server, "agent_graph_checkpoint_store", MagicMock())
+    observed = {}
+    def capture(**kwargs):
+        observed.update(kwargs)
+        return None
+    monkeypatch.setattr(server, "_build_langgraph_request", capture)
+    client.post("/api/chat/stream", json={"question": "帮我分析下海尔智家，目前经营情况怎么样"})
+    assert observed["source_mode"] == "general_web"
+    assert observed["decision"].needs_web
+    assert not observed["decision"].needs_local_pdf
+    assert observed["scope"].companies[0].code == "600690"
+    assert "web_search" in observed["policy"].allowed_tools
+
+
+def test_company_web_registry_binds_identity_without_fuzzy_false_positives(monkeypatch):
+    from types import SimpleNamespace
+    from webapp.chat_models import Scope, SourcePolicy, ToolPolicy
+    source_policy = SourcePolicy(local_pdf=False, web=True)
+    from dataclasses import replace
+    scope = replace(Scope.company_only("600690", "海尔智家"), source_policy=source_policy)
+    policy = ToolPolicy("event_attribution", allowed_tools=("web_search",), max_calls=2,
+                        source_policy=source_policy)
+    monkeypatch.setattr(server, "TavilyWebSearch", lambda **_: SimpleNamespace(available=True))
+    monkeypatch.setattr(server, "DeepSeekWebSearch", lambda **_: SimpleNamespace(available=True))
+    monkeypatch.setattr(server, "_source_runtime_for_run", lambda *_, **__: object())
+    monkeypatch.setattr(server, "ControlledToolRegistry", lambda **kw: SimpleNamespace(**kw))
+    monkeypatch.setattr(server, "stock_index", SimpleNamespace(search=lambda name, **_: [
+        {"name": "海尔智家", "code": "600690"} if name == "海尔智家"
+        else {"name": "美的集团", "code": "000333"},
+    ]))
+    queries = []
+    monkeypatch.setattr(server, "_execute_routed_web_search", lambda runtime, query, *_a, **_kw:
+                        queries.append(query) or "searched")
+    _, registry = server._build_langgraph_web_registry(
+        scope=scope, policy=policy, run_id="test-bound-company", control=None,
+        cfg=SimpleNamespace(web_search=True), ledger=None,
+    )
+    execute = registry.available_specs[0].execute
+    assert execute({"query": "海尔智家 三季报"}) == "searched"
+    assert "600690" in queries[0]
+    assert execute({"query": "美的集团 三季报"}).error_code == "scope_mismatch"
+    assert len(queries) == 1

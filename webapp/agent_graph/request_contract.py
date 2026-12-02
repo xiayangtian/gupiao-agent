@@ -8,9 +8,12 @@ from webapp.chat_policy import ToolAvailability, ToolPolicyResolver
 def build_source_contract(
     scope: Scope, intent: IntentDecision, availability: ToolAvailability, *,
     web_enabled: bool, mcp_enabled: bool, market_enabled: bool,
+    bound_company_web: bool = False,
 ) -> tuple[Scope, ToolPolicy]:
-    # Free-form graph web queries cannot yet enforce a company/period boundary.
-    web = web_enabled and scope.mode == "whole_corpus" and availability.permits("web_search")
+    # Company web access is opt-in and requires the server registry query binder.
+    web = (web_enabled and availability.permits("web_search")
+           and (scope.mode == "whole_corpus" or (bound_company_web
+                and scope.mode == "company_only" and len(scope.companies) == 1)))
     names = [name for name in availability.names
              if (name == "web_search" and web) or (name not in {"web_search", "tencent_market", "local_pdf"} and mcp_enabled)]
     policy = ToolPolicyResolver().resolve(intent, scope, ToolAvailability.available(*names))
