@@ -48,6 +48,27 @@ def inherit_context(question: str, analysis: ChatIntentAnalysis, previous: Previ
                     and analysis.subject_name not in {name, code})
                 or analysis.subject_kind in {'industry', 'commodity', 'overseas_market', 'broad_market', 'other'}):
             return ContextInheritance(question)
+    elif 2 <= len(previous.companies) <= 8:
+        # Carry a confirmed comparison as a set; never silently collapse it to
+        # the first company, nor override an explicit subset/new subject.
+        companies = previous.companies
+        names = [company.get('name', '') for company in companies]
+        codes = [company.get('code', '') for company in companies]
+        if (len(set(codes)) != len(codes)
+                or any(not re.fullmatch(r'\d{6}', item) for item in codes)
+                or any(not re.fullmatch(r'[\w\u4e00-\u9fff·（）()\-]{1,80}', item) for item in names)
+                or explicit_codes or analysis.stock_code
+                or analysis.subject_kind not in {'none', 'equity'}
+                or any(item in question for item in names)
+                or re.search(r'(?<!它)它(?!们)|这家公司|该公司|这只', question)):
+            return ContextInheritance(question)
+        mentioned = analysis.subject_name
+        for item in sorted(names + codes, key=len, reverse=True):
+            mentioned = mentioned.replace(item, '')
+        if re.sub(r'[\s、，,和与及对比比较（）()&/]|vs', '', mentioned, flags=re.I):
+            return ContextInheritance(question)
+        name = '、'.join(f'{company["name"]} ({company["code"]})' for company in companies)
+        code, subject_kind = '', 'equity'
     else:
         return ContextInheritance(question)
 

@@ -89,8 +89,8 @@ class PreviousTurnContext:
     @property
     def subject(self) -> str:
         if self.companies:
-            company = self.companies[0]
-            return _bounded_text(company.get("name") or company.get("code"), 80)
+            return '、'.join(_bounded_text(company.get("name") or company.get("code"), 80)
+                            for company in self.companies)
         return ""
 
 

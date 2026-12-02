@@ -98,3 +98,30 @@ def test_coverage_assessment_distinguishes_evidence_history_and_quality():
     assert 'external_evidence_missing' in assess(case, {**result, 'run': {**result['run'], 'artifacts': []}})
     assert 'history_answer_mismatch' in assess(case, {**result, 'saved_answer': '旧结果'})
     assert 'tool_protocol_exposed' in assess(case, {**result, 'answer': '<｜｜DSML｜｜ calls>'})
+
+
+def test_comparison_followup_preserves_all_confirmed_subjects_and_explicit_replacement():
+    from webapp.chat_context_inheritance import inherit_context
+    from webapp.chat_followups import PreviousTurnContext
+    previous = PreviousTurnContext('比较两家公司', '历史回答', 'run-comparison', 'partial', 'general_web', (),
+        ({'code': '600690', 'name': '海尔智家'}, {'code': '000333', 'name': '美的集团'}), (), ())
+    intent = ChatIntentAnalysis('financial_report', 'none', '', '', 'report_fact', '', False, '',
+        context_relation='follow_up', inherit_fields=('subject',))
+    inherited = inherit_context('它们的现金流能支撑利润吗？', intent, previous, datetime.now(timezone.utc))
+    assert '海尔智家' in inherited.question and '美的集团' in inherited.question
+    assert inherited.inherited_fields == ('subject',)
+    assert previous.subject == '海尔智家、美的集团'
+    for question in ('只看海尔智家现金流', '换一家公司的现金流', '它的现金流呢？', '600519现金流如何'):
+        result = inherit_context(question, intent, previous, datetime.now(timezone.utc))
+        assert result.question == question
+        assert not result.inherited_fields
+
+
+def test_comparison_search_cannot_introduce_third_company():
+    from financial_report_fetcher.rag.qa import RagQA
+    companies = (CompanyRef('600690', '海尔智家'), CompanyRef('000333', '美的集团'))
+    scope = Scope('company_comparison', companies, ())
+    resolver = lambda name: {'海尔智家': '600690', '美的集团': '000333', '农业银行': '601288'}.get(name)
+    bound = RagQA._bind_web_query_to_scope({'query': '美的集团现金流'}, scope, resolver)
+    assert '600690' in bound['query'] and '000333' in bound['query']
+    assert RagQA._bind_web_query_to_scope({'query': '农业银行现金流'}, scope, resolver) is None

@@ -478,6 +478,8 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "progressive_pipeline", fake_pipeline)
     monkeypatch.setattr(server, "task_manager", make_task_manager())
     monkeypatch.setattr(server, "chat_sessions", {})
+    from webapp.chat_store import ChatStore
+    monkeypatch.setattr(server, "chat_store", ChatStore(str(tmp_path / "chat-sessions.json")))
     monkeypatch.setattr(server, "LANGGRAPH_GENERAL_CHAT_ENABLED", False)
     # 隔离真实 reports/ 目录，downloaded 断言与本地磁盘状态无关
     monkeypatch.setattr(server, "REPORTS_DIR", str(tmp_path))
@@ -6855,3 +6857,25 @@ def test_company_web_registry_binds_identity_without_fuzzy_false_positives(monke
     assert "600690" in queries[0]
     assert execute({"query": "美的集团 三季报"}).error_code == "scope_mismatch"
     assert len(queries) == 1
+
+
+def test_current_finance_web_plan_survives_invalid_planner(client, env, monkeypatch):
+    from webapp.execution_planner import PlanningResult
+    monkeypatch.setattr(server, '_prepare_chat_memory', lambda *_: '')
+    monkeypatch.setattr(server, '_analyze_chat_intent', lambda *_: ChatIntentAnalysis(
+        'financial_knowledge', 'broad_market', 'A股', '', 'explain', '目前', False, '',
+        requires_external_data=True))
+    monkeypatch.setattr(server, '_build_chat_tool_defs', lambda *_: [
+        {'type': 'function', 'function': {'name': 'web_search'}}])
+    monkeypatch.setattr(server.ExecutionPlanner, 'plan', lambda *_a, **_kw: PlanningResult('unavailable', None))
+    monkeypatch.setattr(server, 'LANGGRAPH_GENERAL_CHAT_ENABLED', True)
+    monkeypatch.setattr(server, 'agent_graph_checkpoint_store', MagicMock())
+    observed = {}
+    def capture(**kwargs):
+        observed.update(kwargs)
+        return None
+    monkeypatch.setattr(server, '_build_langgraph_request', capture)
+    client.post('/api/chat/stream', json={'question': '目前A股估值贵不贵？'})
+    assert observed['source_mode'] == 'general_web'
+    assert observed['decision'].needs_web and not observed['decision'].needs_local_pdf
+    assert 'web_search' in observed['policy'].allowed_tools

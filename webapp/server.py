@@ -4180,7 +4180,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         planning = PlanningResult("financial_fallback" if market_data_fallback else "validated",
                                   server_knowledge_plan())
         tools = None
-    elif company_web_fallback or (route.intent == "general_web" and "web_search" in available_kinds):
+    elif company_web_fallback:
         planning = PlanningResult("safe_fallback", ExecutionPlan(
             "查询已确认公司的公开经营披露", "general_web",
             (ExecutionStep("web", "web_search", True), ExecutionStep("answer", "answer", True, ("web",))),
@@ -4225,6 +4225,16 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
             )
             if fallback_plan is not None:
                 planning = PlanningResult("safe_fallback", fallback_plan, planning.issues)
+    if (route.intent == "general_web" and "web_search" in available_kinds
+            and not resolved_request.context_only_followup
+            and (planning.plan is None or planning.plan.source_mode != "general_web")):
+        # Preserve a valid model query; an invalid plan cannot remove the
+        # already-authorized source family or send ordinary analysis to research.
+        planning = PlanningResult("safe_fallback", ExecutionPlan(
+            "查询问题指定范围内的公开金融资料", "general_web",
+            (ExecutionStep("web", "web_search", True), ExecutionStep("answer", "answer", True, ("web",))),
+            ("保留用户主体、期间及来源限制，依据实际检索来源分析",),
+        ), planning.issues)
     if (planning.plan is None and intent_analysis.category in {"market_analysis", "financial_knowledge"}
             and not (intent_analysis.category == "financial_knowledge"
                      and intent_analysis.task_kind == "research" and not research_data_fallback)):
@@ -4917,7 +4927,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
                     generated = planning.plan.search_query if planning.plan else ""
                     query = normalize_search_query(generated)
                     if not query:
-                        query = normalize_search_query(fallback_search_query(question, previous_context))
+                        query = normalize_search_query(fallback_search_query(original_question, previous_context))
                     if not query:
                         query = normalize_search_query(question)
                     attribution_day = (market_window.end_date if route.intent == "market_recap" and market_window
