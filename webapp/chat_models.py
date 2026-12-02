@@ -18,14 +18,14 @@ from financial_report_fetcher.analysis_judgment import AnalysisAssessment
 from webapp.chat_analysis_coverage import AnalysisCoverage
 from webapp.evidence_identity import artifact_evidence_ids, make_fact_id
 
-ScopeMode = Literal["company_only", "company_industry", "whole_corpus"]
+ScopeMode = Literal["company_only", "company_industry", "company_comparison", "whole_corpus"]
 AnswerStatus = Literal["completed", "partial", "stopped", "failed", "waiting_consent"]
 FactVerification = Literal["verified", "reference", "conflict", "unavailable"]
 FactSourceCategory = Literal["local_pdf", "market", "mcp", "web", "unknown"]
 IntentName = Literal["report_fact", "company_trend", "industry_benchmark", "realtime_market", "event_attribution", "research_task"]
 VerificationStatus = Literal["passed", "partial", "blocked"]
 
-_SCOPE_MODES = frozenset(("company_only", "company_industry", "whole_corpus"))
+_SCOPE_MODES = frozenset(("company_only", "company_industry", "company_comparison", "whole_corpus"))
 _ANSWER_STATUSES = frozenset(("completed", "partial", "stopped", "failed", "waiting_consent"))
 _FACT_VERIFICATIONS = frozenset(("verified", "reference", "conflict", "unavailable"))
 _INTENTS = frozenset(("report_fact", "company_trend", "industry_benchmark", "realtime_market", "event_attribution", "research_task"))
@@ -328,6 +328,12 @@ class Scope:
                 raise ValueError("company_only requires exactly one company")
             if self.industry is not None:
                 raise ValueError("company_only must not include industry")
+        elif self.mode == "company_comparison":
+            codes = {company.code for company in self.companies}
+            if not 2 <= len(self.companies) <= 8 or len(codes) != len(self.companies) or self.industry is not None:
+                raise ValueError("company_comparison requires 2 to 8 distinct companies and no industry")
+            if any(report_id.split(":", 1)[0] not in codes for report_id in self.report_ids):
+                raise ValueError("comparison reports must belong to frozen companies")
         elif self.mode == "company_industry":
             if len(self.companies) != 1 or self.industry is None or not self.report_ids:
                 raise ValueError("company_industry requires one company, an industry source, and report_ids")

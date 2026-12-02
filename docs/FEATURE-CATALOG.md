@@ -480,3 +480,5 @@
 - 新功能先在 [设计台账](superpowers/DESIGN-REGISTRY.md)登记设计状态；合入后再在本目录新增或扩展功能条目。
 - 删除或替换功能时，保留最近变更记录，并明确迁移入口；不要让旧路径静默失效。
 - 每次修改功能前，先阅读本目录对应条目和其列出的关键不变量；若文档与代码不一致，先以代码/测试修正文档，再继续迭代。
+
+金融覆盖本批实施（2026-12-02，提交号待本批提交后记录）：新增独立的 `requires_external_data` 意图字段，旧合同默认 false；一般金融类别可进入受控网页取证。自动范围新增只含明确股票索引身份的 `company_comparison`（2–8家），界面与历史合同兼容该范围；未扩展单公司行情操作的权限。无本地报告的指定期间查询保留期间后使用网页，聚焦报告及禁止外部来源的请求不走该恢复路径。一般网页问题使用服务端可执行计划，不再因计划模型失败丢失搜索或因复杂度误入研究工作台。入口为 `chat_intent.py`、`chat_request_resolution.py`、`server.py` 和 `agent_graph/request_contract.py`；回归见 `test_financial_question_coverage.py` 与 `test_server_api.py`。真实问题回放待完成。

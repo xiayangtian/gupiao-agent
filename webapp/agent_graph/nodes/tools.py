@@ -84,7 +84,9 @@ def generate_with_tools(state: dict[str, Any], *, model: Any, registry: Controll
     question = state["question"]
     depth = state.get("answer_depth") or resolve_answer_depth(question)
     guidance = answer_depth_instruction(depth, brief_requested=is_brief_answer_requested(question))
-    if state.get("route") == "general_web" and scope.mode == "company_only":
+    if state.get("route") == "general_web" and allow_tools and not state.get("tool_transcript"):
+        guidance += "本轮回答依赖外部事实，先使用已授权搜索取得来源，再给判断；不能只列需要什么数据而不尝试查询。"
+    if state.get("route") == "general_web" and scope.mode in {"company_only", "company_comparison"}:
         guidance += ("公司经营结论必须说明报告期间。媒体转述和网页摘要写明来源，不能标记为已核验事实或verified_fact。"
                      "自行倒算数据明确计算输入和同口径前提，不能声称已经服务端核验。不要展示内部英文证据分类。")
 

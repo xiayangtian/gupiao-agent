@@ -211,7 +211,10 @@
     var head = '';
     var note = '';
 
-    if (mode === 'company_industry') {
+    if (mode === 'company_comparison') {
+      head = companies.map(companyLabel).filter(Boolean).join('、') + ' · 公司比较';
+      note = '仅比较上述公司，披露期间见正文';
+    } else if (mode === 'company_industry') {
       var industry = scope.industry || {};
       var industryName = String(industry.name || '');
       var parts = [];

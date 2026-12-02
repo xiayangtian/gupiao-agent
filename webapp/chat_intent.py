@@ -77,6 +77,7 @@ class ChatIntentAnalysis:
     context_relation: Literal["standalone", "follow_up"] = "standalone"
     inherit_fields: tuple[str, ...] = ()
     requested_tasks: tuple[AnalysisTaskKind, ...] = ()
+    requires_external_data: bool = False
 
     def __post_init__(self) -> None:
         # Keep existing direct single-task constructors compatible.
@@ -101,7 +102,10 @@ def parse_chat_intent_analysis(raw: Mapping[str, Any]) -> ChatIntentAnalysis:
     context_keys = frozenset({"context_relation", "inherit_fields"})
     if keys & context_keys and not context_keys <= keys:
         raise ValueError("incomplete context contract")
-    base_keys = keys - context_keys - {"requested_tasks"}
+    base_keys = keys - context_keys - {"requested_tasks", "requires_external_data"}
+    requires_external_data = raw.get("requires_external_data", False)
+    if type(requires_external_data) is not bool:
+        raise ValueError("requires_external_data must be a boolean")
     requested = raw.get("requested_tasks", [])
     allowed_requested = {item.value for item in AnalysisTaskKind}
     if (not isinstance(requested, list) or len(requested) > len(allowed_requested)
@@ -181,4 +185,5 @@ def parse_chat_intent_analysis(raw: Mapping[str, Any]) -> ChatIntentAnalysis:
         context_relation=relation,
         inherit_fields=tuple(inherited),
         requested_tasks=tuple(requested),
+        requires_external_data=requires_external_data,
     )

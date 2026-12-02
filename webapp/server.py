@@ -2447,6 +2447,26 @@ def _resolve_scope(
     local_only = external_sources_are_explicitly_disabled(question if question is not None else body.question)
     resolver = _build_scope_resolver(local_only=True) if local_only else _build_scope_resolver()
     request = ScopeRequest(body.scope_mode, body.focus_report)
+    comparison = None
+    if body.scope_mode == "auto" and not body.focus_report and not local_only:
+        try:
+            # Only exact indexed names/codes can create a multi-company scope.
+            # Optional comparison discovery must not break ordinary resolution.
+            text = question if question is not None else body.question
+            if requires_company:
+                stock_index.start()
+                stock_index.wait_ready(timeout=5.0)
+            matches = stock_index.match_company_names(text)
+            codes = list(dict.fromkeys([item["code"] for item in matches] +
+                re.findall(r"(?<!\d)\d{6}(?!\d)", text)))
+            if 2 <= len(codes) <= 8 and all(stock_index.is_valid_code(code) for code in codes):
+                from .chat_models import CompanyRef
+                comparison = Scope("company_comparison", tuple(
+                    CompanyRef(code, stock_index.company_name(code) or code) for code in codes), ())
+        except Exception:
+            pass
+    if comparison is not None:
+        return ScopeResolution(comparison)
     try:
         return resolver.resolve_for_chat(
             question if question is not None else body.question,
@@ -4016,21 +4036,30 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     company_web_fallback = False
     # Index initialization failure must not leave a financial request with an
     # impossible retrieval plan. Use the already-authorized web capability for
-    # unbound-period company questions, retaining the resolved company scope.
-    if (route.intent in {"report_fact", "financial_trend"}
-            and ("retrieve" not in available_kinds or not scope.report_ids)
-            and "web_search" in tool_names and scope.companies and not financial_period
+    # company questions, retaining the resolved identities and requested period.
+    if (((route.intent in {"report_fact", "financial_trend"}
+              and ("retrieve" not in available_kinds or not scope.report_ids))
+             or scope.mode == "company_comparison")
+            and "web_search" in tool_names and scope.companies
             and not body.focus_report and not local_only_requested):
         company_web_fallback = True
         as_of_day = request_now.astimezone(ZoneInfo("Asia/Shanghai")).date()
-        question += (f"\n本轮查询截至{as_of_day.isoformat()}。优先检索{as_of_day.year}年最近已披露的定期报告与官方经营披露，"
-                     "区分网页发布日期和报告期。若只能取得旧报告，明确其期间，不能称为当前最新经营结论。"
-                     "先比较营收、利润和现金流的匹配，再分析业务驱动与风险。")
+        period_instruction = (f"严格查询用户指定报告期间{financial_period}，不可用其他年份或最新季度代替。"
+                              if financial_period else
+                              f"优先检索{as_of_day.year}年最近已披露的定期报告与官方经营披露。")
+        question += (f"\n本轮查询截至{as_of_day.isoformat()}。{period_instruction}"
+                     "区分网页发布日期和报告期，注明同口径输入，先比较营收、利润和现金流的匹配，再分析业务驱动与风险。"
+                     "多公司比较应分别取证，缺少一方数据时不作强弱排名。")
         body = body.model_copy(update={"question": question})
         route = replace(route, intent="general_web", requires_time_window=False)
         resolved_request = replace(resolved_request, route=route,
                                    allowed_source_kinds=frozenset({"web_search"}))
         logger.info("chat_financial_web_fallback run_id=%s reason=local_index_unavailable", run_id)
+    if route.intent == "general_web" and not company_web_fallback:
+        as_of_day = request_now.astimezone(ZoneInfo("Asia/Shanghai")).date()
+        question += (f"\n本轮查询截至{as_of_day.isoformat()}，相对时间以该日期计算。"
+                     "保留用户指定的历史期间，区分来源发布日期和数据所属期间。")
+        body = body.model_copy(update={"question": question})
     # 腾讯个股快照是本地受控能力，不依赖 MCP 清单。
     available_kinds.add("market_quote")
     if "web_search" in tool_names:
@@ -4151,7 +4180,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         planning = PlanningResult("financial_fallback" if market_data_fallback else "validated",
                                   server_knowledge_plan())
         tools = None
-    elif company_web_fallback:
+    elif company_web_fallback or (route.intent == "general_web" and "web_search" in available_kinds):
         planning = PlanningResult("safe_fallback", ExecutionPlan(
             "查询已确认公司的公开经营披露", "general_web",
             (ExecutionStep("web", "web_search", True), ExecutionStep("answer", "answer", True, ("web",))),
@@ -4234,7 +4263,8 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
     else:
         decision = IntentDecision("report_fact", "low", False)
     # Research is selected by the model analysis, then passed through the existing server-owned policy.
-    explicit_research = intent_analysis.task_kind == "research" and not knowledge_mode
+    explicit_research = (intent_analysis.task_kind == "research" and not knowledge_mode
+                         and route.intent != "general_web")
     if explicit_research:
         decision = IntentDecision("research_task", "high", True, False, True)
     contract_names = set(availability.names)
@@ -4247,7 +4277,7 @@ async def _chat_stream_impl(body: StreamChatRequest, request: Any, *, run_id_ove
         web_enabled=not search_is_explicitly_disabled(body.question),
         mcp_enabled=body.use_mcp and not local_only_requested,
         market_enabled=not local_only_requested,
-        bound_company_web=route.intent == "general_web" and not financial_period and not body.focus_report,
+        bound_company_web=route.intent == "general_web" and not body.focus_report and not local_only_requested,
     )
     if overview_authorized and "market_overview" in kinds and policy.source_policy.market_data:
         # The server-selected overview uses only its fixed, discovered and authorized operations.

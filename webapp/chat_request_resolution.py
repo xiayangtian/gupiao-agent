@@ -314,6 +314,8 @@ def _route_from_analysis(analysis: ChatIntentAnalysis) -> QuestionRoute:
             return QuestionRoute("financial_trend", True, True)
         return QuestionRoute("report_fact", True, False)
     if analysis.category == "financial_knowledge":
+        if analysis.requires_external_data:
+            return QuestionRoute("general_web", False, False)
         return QuestionRoute("general_knowledge", False, False)
     if analysis.category == "unclear":
         return QuestionRoute("clarification", False, False)

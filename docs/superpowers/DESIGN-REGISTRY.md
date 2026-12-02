@@ -60,6 +60,7 @@
 
 方案 | 设计文档 | 实施计划 | 实现状态 | 可执行性 | 实现证据 | 更新日期
 --- | --- | --- | --- | --- | --- | ---
+| <a id="financial-question-coverage"></a>金融问答覆盖范围与统一处理 | [覆盖与计划](../financial-question-coverage.md) | [实施计划](../financial-question-coverage.md#实施计划) | 实施中 | 可直接执行 | 2026-12-02 用户要求自主持续优化覆盖范围，本地 main 执行十二问题回放 | 2026-12-02 |
 | <a id="chat-context-a"></a>统一会话上下文 A：对象与时间承接 | [设计](specs/2026-11-23-chat-context-continuity.md) | [计划](plans/2026-11-23-chat-context-continuity.md) | 实施中 | — | `367c999` 接入单一公司/A股大盘与可确认期间的统一建议及服务端校验；关联回归 293 passed、API 聚焦 5 passed；真实模型、跨轮事实绑定及其他主体未验收，工作区 main-chat-clarification-options | 2026-11-23 |
 | <a id="chat-context-b"></a>统一会话上下文 B：历史证据绑定 | [设计](specs/2026-11-23-chat-context-continuity.md) | [计划](plans/2026-11-23-chat-context-continuity.md) | 待实现 | 可直接执行 | 待开展 | 2026-11-23 |
 | <a id="chat-context-c"></a>统一会话上下文 C：真实多轮质量评测 | [设计](specs/2026-11-23-chat-context-continuity.md) | [计划](plans/2026-11-23-chat-context-continuity.md) | 待实现 | 可直接执行 | 待开展 | 2026-11-23 |

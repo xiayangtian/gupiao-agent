@@ -6788,7 +6788,8 @@ def test_market_horizon_fixture_matrix_replays_end_to_end_sse(client, env, monke
                     or fallback_limitations in done["answer"]), (case["id"], done["answer"])
 
 
-def test_company_without_matching_local_report_can_use_web_graph(client, env, monkeypatch, tmp_path):
+@pytest.mark.parametrize("financial_period", ["", "2025年"])
+def test_company_without_matching_local_report_can_use_web_graph(client, env, monkeypatch, tmp_path, financial_period):
     from types import SimpleNamespace
     from webapp.chat_models import Scope
     from webapp.chat_store import ChatStore
@@ -6796,7 +6797,7 @@ def test_company_without_matching_local_report_can_use_web_graph(client, env, mo
     monkeypatch.setattr(server, "chat_store", ChatStore(str(tmp_path / "company-web.json")))
     monkeypatch.setattr(server, "_prepare_chat_memory", lambda *_: "")
     monkeypatch.setattr(server, "_analyze_chat_intent", lambda *_: ChatIntentAnalysis(
-        "financial_report", "equity", "海尔智家", "600690", "report_fact", "", False, "",
+        "financial_report", "equity", "海尔智家", "600690", "report_fact", financial_period, False, "",
     ))
     monkeypatch.setattr(server, "_resolve_scope", lambda *_a, **_kw: SimpleNamespace(
         scope=Scope.company_only("600690", "海尔智家"),
@@ -6818,7 +6819,7 @@ def test_company_without_matching_local_report_can_use_web_graph(client, env, mo
         observed.update(kwargs)
         return None
     monkeypatch.setattr(server, "_build_langgraph_request", capture)
-    client.post("/api/chat/stream", json={"question": "帮我分析下海尔智家，目前经营情况怎么样"})
+    client.post("/api/chat/stream", json={"question": f"分析海尔智家{financial_period}经营现金流与净利润"})
     assert observed["source_mode"] == "general_web"
     assert observed["decision"].needs_web
     assert not observed["decision"].needs_local_pdf

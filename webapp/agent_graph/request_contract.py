@@ -13,7 +13,7 @@ def build_source_contract(
     # Company web access is opt-in and requires the server registry query binder.
     web = (web_enabled and availability.permits("web_search")
            and (scope.mode == "whole_corpus" or (bound_company_web
-                and scope.mode == "company_only" and len(scope.companies) == 1)))
+                and scope.mode in {"company_only", "company_comparison"} and scope.companies)))
     names = [name for name in availability.names
              if (name == "web_search" and web) or (name not in {"web_search", "tencent_market", "local_pdf"} and mcp_enabled)]
     policy = ToolPolicyResolver().resolve(intent, scope, ToolAvailability.available(*names))
