@@ -90,6 +90,8 @@ def generate_with_tools(state: dict[str, Any], *, model: Any, registry: Controll
         guidance += ("公司经营结论必须说明报告期间。媒体转述和网页摘要写明来源，不能标记为已核验事实或verified_fact。"
                      "自行倒算数据明确计算输入和同口径前提，不能声称已经服务端核验。不要展示内部英文证据分类。")
 
+    if not allow_tools:
+        guidance += "本轮工具阶段已结束。仅依据已有来源输出最终自然语言分析及证据缺口，不得输出工具调用、调用标记或追加检索请求。"
     if allow_tools and depth != "direct":
         guidance += "若一个关键缺口会改变判断，优先用剩余授权调用核查它；已有足够证据时直接回答。"
     messages = [SystemMessage(content="\n".join((_SYSTEM_PROMPT, guidance,
@@ -146,12 +148,34 @@ def generate_with_tools(state: dict[str, Any], *, model: Any, registry: Controll
             "answer_error_code": "",
         }
 
-    content = getattr(response, "content", "")
-    if isinstance(content, list):
-        content = "".join(
-            item.get("text", "") for item in content
-            if isinstance(item, Mapping) and isinstance(item.get("text"), str)
-        )
+    def response_text(value):
+        if isinstance(value, list):
+            return "".join(item.get("text", "") for item in value
+                           if isinstance(item, Mapping) and isinstance(item.get("text"), str))
+        return value if isinstance(value, str) else ""
+
+    content = response_text(getattr(response, "content", ""))
+    # Provider-native tool markup is never user-facing prose or an executable
+    # call. Regenerate once, without tools, within the shared model budget.
+    protocol = re.compile(r"</?(?:[｜|]*DSML[｜|]*(?:\s|>)|tool_call\b|function_call\b)", re.I)
+    def has_protocol(value):
+        return bool(protocol.search(value))
+    if has_protocol(content):
+        if updated_budget["model_calls"] >= updated_budget.get("max_model_calls", 0):
+            return {"stage": "terminal", "budget": updated_budget,
+                    "answer_error_code": "answer_generation_failed"}
+        updated_budget["model_calls"] += 1
+        try:
+            response = model.invoke(messages + [HumanMessage(content=(
+                "工具阶段已结束。请直接用已有证据回答原问题，注明可以支持的判断与缺口，"
+                "不能再查询或输出任何工具调用格式。不要重复内部协议文本。"))])
+            content = response_text(getattr(response, "content", ""))
+        except Exception:
+            return {"stage": "terminal", "budget": updated_budget,
+                    "answer_error_code": "answer_generation_failed"}
+        if has_protocol(content) or getattr(response, "tool_calls", None):
+            return {"stage": "terminal", "budget": updated_budget,
+                    "answer_error_code": "answer_generation_failed"}
     if not isinstance(content, str) or not content.strip() or len(content) > 20_000:
         return {"stage": "terminal", "budget": updated_budget,
                 "answer_error_code": "answer_empty" if not content else "answer_too_long"}

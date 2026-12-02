@@ -297,3 +297,47 @@ def test_source_runtime_scope_and_budget_fail_closed_without_calling_tool():
 
     assert result.error_code == "budget_exhausted"
     assert invocations == []
+
+
+def test_tool_protocol_text_is_regenerated_as_prose_without_running_hidden_calls(tmp_path):
+    policy = _policy()
+    registry = ControlledToolRegistry(policy=policy, available_specs=[_spec()], source_runtime=_runtime())
+    model = FakeGraphModel([
+        AIMessage(content='<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="web_search">hidden</｜｜DSML｜｜ invoke>'),
+        AIMessage(content='缺少已核实公司数据，仅能解释现金回款与利润差异的机制。'),
+    ])
+    with SqliteSaver.from_conn_string(str(tmp_path / 'protocol.sqlite3')) as saver:
+        graph = build_tool_agent_graph(checkpointer=saver, model=model, tool_registry=registry)
+        result = graph.invoke(_graph_state(policy), config={'configurable': {'thread_id': 'protocol-recovery'}})
+    assert len(model.calls) == 2
+    assert result['budget']['model_calls'] == 2
+    assert not result.get('tool_calls_used')
+    assert 'DSML' not in result['candidate_answer']
+    assert '现金回款' in result['candidate_answer']
+
+
+def test_repeated_tool_protocol_text_fails_without_exposing_it(tmp_path):
+    policy = _policy()
+    registry = ControlledToolRegistry(policy=policy, available_specs=[_spec()], source_runtime=_runtime())
+    model = FakeGraphModel([AIMessage(content='<｜｜DSML｜｜ calls>') for _ in range(2)])
+    with SqliteSaver.from_conn_string(str(tmp_path / 'protocol-repeat.sqlite3')) as saver:
+        graph = build_general_chat_graph(checkpointer=saver, model=model, services={'tool_registry': registry})
+        result = graph.invoke(_graph_state(policy), config={'configurable': {'thread_id': 'protocol-repeat'}})
+    assert len(model.calls) == 2
+    assert 'DSML' not in (result.get('candidate_answer') or '')
+    assert not result.get('answer_run')
+    assert result['answer_error_code'] == 'answer_generation_failed'
+
+
+def test_protocol_recovery_respects_exhausted_model_budget(tmp_path):
+    policy = _policy()
+    registry = ControlledToolRegistry(policy=policy, available_specs=[_spec()], source_runtime=_runtime())
+    model = FakeGraphModel([AIMessage(content=[{'type': 'text', 'text': '<｜｜DSML｜｜ calls>'}])])
+    state = _graph_state(policy)
+    state['budget']['max_model_calls'] = 1
+    with SqliteSaver.from_conn_string(str(tmp_path / 'protocol-budget.sqlite3')) as saver:
+        graph = build_tool_agent_graph(checkpointer=saver, model=model, tool_registry=registry)
+        result = graph.invoke(state, config={'configurable': {'thread_id': 'protocol-budget'}})
+    assert len(model.calls) == result['budget']['model_calls'] == 1
+    assert not result.get('candidate_answer')
+    assert result['answer_error_code'] == 'answer_generation_failed'

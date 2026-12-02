@@ -310,6 +310,8 @@ def _route_from_analysis(analysis: ChatIntentAnalysis) -> QuestionRoute:
         # but never inherit the single-company quote/K-line tools.
         return QuestionRoute("general_web", False, False)
     if analysis.category == "financial_report":
+        if analysis.subject_name and analysis.subject_kind in {"industry", "overseas_market", "other"}:
+            return QuestionRoute("general_web", False, False)
         if analysis.task_kind == "report_trend":
             return QuestionRoute("financial_trend", True, True)
         return QuestionRoute("report_fact", True, False)
@@ -486,6 +488,11 @@ def resolve_chat_request(
         resolve_financial_period(text) or resolve_financial_period(time_expression)
         if analysis.category == "financial_report" else None
     )
+    # A current operating assessment can use the latest disclosed report; it is
+    # not an unspecified historical time-series request, even if labeled trend.
+    if (route.intent == "financial_trend" and financial_period is None
+            and any(term in text for term in ("目前", "当前", "最新", "最近一期", "现在"))):
+        route = QuestionRoute("report_fact", True, False)
     effective_question = text
     default_market_window = False
     window_origin: Literal["explicit", "fuzzy_default", "default", "inherited", "clarification", "none"] = (

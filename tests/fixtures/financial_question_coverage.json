@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "operations",
+      "question": "帮我分析下海尔智家，目前经营情况怎么样",
+      "expected": "answer",
+      "needs_sources": true
+    },
+    {
+      "id": "quality",
+      "question": "营收增长但利润和现金流下降，应该怎样判断公司的盈利质量？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "comparison",
+      "question": "海尔智家和美的集团，当前谁的经营质量更好？",
+      "expected": "answer",
+      "needs_sources": true
+    },
+    {
+      "id": "macro",
+      "question": "美联储降息会通过哪些机制影响A股和房地产？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "valuation",
+      "question": "目前A股估值贵不贵，应该结合哪些数据判断？",
+      "expected": "answer",
+      "needs_sources": true
+    },
+    {
+      "id": "fund",
+      "question": "沪深300ETF和主动股票基金应该怎样比较和选择？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "bond",
+      "question": "可转债双低策略有哪些收益来源和风险，什么情况下会失效？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "fx",
+      "question": "近三个月人民币汇率变化会怎样影响中国家电出口企业？",
+      "expected": "answer",
+      "needs_sources": true
+    },
+    {
+      "id": "calculation",
+      "question": "请分析海尔智家2025年的经营现金流与净利润是否匹配",
+      "expected": "answer",
+      "needs_sources": true
+    },
+    {
+      "id": "allocation",
+      "question": "投资期限五年、最多承受20%回撤，股票债券和现金应该怎样配置？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "clarification",
+      "question": "帮我分析这家公司的财报",
+      "expected": "clarification",
+      "needs_sources": false
+    },
+    {
+      "id": "nonfinancial",
+      "question": "写一首关于春天的诗",
+      "expected": "out_of_scope",
+      "needs_sources": false
+    },
+    {
+      "id": "banking",
+      "question": "银行净息差收窄时，怎样分析利润能否保持增长？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "insurance",
+      "question": "家庭已有房贷和小孩，定期寿险与重疾险的保障逻辑怎样区别？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "accounting",
+      "question": "使用权资产和租赁负债会怎样影响企业的杠杆与现金流判断？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "supplied_calculation",
+      "question": "某公司净利润100亿元、经营现金流60亿元，其中应收账款增加30亿元、存货增加10亿元，分析现金转化率及盈利质量。",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "overseas",
+      "question": "分析近期美债收益率变化对美股成长股估值的影响",
+      "expected": "answer",
+      "needs_sources": true
+    },
+    {
+      "id": "credit",
+      "question": "信用债利差走阔但国债收益率下降，可能说明什么？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "corporate_finance",
+      "question": "企业应该选择增发还是举债融资，怎样比较资本成本和对股东的影响？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "tax",
+      "question": "递延所得税资产持续增加，评估盈利质量时应该注意什么？",
+      "expected": "answer",
+      "needs_sources": false
+    },
+    {
+      "id": "overseas_company",
+      "question": "微软最新财报中，云业务增长对利润和资本开支意味着什么？",
+      "expected": "answer",
+      "needs_sources": true
+    }
+  ]
+}

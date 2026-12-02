@@ -67,3 +67,34 @@ def test_explicit_comparison_resolves_all_indexed_identities(monkeypatch):
                                    requires_company=True)
     assert result.scope.mode == 'company_comparison'
     assert {c.code for c in result.scope.companies} == {'600690', '000333'}
+
+
+def test_current_operating_comparison_does_not_ask_for_historical_window():
+    intent = ChatIntentAnalysis('financial_report', 'equity', '海尔智家和美的集团', '',
+                                'report_trend', '当前', False, '', requires_external_data=True)
+    result = resolve_chat_request('海尔智家和美的集团，当前谁的经营质量更好？',
+                                  ScopeRequest.auto(), None, datetime.now(timezone.utc), analysis=intent)
+    assert result.route.intent == 'report_fact'
+    assert result.financial_period is None
+
+
+@pytest.mark.parametrize('subject_kind', ['industry', 'overseas_market', 'other'])
+def test_non_a_share_financial_subjects_do_not_require_six_digit_code(subject_kind):
+    intent = ChatIntentAnalysis('financial_report', subject_kind, '明确的境外或行业主体', '',
+                                'report_fact', '最新', False, '', requires_external_data=True)
+    result = resolve_chat_request('分析明确的境外或行业主体最新经营财报', ScopeRequest.auto(), None,
+                                  datetime.now(timezone.utc), analysis=intent)
+    assert result.route.intent == 'general_web'
+    assert not result.route.requires_company
+
+
+def test_coverage_assessment_distinguishes_evidence_history_and_quality():
+    from scripts.evaluate_financial_coverage import assess
+    case = dict(expected='answer', needs_sources=True)
+    prose = '有依据的金融分析。' * 30
+    result = dict(terminal='done', answer=prose, saved_answer=prose,
+                  run=dict(scope=Scope.whole_corpus().to_dict(), status='partial', artifacts=[{'url': 'https://example.test'}]))
+    assert assess(case, result) == []
+    assert 'external_evidence_missing' in assess(case, {**result, 'run': {**result['run'], 'artifacts': []}})
+    assert 'history_answer_mismatch' in assess(case, {**result, 'saved_answer': '旧结果'})
+    assert 'tool_protocol_exposed' in assess(case, {**result, 'answer': '<｜｜DSML｜｜ calls>'})

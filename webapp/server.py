@@ -812,7 +812,7 @@ def _build_langgraph_request(
         budget={
             "model_calls": 0,
             "source_calls": 0,
-            "max_model_calls": max(1, graph_policy.max_rounds + 1),
+            "max_model_calls": max(1, graph_policy.max_rounds + 2),
             "max_source_calls": max(0, graph_policy.max_calls),
         },
         history=history,
