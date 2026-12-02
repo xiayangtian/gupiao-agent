@@ -19,7 +19,6 @@
 
 方案 | 状态 | 可执行性 | 方案入口
 --- | --- | --- | ---
-| PDF 原文大屏阅读 | 实施中 | — | [主记录](#pdf-reading) |
 | 金融问答覆盖范围与统一处理 | 实施中 | — | [主记录](#financial-question-coverage) |
 | 统一会话上下文 B：历史证据绑定 | 待实现 | 可直接执行 | [主记录](#chat-context-b) |
 | 统一会话上下文 C：真实多轮质量评测 | 待实现 | 可直接执行 | [主记录](#chat-context-c) |
@@ -62,7 +61,7 @@
 
 方案 | 设计文档 | 实施计划 | 实现状态 | 可执行性 | 实现证据 | 更新日期
 --- | --- | --- | --- | --- | --- | ---
-| <a id="pdf-reading"></a>PDF 原文大屏阅读 | [交互设计](../pdf-reading.md) | [实施与验证](../pdf-reading.md) | 实施中 | — | 本次用户需求，本地 main 实施 | 2026-12-02 |
+| <a id="pdf-reading"></a>PDF 原文大屏阅读 | [交互设计](../pdf-reading.md) | [实施与验证](../pdf-reading.md) | 已实现 | — | main `da4c9df`；PDF/工作流/渲染回归108 passed，Chrome实际PDF翻页及退出/展开保留页码，两个入口占满视口；脚本重启及健康/代码时间检查通过，详见交互设计验收记录 | 2026-12-02 |
 | <a id="financial-question-coverage"></a>金融问答覆盖范围与统一处理 | [覆盖与计划](../financial-question-coverage.md) | [实施计划](../financial-question-coverage.md#实施计划) | 实施中 | — | 首批 A 已交付：`5374a66`、`5c3efbe`、`11e77b6`，21题与双公司追问真实覆盖检查通过；总体持续扩展，数值核验及其他场景未完结 | 2026-12-02 |
 | <a id="financial-question-coverage-a"></a>金融问答覆盖 A：首批取证路由与多公司问答 | [覆盖设计](../financial-question-coverage.md) | [实施计划](../financial-question-coverage.md#实施计划) | 已实现 | — | main `5374a66`、`5c3efbe`、`11e77b6`；聚焦回归330 passed、接口6 passed；21题与1条追问真实回放及历史一致性通过，浏览器核对，脚本重启与状态检查通过；完整接口对照37→36既有失败，无新增；数值事实正确率另验 | 2026-12-02 |
 | <a id="chat-context-a"></a>统一会话上下文 A：对象与时间承接 | [设计](specs/2026-11-23-chat-context-continuity.md) | [计划](plans/2026-11-23-chat-context-continuity.md) | 实施中 | — | `367c999` 接入单一公司/A股大盘与可确认期间的统一建议及服务端校验；关联回归 293 passed、API 聚焦 5 passed；真实模型、跨轮事实绑定及其他主体未验收，工作区 main-chat-clarification-options | 2026-11-23 |
