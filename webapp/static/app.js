@@ -77,6 +77,8 @@ window.addEventListener('storage', function (event) {
   });
 });
 
+var pdfViewer = window.PdfViewer ? window.PdfViewer.createController(document) : null;
+
 const TYPE_LABEL = { annual: '年报', semi_annual: '半年报', quarterly: '季报' };
 
 // ═══════════════════════════════════════════════════════════════
@@ -89,6 +91,7 @@ function initRouter() {
 }
 
 function handleRoute() {
+  if (pdfViewer) pdfViewer.exit(false);
   const hash = window.location.hash || '#/home';
   const page = hash.replace('#/', '') || 'home';
 
@@ -1605,6 +1608,8 @@ function prepareHistoryViews(item) {
   var pdfTab = $('[data-history-view="pdf"]', tabs);
   var analysisTab = $('[data-history-view="analysis"]', tabs);
   var frame = $('#history-pdf-frame');
+  var pdfTitle = $('#history-pdf-title');
+  if (pdfTitle) pdfTitle.textContent = item.company + ' · ' + (item.year || '') + (item.type || '') + ' · PDF 原文';
   if (tabs) tabs.classList.remove('hidden');
   if (pdfTab) pdfTab.disabled = !item.pdf_filename;
   if (analysisTab) analysisTab.disabled = false;
@@ -1617,6 +1622,7 @@ function prepareHistoryViews(item) {
 }
 
 function setHistoryView(view) {
+  if (view !== 'pdf' && pdfViewer) pdfViewer.exit();
   if (view === 'pdf' && (!STATE.historySelected || !STATE.historySelected.pdf_filename)) {
     view = 'analysis';
   }
