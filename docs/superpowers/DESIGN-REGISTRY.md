@@ -19,7 +19,6 @@
 
 方案 | 状态 | 可执行性 | 方案入口
 --- | --- | --- | ---
-| 全部会话选择与删除修复 | 实施中 | — | [主记录](#chat-session-delete) |
 | 金融问答覆盖范围与统一处理 | 实施中 | — | [主记录](#financial-question-coverage) |
 | 统一会话上下文 B：历史证据绑定 | 待实现 | 可直接执行 | [主记录](#chat-context-b) |
 | 统一会话上下文 C：真实多轮质量评测 | 待实现 | 可直接执行 | [主记录](#chat-context-c) |
@@ -62,7 +61,7 @@
 
 方案 | 设计文档 | 实施计划 | 实现状态 | 可执行性 | 实现证据 | 更新日期
 --- | --- | --- | --- | --- | --- | ---
-| <a id="chat-session-delete"></a>全部会话选择与删除修复 | [设计与排查](../chat-session-delete.md) | [实施与验证](../chat-session-delete.md) | 实施中 | — | 本地 main，按本次用户反馈修复 | 2026-12-03 |
+| <a id="chat-session-delete"></a>全部会话选择与删除修复 | [设计与排查](../chat-session-delete.md) | [实施与验证](../chat-session-delete.md) | 已实现 | — | main `65ce1bb`；聚焦146 passed、末次存储/API26 passed；205条合成会话一轮3批删空及重读/刷新为0、失败保护与重复点击验证；页面全选计数核对，脚本重启/健康/代码时间检查通过，详见设计验收记录 | 2026-12-03 |
 | <a id="pdf-reading"></a>PDF 原文大屏阅读 | [交互设计](../pdf-reading.md) | [实施与验证](../pdf-reading.md) | 已实现 | — | main `da4c9df`；PDF/工作流/渲染回归108 passed，Chrome实际PDF翻页及退出/展开保留页码，两个入口占满视口；脚本重启及健康/代码时间检查通过，详见交互设计验收记录 | 2026-12-02 |
 | <a id="financial-question-coverage"></a>金融问答覆盖范围与统一处理 | [覆盖与计划](../financial-question-coverage.md) | [实施计划](../financial-question-coverage.md#实施计划) | 实施中 | — | 首批 A 已交付：`5374a66`、`5c3efbe`、`11e77b6`，21题与双公司追问真实覆盖检查通过；总体持续扩展，数值核验及其他场景未完结 | 2026-12-02 |
 | <a id="financial-question-coverage-a"></a>金融问答覆盖 A：首批取证路由与多公司问答 | [覆盖设计](../financial-question-coverage.md) | [实施计划](../financial-question-coverage.md#实施计划) | 已实现 | — | main `5374a66`、`5c3efbe`、`11e77b6`；聚焦回归330 passed、接口6 passed；21题与1条追问真实回放及历史一致性通过，浏览器核对，脚本重启与状态检查通过；完整接口对照37→36既有失败，无新增；数值事实正确率另验 | 2026-12-02 |

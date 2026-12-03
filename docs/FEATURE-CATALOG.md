@@ -490,4 +490,4 @@
 
 2026-12-02 覆盖验收：21条代表问题及一条双公司追问经真实模型/SSE/历史读取完成覆盖检查，首轮保存失败已隔离测试路径后重跑；浏览器核对公司比较、历史期间和追问范围。数字核验及任意问句覆盖仍有缺口，详见 `docs/financial-question-coverage.md`，不以此宣称全量财务分析质量已达标。
 
-会话全选与批量删除修复（2026-12-03，提交后登记）：全选文案明确全部会话数量，工具栏固定可见，删除显示跨批进度并防止重复提交。`ChatStore.delete_sessions` 将每批最多100条改为一次筛选和一次原子保存，保留已删/缺失ID响应、关联授权/研究记录与收藏回调；失败不提前向内存读者报告删除。空历史加载不再隐式创建空会话，用户显式新建与首次提问逻辑保留。接口上限和返回合同不变，兼容旧版前端。入口 `chat_store.py`、`server.py`、`static/app.js`、`style.css`，回归见 `test_chat_bulk_delete.py`、`test_chat_rendering_js.py`、`test_server_api.py`。
+`65ce1bb` 会话全选与批量删除修复（2026-12-03）：全选文案明确全部会话数量，工具栏固定可见，删除显示跨批进度并防止重复提交。`ChatStore.delete_sessions` 将每批最多100条改为一次筛选和一次原子保存，保留已删/缺失ID响应、关联授权/研究记录与收藏回调；失败不提前向内存读者报告删除。空历史加载不再隐式创建空会话，用户显式新建与首次提问逻辑保留。接口上限和返回合同不变，兼容旧版前端。入口 `chat_store.py`、`server.py`、`static/app.js`、`style.css`，回归见 `test_chat_bulk_delete.py`、`test_chat_rendering_js.py`、`test_server_api.py`。
