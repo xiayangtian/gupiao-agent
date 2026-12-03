@@ -2258,6 +2258,7 @@ var chatSessionId = null;   // 当前会话 id（null = 新会话）
 var chatSessions = [];       // 历史会话列表
 var chatSessionManageMode = false;
 var selectedChatSessionIds = new Set();
+var chatSessionDeleteProgress = null;
 var researchWorkspaceItems = [];
 var researchWorkspaceLoadGeneration = 0;
 var researchRunOwners = {};
@@ -2547,17 +2548,10 @@ async function loadChatSessions() {
     chatSessions = [];
   }
   renderChatSessionList();
-  // 首次进入：默认选中最近会话；无会话则开启新会话。
-  // 从历史详情聚焦跳转时保持"新会话"，不自动选中最近会话，
-  // 让聚焦检索从干净上下文开始（用户手动切到历史会话聚焦也允许）
-  if (chatSessionId === null) {
-    if (STATE.chatFocusReport && STATE.chatFocusReport.code) {
-      newChatSession();
-    } else if (chatSessions.length) {
-      await openChatSession(chatSessions[0].id);
-    } else {
-      newChatSession();
-    }
+  // 读列表不创建会话；报告聚焦跳转由显式入口负责新建。
+  if (chatSessionId === null && chatSessions.length
+      && !(STATE.chatFocusReport && STATE.chatFocusReport.code)) {
+    await openChatSession(chatSessions[0].id);
   }
 }
 
@@ -2578,13 +2572,20 @@ function renderChatSessionList() {
     listBox.innerHTML = '<p class="hint">暂无历史会话，点击「新会话」开始提问</p>';
     return;
   }
-  var toolbar = chatSessionManageMode ? '<div class="chat-session-bulk"><label><input type="checkbox" class="chat-select-all"' + (selectedChatSessionIds.size === chatSessions.length ? ' checked' : '') + '> 全选</label><button class="chat-session-btn chat-bulk-delete-btn"' + (selectedChatSessionIds.size ? '' : ' disabled') + '>删除所选（' + selectedChatSessionIds.size + '）</button></div>' : '';
+  var busy = !!chatSessionDeleteProgress;
+  var allSelected = chatSessions.every(function (session) { return selectedChatSessionIds.has(session.id); });
+  var toolbar = chatSessionManageMode ? '<div class="chat-session-bulk"><label><input type="checkbox" class="chat-select-all"'
+    + (allSelected ? ' checked' : '') + (busy ? ' disabled' : '') + '> 全选全部 ' + chatSessions.length + ' 个</label>'
+    + '<button class="chat-session-btn chat-bulk-delete-btn"' + (selectedChatSessionIds.size && !busy ? '' : ' disabled') + '>'
+    + (busy ? '正在删除…' : (allSelected ? '删除全部' : '删除所选') + '（' + selectedChatSessionIds.size + '）') + '</button>'
+    + (busy ? '<span class="chat-delete-progress" role="status">已处理 ' + chatSessionDeleteProgress.done + ' / ' + chatSessionDeleteProgress.total + ' 个，请等待完成</span>' : '')
+    + '</div>' : '';
   listBox.innerHTML = toolbar + chatSessions.map(function (s) {
     var active = s.id === chatSessionId ? ' active' : '';
     var title = escapeHtml(s.title || '新会话');
     var time = s.updated_at ? new Date(s.updated_at).toLocaleString() : '';
     var selected = selectedChatSessionIds.has(s.id) ? ' checked' : '';
-    return '<div class="chat-session-item' + active + '" data-sid="' + escapeHtml(s.id) + '" title="' + escapeHtml(time) + '">' + (chatSessionManageMode ? '<input class="chat-session-select" type="checkbox" aria-label="选择会话：' + title + '" data-sid="' + escapeHtml(s.id) + '"' + selected + '>' : '')
+    return '<div class="chat-session-item' + active + '" data-sid="' + escapeHtml(s.id) + '" title="' + escapeHtml(time) + '">' + (chatSessionManageMode ? '<input class="chat-session-select" type="checkbox" aria-label="选择会话：' + title + '" data-sid="' + escapeHtml(s.id) + '"' + selected + (busy ? ' disabled' : '') + '>' : '')
       + '<div class="chat-session-main">'
       + '<div class="chat-session-title">' + title + '</div>'
       + '<div class="chat-session-meta">' + s.message_count + ' 条消息</div>'
@@ -2602,6 +2603,7 @@ function bindChatSessionList() {
   if (!listBox || listBox.dataset.bound) return;
   listBox.dataset.bound = '1';
   listBox.addEventListener('click', function (e) {
+    if (chatSessionDeleteProgress) return;
     var selectAll = e.target.closest ? e.target.closest('.chat-select-all') : null;
     if (selectAll) { selectedChatSessionIds = new Set(selectAll.checked ? chatSessions.map(function(s) { return s.id; }) : []); renderChatSessionList(); return; }
     var select = e.target.closest ? e.target.closest('.chat-session-select') : null;
@@ -2625,9 +2627,21 @@ function clearChatHistory() {
   if (box) box.innerHTML = '';
 }
 
+function updateChatSessionDeleteUI() {
+  ['#chat-manage-btn', '#chat-new-btn'].forEach(function (selector) {
+    var button = $(selector);
+    if (button) button.disabled = !!chatSessionDeleteProgress;
+  });
+  updateChatSendBtn();
+  renderChatSessionList();
+}
+
 async function deleteSelectedChatSessions() {
+  if (chatSessionDeleteProgress) return;
   var ids = Array.from(selectedChatSessionIds);
   if (!ids.length || !confirm('确定删除所选 ' + ids.length + ' 个历史会话？删除后不可恢复。')) return;
+  chatSessionDeleteProgress = { done: 0, total: ids.length };
+  updateChatSessionDeleteUI();
   var deletedSessionIds = [], missingSessionIds = [], requestError = null;
   // Keep this batch size aligned with DeleteSessionsRequest.max_length on the server.
   for (var offset = 0; offset < ids.length; offset += 100) {
@@ -2638,6 +2652,8 @@ async function deleteSelectedChatSessions() {
       var result = await res.json();
       deletedSessionIds = deletedSessionIds.concat(result.deleted_session_ids || []);
       missingSessionIds = missingSessionIds.concat(result.missing_session_ids || []);
+      chatSessionDeleteProgress.done += batchIds.length;
+      updateChatSessionDeleteUI();
     } catch (err) {
       requestError = err;
       break;
@@ -2652,8 +2668,13 @@ async function deleteSelectedChatSessions() {
     selectedChatSessionIds.delete(sid);
   });
   if (resolvedSessionIds.indexOf(chatSessionId) >= 0) { chatSessionId = null; clearChatHistory(); }
-  if (resolvedSessionIds.length) await loadChatSessions();
-
+  if (!requestError) selectedChatSessionIds.clear();
+  try {
+    await loadChatSessions();
+  } finally {
+    chatSessionDeleteProgress = null;
+    updateChatSessionDeleteUI();
+  }
   if (requestError) {
     if (deletedSessionIds.length) {
       alert('已删除 ' + deletedSessionIds.length + ' 个会话；剩余 ' + (ids.length - resolvedSessionIds.length) + ' 个未处理。批量删除失败：' + (requestError.message || '请稍后重试。'));
@@ -2662,9 +2683,6 @@ async function deleteSelectedChatSessions() {
     }
     return;
   }
-
-  selectedChatSessionIds.clear();
-  if (!resolvedSessionIds.length) await loadChatSessions();
   if (deletedSessionIds.length) alert('已删除 ' + deletedSessionIds.length + ' 个会话。');
 }
 
@@ -2819,7 +2837,8 @@ function newChatSession() {
     .then(function (d) {
       if (d && d.session_id) {
         chatSessionId = d.session_id;
-        renderChatSessionList();  // 历史列表新增一条
+        // Refresh the data, not just the old DOM, so select-all includes this row.
+        return loadChatSessions();
       }
     })
     .catch(function () { /* 创建失败：保持无会话状态，提问时后端兜底复用 */ });
@@ -2840,7 +2859,7 @@ function updateChatSendBtn() {
   sendBtn.textContent = streaming ? '⏹ 停止' : '发送';
   sendBtn.classList.toggle('danger', streaming);
   sendBtn.onclick = streaming ? function () { stopChatStream(); } : null;
-  sendBtn.disabled = !STATE.aiConfigured;
+  sendBtn.disabled = !STATE.aiConfigured || !!chatSessionDeleteProgress;
 }
 
 // ── 流式问答（SSE）+ 思考状态 ──
@@ -3135,6 +3154,7 @@ async function stopAndSubmitDrafts() {
 }
 
 async function sendChatQA() {
+  if (chatSessionDeleteProgress) return;
   var input = $('#chat-input');
   if (!input) return;
   var q = input.value.trim();

@@ -16,7 +16,7 @@ from functools import wraps
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from webapp.chat_models import AnswerRun, ChatMessage
 from webapp.research_models import ResearchRun
@@ -701,33 +701,45 @@ class ChatStore:
             except Exception:
                 logger.exception('session delete hook failed')
 
-    @_write_guard
     def delete_session(self, sid: str) -> bool:
-        """删除会话；不存在返回 False，并在持久化后通知关联的派生索引。"""
+        """删除单个会话，与批量删除共用持久化和通知逻辑。"""
+        return bool(self.delete_sessions([sid])["deleted_session_ids"])
+
+    @_write_guard
+    def delete_sessions(self, session_ids: Sequence[str]) -> Dict[str, List[str]]:
+        """每批只保存一次；失败时不向内存读者或派生索引报告删除。"""
+        if (isinstance(session_ids, (str, bytes)) or not isinstance(session_ids, Sequence)
+                or any(not isinstance(sid, str) for sid in session_ids)):
+            raise ValueError("invalid session identities")
+        ids = list(dict.fromkeys(session_ids))
         with self._lock:
-            before = len(self._data["sessions"])
-            self._data["sessions"] = [
-                s for s in self._data["sessions"] if s["id"] != sid
-            ]
-            # 补充授权请求属于会话，随会话一并删除，避免跨会话残留。
-            self._data["supplements"] = {
-                key: value for key, value in self._data["supplements"].items()
-                if value.get("session_id") != sid
-            }
-            self._data["research_runs"] = {
-                key: value for key, value in self._data.get("research_runs", {}).items()
-                if value.get("session_id") != sid
-            }
-            if len(self._data["sessions"]) == before:
-                return False
-            self._save()
-            hooks = tuple(self._session_delete_hooks)
-        for hook in hooks:
+            original = self._data
+            existing = {item["id"] for item in original["sessions"]}
+            deleted = [sid for sid in ids if sid in existing]
+            missing = [sid for sid in ids if sid not in existing]
+            if not deleted:
+                return {"deleted_session_ids": [], "missing_session_ids": missing}
+            removed = set(deleted)
+            candidate = {**original, "sessions": [
+                item for item in original["sessions"] if item["id"] not in removed]}
+            for name in ("supplements", "research_runs"):
+                candidate[name] = {key: value for key, value in original.get(name, {}).items()
+                                   if value.get("session_id") not in removed}
+            self._data = candidate
             try:
-                hook(sid)
-            except Exception:  # pragma: no cover - hooks must not undo deletion
-                logger.exception("session delete hook failed")
-        return True
+                self._save()
+            except Exception:
+                self._data = original
+                self._read_only = True
+                raise
+            hooks = tuple(self._session_delete_hooks)
+        for sid in deleted:
+            for hook in hooks:
+                try:
+                    hook(sid)
+                except Exception:  # hooks must not undo a persisted deletion
+                    logger.exception("session delete hook failed")
+        return {"deleted_session_ids": deleted, "missing_session_ids": missing}
 
     def _append_normalized_messages(
         self,

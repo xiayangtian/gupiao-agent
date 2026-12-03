@@ -1381,6 +1381,7 @@ def test_bulk_session_delete_batches_requests_within_server_limit():
         const ids = Array.from({{length:205}}, (_, i) => 'session-' + i);
         const calls = [], alerts = [];
         const sandbox = {{
+          chatSessionDeleteProgress: null, renderChatSessionList: () => {{}}, updateChatSessionDeleteUI: () => {{}},
           selectedChatSessionIds: new Set(ids), chatStreams: {{}}, chatSessionId: 'not-selected',
           confirm: () => true, clearChatHistory: () => {{}}, loadChatSessions: async () => {{}},
           alert: message => alerts.push(message),
@@ -1415,6 +1416,7 @@ def test_bulk_session_delete_preserves_retryable_ids_after_partial_failure():
         const calls = [], alerts = [];
         let clearCount = 0, reloadCount = 0, cancelCount = 0;
         const sandbox = {{
+          chatSessionDeleteProgress: null, renderChatSessionList: () => {{}}, updateChatSessionDeleteUI: () => {{}},
           selectedChatSessionIds: new Set(ids), chatSessionId: ids[0],
           chatStreams: {{[ids[0]]: {{reader: {{cancel: () => {{ cancelCount++; return Promise.resolve(); }}}}}}}},
           confirm: () => true, clearChatHistory: () => {{ clearCount++; }},
@@ -1485,3 +1487,95 @@ def test_chat_user_facing_copy_avoids_internal_terms_and_names_actions_clearly()
     assert result['stepStarted'] == '正在查询 A 股指数行情…'
     assert result['stepFailed'] == '暂时无法获取 A 股指数行情'
     assert '改写后再问' in result['actions'] and '另开会话追问' in result['actions']
+
+
+@pytest.mark.parametrize("focus", [None, {"code": "600690", "period": "2025-12-31"}])
+def test_empty_history_load_does_not_create_a_replacement_session(focus):
+    result = _run_node(
+        f"""
+        const fs=require('fs'),vm=require('vm');
+        const src=fs.readFileSync({json.dumps(str(APP_JS))},'utf8');
+        const start=src.indexOf('async function loadChatSessions()');
+        const end=src.indexOf('function updateChatSessionIdentity()',start);
+        const calls=[];
+        const sandbox={{chatSessions:[],chatSessionId:null,STATE:{{chatFocusReport:{json.dumps(focus)}}},
+          renderChatSessionList:()=>{{}},openChatSession:async()=>{{}},
+          newChatSession:()=>calls.push('create-session'),
+          fetch:async()=>({{ok:true,json:async()=>({{sessions:[]}})}})}};
+        vm.createContext(sandbox);vm.runInContext(src.slice(start,end),sandbox);
+        (async()=>{{await sandbox.loadChatSessions();await sandbox.loadChatSessions();
+          console.log(JSON.stringify({{calls,session:sandbox.chatSessionId}}));}})();
+        """
+    )
+    assert result == {'calls': [], 'session': None}
+
+
+def test_bulk_delete_ignores_double_click_and_shows_progress_through_all_batches():
+    result = _run_node(
+        f"""
+        const fs=require('fs'),vm=require('vm');
+        const src=fs.readFileSync({json.dumps(str(APP_JS))},'utf8');
+        const start=src.indexOf('async function deleteSelectedChatSessions()');
+        const end=src.indexOf('async function renameChatSession',start);
+        const ids=Array.from({{length:205}},(_,i)=>'session-'+i);
+        let release;const gate=new Promise(resolve=>release=resolve);
+        const calls=[],states=[];
+        const sandbox={{chatSessionDeleteProgress:null,selectedChatSessionIds:new Set(ids),
+          chatSessionId:null,chatStreams:{{}},confirm:()=>true,alert:()=>{{}},clearChatHistory:()=>{{}},
+          loadChatSessions:async()=>{{}},
+          updateChatSessionDeleteUI:()=>states.push(sandbox.chatSessionDeleteProgress? sandbox.chatSessionDeleteProgress.done:null),
+          fetch:async(_url,options)=>{{const part=JSON.parse(options.body).session_ids;calls.push(part.length);
+            if(calls.length===1)await gate;
+            return {{ok:true,json:async()=>({{deleted_session_ids:part,missing_session_ids:[]}})}};}}
+        }};
+        vm.createContext(sandbox);vm.runInContext(src.slice(start,end),sandbox);
+        (async()=>{{const first=sandbox.deleteSelectedChatSessions();await sandbox.deleteSelectedChatSessions();
+          release();await first;
+          console.log(JSON.stringify({{calls,states,selected:sandbox.selectedChatSessionIds.size,busy:sandbox.chatSessionDeleteProgress}}));}})()
+          .catch(error=>{{console.error(error);process.exitCode=1;}});
+        """
+    )
+    assert result == {'calls': [100, 100, 5], 'states': [0, 100, 200, 205, None], 'selected': 0, 'busy': None}
+
+
+def test_session_manage_toolbar_names_all_205_sessions_without_truncating_selection():
+    result = _run_node(
+        f"""
+        const fs=require('fs'),vm=require('vm');
+        const src=fs.readFileSync({json.dumps(str(APP_JS))},'utf8');
+        const start=src.indexOf('function renderChatSessionList()');
+        const end=src.indexOf('function bindChatSessionList()',start);
+        const ids=Array.from({{length:205}},(_,i)=>'session-'+i);
+        const box={{innerHTML:''}};
+        const sandbox={{updateChatSessionIdentity:()=>{{}},$:()=>box,
+          chatSessionManageMode:true,chatSessionDeleteProgress:null,chatSessionId:null,
+          chatSessions:ids.map(id=>({{id,title:id,message_count:0}})),selectedChatSessionIds:new Set(ids),
+          escapeHtml:value=>value}};
+        vm.createContext(sandbox);vm.runInContext(src.slice(start,end),sandbox);
+        sandbox.renderChatSessionList();
+        console.log(JSON.stringify({{label:box.innerHTML.includes('全选全部 205 个'),
+          action:box.innerHTML.includes('删除全部（205）'),
+          checked:(box.innerHTML.match(/ checked/g)||[]).length}}));
+        """
+    )
+    assert result == {'label': True, 'action': True, 'checked': 206}
+
+
+def test_explicit_new_session_refreshes_list_so_it_is_not_invisible_to_select_all():
+    result = _run_node(
+        f"""
+        const fs=require('fs'),vm=require('vm');
+        const src=fs.readFileSync({json.dumps(str(APP_JS))},'utf8');
+        const start=src.indexOf('function newChatSession()');
+        const end=src.indexOf('function scrollChatToBottom()',start);
+        let refresh=0;
+        const sandbox={{chatSessionId:null,chatSessions:[],clearChatHistory:()=>{{}},
+          renderChatSessionList:()=>{{}},updateChatSendBtn:()=>{{}},$:()=>null,
+          fetch:async()=>({{ok:true,json:async()=>({{session_id:'new-session'}})}}),
+          loadChatSessions:async()=>{{refresh++;sandbox.chatSessions=[{{id:'new-session',message_count:0}}];}}}};
+        vm.createContext(sandbox);vm.runInContext(src.slice(start,end),sandbox);
+        sandbox.newChatSession();
+        setImmediate(()=>console.log(JSON.stringify({{refresh,ids:sandbox.chatSessions.map(s=>s.id)}})));
+        """
+    )
+    assert result == {'refresh': 1, 'ids': ['new-session']}

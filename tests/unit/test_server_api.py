@@ -2526,9 +2526,9 @@ class TestChatSessionsApi:
             def __init__(self):
                 self.deleted = []
 
-            def delete_session(self, sid):
-                self.deleted.append(sid)
-                return True
+            def delete_sessions(self, ids):
+                self.deleted.extend(ids)
+                return {"deleted_session_ids": ids, "missing_session_ids": []}
 
         store = FakeChatStore()
         monkeypatch.setattr(server, "chat_store", store)
@@ -6879,3 +6879,23 @@ def test_current_finance_web_plan_survives_invalid_planner(client, env, monkeypa
     assert observed['source_mode'] == 'general_web'
     assert observed['decision'].needs_web and not observed['decision'].needs_local_pdf
     assert 'web_search' in observed['policy'].allowed_tools
+
+
+def test_bulk_delete_205_sessions_once_per_batch_and_empty_after_reload(client, env, monkeypatch, tmp_path):
+    from webapp.chat_store import ChatStore
+    from tests.unit.test_chat_bulk_delete import seeded_store
+    store, ids = seeded_store(tmp_path)
+    monkeypatch.setattr(server, 'chat_store', store)
+    save = MagicMock(wraps=store._save)
+    monkeypatch.setattr(store, '_save', save)
+    deleted = []
+    for start in range(0, len(ids), 100):
+        response = client.post('/api/chat/sessions/batch-delete', json={'session_ids': ids[start:start+100]})
+        assert response.status_code == 200
+        deleted.extend(response.json()['deleted_session_ids'])
+    assert deleted == ids
+    assert save.call_count == 3
+    assert ChatStore(store.path).list_sessions() == []
+    for _ in range(2):
+        assert client.get('/api/chat/sessions').json()['sessions'] == []
+    assert save.call_count == 3

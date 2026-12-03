@@ -6200,14 +6200,8 @@ def delete_chat_session(sid: str) -> Dict[str, Any]:
 @app.post("/api/chat/sessions/batch-delete")
 def batch_delete_chat_sessions(body: DeleteSessionsRequest) -> Dict[str, Any]:
     """Delete selected sessions; missing IDs are reported without aborting valid deletions."""
-    deleted, missing = [], []
-    for sid in dict.fromkeys(body.session_ids):
-        result = _delete_chat_session(sid)
-        if result is None:
-            missing.append(sid)
-        else:
-            deleted.append(sid)
-    return {"ok": True, "deleted_session_ids": deleted, "missing_session_ids": missing}
+    result = chat_store.delete_sessions(body.session_ids)
+    return {"ok": True, **result}
 
 
 def _rag_error_code() -> Optional[str]:
