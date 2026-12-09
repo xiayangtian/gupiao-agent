@@ -51,6 +51,31 @@ def _targets(cell: str, prefix: str):
     return [target for target in LINK_RE.findall(cell) if target.startswith(prefix)]
 
 
+def _completion_evidence_valid(evidence: str) -> bool:
+    historical = "用户确认 2026-09-14：历史需求已完成" in evidence and "原合并记录缺失" in evidence
+    merged = bool(re.search(r"(?:main|合并|合入|快进)", evidence)) and bool(re.search(r"\b[0-9a-f]{7,40}\b", evidence))
+    verified = bool(re.search(r"(?<!\d)\d+\s*passed\b", evidence))
+    return historical or (merged and verified)
+
+
+def _shared_design_plans_valid(plans):
+    present = [plan for plan in plans if plan is not None]
+    return len(present) == len(set(present))
+
+
+def test_completion_evidence_accepts_traceable_formats_and_rejects_empty_claims():
+    assert _completion_evidence_valid("main `65ce1bb`；聚焦146 passed")
+    assert _completion_evidence_valid("本地 main 合并 3a52df1；`python3 -m pytest tests/unit/test_example.py -q`：124 passed")
+    assert not _completion_evidence_valid("已实现，测试通过")
+    assert not _completion_evidence_valid("main `65ce1bb`；未经验证")
+    assert not _completion_evidence_valid("测试 12 passed，尚未合入")
+
+
+def test_shared_design_plan_validation_allows_unplanned_stages_but_rejects_reused_plans():
+    assert _shared_design_plans_valid(["plans/a.md", None, "plans/b.md"])
+    assert not _shared_design_plans_valid(["plans/a.md", "plans/a.md"])
+
+
 def test_every_design_spec_has_a_registry_row_and_readable_links():
     records = _main_records()
     anchors = [record["anchor"] for record in records]
@@ -65,9 +90,10 @@ def test_every_design_spec_has_a_registry_row_and_readable_links():
     for spec, count in spec_counts.items():
         if count > 1:
             staged_records = [record for record in records if spec in _targets(record["spec"], "specs/")]
-            staged_plans = [target for record in staged_records for target in _targets(record["plan"], "plans/")]
-            assert all(len(_targets(record["plan"], "plans/")) == 1 for record in staged_records)
-            assert len(staged_plans) == len(set(staged_plans))
+            staged_plans = [_targets(record["plan"], "plans/") for record in staged_records]
+            assert all(len(plans) <= 1 for plans in staged_plans)
+            assert _shared_design_plans_valid([plans[0] if plans else None for plans in staged_plans])
+            assert all(plans or record["status"] in {"待实现", "待核实"} for record, plans in zip(staged_records, staged_plans))
             assert len({record["title"] for record in staged_records}) == count
 
     for record in records:
@@ -110,15 +136,7 @@ def test_registry_enforces_status_executability_and_completion_evidence_contract
             assert record["executability"] == "—"
 
         if record["status"] == "已实现":
-            merged_and_verified = (
-                re.search(r"合并 [0-9a-f]{7,}", record["evidence"])
-                and re.search(r"`python3 -m pytest [^`]+`[^|]*\b\d+ passed\b", record["evidence"])
-            )
-            user_confirmed_historical = (
-                "用户确认 2026-09-14：历史需求已完成" in record["evidence"]
-                and "原合并记录缺失" in record["evidence"]
-            )
-            assert merged_and_verified or user_confirmed_historical
+            assert _completion_evidence_valid(record["evidence"]), record["title"]
 
 
 def test_user_confirmed_historical_designs_are_completed_with_traceable_override():

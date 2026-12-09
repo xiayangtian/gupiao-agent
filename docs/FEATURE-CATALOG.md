@@ -482,7 +482,7 @@
 - 删除或替换功能时，保留最近变更记录，并明确迁移入口；不要让旧路径静默失效。
 - 每次修改功能前，先阅读本目录对应条目和其列出的关键不变量；若文档与代码不一致，先以代码/测试修正文档，再继续迭代。
 
-金融覆盖首批实现（2026-12-02，`5374a66`）：新增独立的 `requires_external_data` 意图字段，旧合同默认 false；一般金融类别可进入受控网页取证。自动范围新增只含明确股票索引身份的 `company_comparison`（2–8家），界面与历史合同兼容该范围；未扩展单公司行情操作的权限。无本地报告的指定期间查询保留期间后使用网页，聚焦报告及禁止外部来源的请求不走该恢复路径。一般网页问题使用服务端可执行计划，不再因计划模型失败丢失搜索或因复杂度误入研究工作台。入口为 `chat_intent.py`、`chat_request_resolution.py`、`server.py` 和 `agent_graph/request_contract.py`；回归见 `test_financial_question_coverage.py` 与 `test_server_api.py`。首轮真实问题回放及后续结果见 `docs/financial-question-coverage.md`。
+金融覆盖首批实现（2026-12-02，`5374a66`）：新增独立的 `requires_external_data` 意图字段，旧合同默认 false；一般金融类别可进入受控网页取证。自动范围新增只含明确股票索引身份的 `company_comparison`（2–8家），界面与历史合同兼容该范围；未扩展单公司行情操作的权限。无本地报告的指定期间查询保留期间后使用网页，聚焦报告及禁止外部来源的请求不走该恢复路径。一般网页问题使用服务端可执行计划，不再因计划模型失败丢失搜索或因复杂度误入研究工作台。入口为 `chat_intent.py`、`chat_request_resolution.py`、`server.py` 和 `webapp/agent_graph/request_contract.py`；回归见 `test_financial_question_coverage.py` 与 `test_server_api.py`。首轮真实问题回放及后续结果见 `docs/financial-question-coverage.md`。
 
 覆盖实测后续修复（`5c3efbe`）：当前经营评估可使用最近披露，无须强制指定历史期间；行业与境外公司财报进入公开取证路径，不强索6位A股代码。工具协议文本在答案发布前阻断，并在总模型预算内仅允许一次无工具重生成，仍失败则返回受控失败；来源权限与工具额度不增加。新增 `scripts/evaluate_financial_coverage.py` 和 21 个版本化代表问题，默认预览，显式运行时逐条记录会话、来源、原文及历史一致性；结构覆盖无问题不代表分析正确率。
 
@@ -490,4 +490,4 @@
 
 2026-12-02 覆盖验收：21条代表问题及一条双公司追问经真实模型/SSE/历史读取完成覆盖检查，首轮保存失败已隔离测试路径后重跑；浏览器核对公司比较、历史期间和追问范围。数字核验及任意问句覆盖仍有缺口，详见 `docs/financial-question-coverage.md`，不以此宣称全量财务分析质量已达标。
 
-`65ce1bb` 会话全选与批量删除修复（2026-12-03）：全选文案明确全部会话数量，工具栏固定可见，删除显示跨批进度并防止重复提交。`ChatStore.delete_sessions` 将每批最多100条改为一次筛选和一次原子保存，保留已删/缺失ID响应、关联授权/研究记录与收藏回调；失败不提前向内存读者报告删除。空历史加载不再隐式创建空会话，用户显式新建与首次提问逻辑保留。接口上限和返回合同不变，兼容旧版前端。入口 `chat_store.py`、`server.py`、`static/app.js`、`style.css`，回归见 `test_chat_bulk_delete.py`、`test_chat_rendering_js.py`、`test_server_api.py`。
+`65ce1bb` 会话全选与批量删除修复（2026-12-03）：全选文案明确全部会话数量，工具栏固定可见，删除显示跨批进度并防止重复提交。`ChatStore.delete_sessions` 将每批最多100条改为一次筛选和一次原子保存，保留已删/缺失ID响应、关联授权/研究记录与收藏回调；失败不提前向内存读者报告删除。空历史加载不再隐式创建空会话，用户显式新建与首次提问逻辑保留。接口上限和返回合同不变，兼容旧版前端。入口 `chat_store.py`、`server.py`、`webapp/static/app.js`、`style.css`，回归见 `test_chat_bulk_delete.py`、`test_chat_rendering_js.py`、`test_server_api.py`。
